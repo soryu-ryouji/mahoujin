@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Search,
   Server,
-  ServerCog,
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
@@ -65,10 +64,15 @@ onMounted(() => void nodes.load())
 
 <template>
   <div class="nodes-page">
-    <section class="page-toolbar">
-      <div class="page-toolbar__summary"><span class="summary-icon"><ServerCog :size="20" /></span><div><strong>{{ nodes.items.length }} 个生成资源</strong><span>{{ nodes.items.filter(n => n.health === 'online').length }} 在线 · {{ nodes.items.filter(n => !n.enabled).length }} 停用 · {{ nodes.items.filter(n => n.blocked).length }} 主机锁定 · 由 client 上报</span></div></div>
-      <button class="icon-button" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="17" :class="{ spin: nodes.loading }" /></button>
-    </section>
+    <header class="page-head">
+      <div>
+        <h1>资源节点</h1>
+        <p>{{ nodes.items.length }} 个资源 · {{ nodes.items.filter(n => n.health === 'online').length }} 在线 · {{ nodes.items.filter(n => !n.enabled).length }} 停用 · 由 client 上报</p>
+      </div>
+      <div class="page-head__actions">
+        <button class="icon-button" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="15" :class="{ spin: nodes.loading }" /></button>
+      </div>
+    </header>
 
     <section v-if="nodes.items.some(node => node.blocked)" class="host-lock-banner" role="alert">
       <span><LockKeyhole :size="20" /></span><div><strong>主机锁定 / 需确认 GPU 空闲</strong><p>远端任务停止状态尚未确认，同 hostId 的所有资源均已暂停派单。实际检查 ComfyUI / YuE2 均空闲后，再使用对应资源的解锁操作。</p></div>
@@ -81,7 +85,6 @@ onMounted(() => void nodes.load())
           <select v-model="healthFilter" class="select select--compact" aria-label="按健康状态筛选">
             <option value="">全部健康状态</option><option value="online">在线</option><option value="offline">离线</option><option value="unknown">未检查</option>
           </select>
-          <button class="icon-button" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="17" :class="{ spin: nodes.loading }" /></button>
         </div>
       </div>
 
@@ -89,18 +92,18 @@ onMounted(() => void nodes.load())
       <LoadingState v-if="nodes.loading && !nodes.loaded" label="正在获取资源列表…" />
       <div v-else-if="filteredNodes.length" class="responsive-table-wrap">
         <table class="data-table responsive-table node-table">
-          <thead><tr><th>资源</th><th>提供者 / 本地地址</th><th>上报 client</th><th>支持管线</th><th>健康状态</th><th>最后心跳</th><th class="align-right">操作</th></tr></thead>
+          <thead><tr><th>资源</th><th>提供者 / 本地地址</th><th>主机 / Client</th><th>支持管线</th><th>健康状态</th><th>最后心跳</th><th class="align-right">操作</th></tr></thead>
           <tbody><tr v-for="node in filteredNodes" :key="node.id" :class="{ 'row-muted': !node.enabled, 'row-blocked': node.blocked }">
-            <td data-label="资源"><div class="node-identity"><span class="node-identity__icon"><Server :size="18" /></span><div><strong>{{ node.name }}</strong><span class="mono">{{ node.resourceId }}</span></div></div><span v-if="!node.enabled" class="disabled-caption">已停用</span></td>
+            <td data-label="资源"><div class="node-identity"><span class="node-identity__icon"><Server :size="16" /></span><div><strong>{{ node.name }}</strong><span class="mono">{{ node.resourceId }}</span></div></div><span v-if="!node.enabled" class="disabled-caption">已停用</span></td>
             <td data-label="提供者 / 本地地址"><div class="node-endpoint"><strong>{{ providerLabel(node) }}</strong><span :title="node.localUrl || node.baseUrl">{{ node.localUrl || node.baseUrl }}</span></div></td>
-            <td data-label="上报 client"><span class="host-chip">{{ node.hostId }}</span><span class="table-subline mono">{{ node.clientId }}</span><span v-if="node.blocked" class="node-lock-label"><LockKeyhole :size="12" />主机锁定 · 需确认 GPU 空闲</span></td>
+            <td data-label="主机 / Client"><span class="host-chip">{{ node.hostId }}</span><span v-if="node.blocked" class="node-lock-icon" title="主机锁定，需确认 GPU 空闲"><LockKeyhole :size="13" /></span><span v-if="node.clientId && node.clientId !== node.hostId" class="table-subline mono">{{ node.clientId }}</span></td>
             <td data-label="支持管线"><div v-if="node.pipelines.length" class="tag-list"><span v-for="pipeline in node.pipelines.slice(0, 2)" :key="pipeline" class="tag">{{ pipeline }}</span><span v-if="node.pipelines.length > 2" class="tag">+{{ node.pipelines.length - 2 }}</span></div><span v-else class="subtle">未声明</span></td>
             <td data-label="健康状态"><StatusBadge :status="node.health" :label="nodeHealthLabels[node.health]" /><p v-if="node.statusMessage" class="status-message" :title="node.statusMessage">{{ node.statusMessage }}</p></td>
             <td data-label="最后心跳"><span>{{ formatDate(node.lastHeartbeatAt) }}</span><small class="table-subline">检查 {{ formatDate(node.lastCheckedAt) }}</small></td>
             <td data-label="操作" class="align-right"><div class="table-actions">
               <HostUnblockControl v-if="node.blocked" :host-id="node.hostId" compact />
-              <button class="icon-button icon-button--small" type="button" title="查看资源详情" aria-label="查看资源详情" @click="openDetails(node)"><Info :size="16" /></button>
-              <button class="icon-button icon-button--small" type="button" title="手动健康检查" aria-label="手动健康检查" :disabled="checkingId === node.id" @click="check(node)"><LoaderCircle v-if="checkingId === node.id" class="spin" :size="16" /><HeartPulse v-else :size="16" /></button>
+              <button class="icon-button icon-button--small" type="button" title="查看资源详情" aria-label="查看资源详情" @click="openDetails(node)"><Info :size="15" /></button>
+              <button class="icon-button icon-button--small" type="button" title="手动健康检查" aria-label="手动健康检查" :disabled="checkingId === node.id" @click="check(node)"><LoaderCircle v-if="checkingId === node.id" class="spin" :size="15" /><HeartPulse v-else :size="15" /></button>
             </div></td>
           </tr></tbody>
         </table>

@@ -29,8 +29,8 @@ npm test
 
 ## 页面
 
-- 集群总览：节点、任务统计，按 hostId 展示物理主机互斥/锁定状态和最近任务。
+- 集群总览：资源/任务统计条、按 hostId 展示物理主机互斥与锁定状态、最近任务。
 - 资源节点：展示 client 上报的生成资源、搜索、健康筛选与手动健康检查；详情展示模型、workflow、ComfyUI 硬件及 client 实时 GPU 监控。资源只读，增删改在 client 配置中完成。
 - 主机安全锁：资源 `blocked=true` 时显示“主机锁定 / 需确认 GPU 空闲”；解锁调用 `POST /hosts/{hostId}/unblock`，必须显式确认 ComfyUI / YuE2 均已实际空闲。
-- 管线管理：管线 CRUD、JSON config 校验、ComfyUI workflow 模板示例。
+- 管线：管线列表、JSON config 编辑、ComfyUI workflow 模板示例。
 - 任务中心：命名管线 + JSON input 提交、轮询、筛选、取消、失败原因与产物管理。

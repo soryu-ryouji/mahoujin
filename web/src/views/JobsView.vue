@@ -187,10 +187,15 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
 
 <template>
   <div class="jobs-page">
-    <section class="page-toolbar">
-      <div class="page-toolbar__summary"><span class="summary-icon"><ListTodo :size="20" /></span><div><strong>{{ activeJobs }} 个活跃任务</strong><span>列表每 5 秒自动轮询 · 最多显示 100 条</span></div></div>
-      <button class="button button--primary" @click="openSubmit"><Plus :size="17" />提交任务</button>
-    </section>
+    <header class="page-head">
+      <div>
+        <h1>任务中心</h1>
+        <p>{{ activeJobs }} 个活跃任务 · 每 5 秒自动刷新 · 最多显示 100 条</p>
+      </div>
+      <div class="page-head__actions">
+        <button class="button button--primary button--small" @click="openSubmit"><Plus :size="15" />提交任务</button>
+      </div>
+    </header>
 
     <section class="panel jobs-panel">
       <div class="job-filter-bar">
@@ -203,14 +208,14 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
       <LoadingState v-if="jobs.loading && !jobs.loaded" label="正在获取任务列表…" />
       <div v-else-if="jobs.items.length" class="responsive-table-wrap">
         <table class="data-table responsive-table jobs-table">
-          <thead><tr><th>任务 ID</th><th>管线 / 类型</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
+          <thead><tr><th>任务</th><th>管线</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
           <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row" @dblclick="openJob(job)">
-            <td data-label="任务 ID"><button class="job-id-link" @click="openJob(job)">{{ shortId(job.id) }}</button><span class="table-subline mono" :title="job.idempotencyKey">Key · {{ shortId(job.idempotencyKey) }}</span></td>
-            <td data-label="管线 / 类型"><div class="pipeline-cell"><span class="pipeline-cell__icon"><Braces :size="16" /></span><div><strong>{{ job.pipeline }}</strong><span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span></div></div></td>
+            <td data-label="任务"><button class="job-id-link" @click="openJob(job)">{{ shortId(job.id) }}</button></td>
+            <td data-label="管线"><div class="pipeline-cell"><div><strong>{{ job.pipeline }}</strong><span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span></div></div></td>
             <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
             <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '未分配主机' }}</small></div><span v-else class="subtle">等待调度</span></td>
             <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
-            <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span><small v-if="job.startedAt" class="table-subline">开始 {{ formatDate(job.startedAt) }}</small></td>
+            <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
             <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
             <td data-label="操作" class="align-right"><div class="table-actions"><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button></div></td>
           </tr></tbody>

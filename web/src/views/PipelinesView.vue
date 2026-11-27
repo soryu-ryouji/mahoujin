@@ -1,14 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
-  Activity,
-  Braces,
   CircleAlert,
   CopyPlus,
   Edit3,
-  FileJson2,
-  Image,
-  Layers3,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -152,27 +147,38 @@ onMounted(() => void pipelines.load())
 
 <template>
   <div class="pipelines-page">
-    <section class="page-toolbar">
-      <div class="page-toolbar__summary"><span class="summary-icon"><Workflow :size="20" /></span><div><strong>{{ pipelines.items.length }} 条命名管线</strong><span>{{ pipelines.items.filter(p => p.kind === 'image').length }} 图像 · {{ pipelines.items.filter(p => p.kind === 'audio').length }} 音频</span></div></div>
-      <button class="button button--primary" @click="openCreate"><Plus :size="17" />新建管线</button>
-    </section>
+    <header class="page-head">
+      <div>
+        <h1>管线</h1>
+        <p>{{ pipelines.items.length }} 条命名管线 · {{ pipelines.items.filter(p => p.kind === 'image').length }} 图像 · {{ pipelines.items.filter(p => p.kind === 'audio').length }} 音频</p>
+      </div>
+      <div class="page-head__actions">
+        <button class="icon-button" type="button" title="刷新管线" aria-label="刷新管线" :disabled="pipelines.loading" @click="pipelines.load"><RefreshCw :size="15" :class="{ spin: pipelines.loading }" /></button>
+        <button class="button button--primary button--small" @click="openCreate"><Plus :size="15" />新建管线</button>
+      </div>
+    </header>
 
     <section class="panel pipeline-explorer">
       <div class="filter-bar">
-        <div class="search-input"><Search :size="17" /><input v-model="search" type="search" placeholder="搜索管线名称或描述…" aria-label="搜索管线" /></div>
-        <div class="filter-bar__right"><select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="audio">音频生成</option></select><button class="icon-button" title="刷新管线" aria-label="刷新管线" :disabled="pipelines.loading" @click="pipelines.load"><RefreshCw :size="17" :class="{ spin: pipelines.loading }" /></button></div>
+        <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线名称或描述…" aria-label="搜索管线" /></div>
+        <div class="filter-bar__right"><select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="audio">音频生成</option></select></div>
       </div>
       <ErrorState v-if="pipelines.error" :message="pipelines.error" @retry="pipelines.load" />
       <LoadingState v-if="pipelines.loading && !pipelines.loaded" label="正在获取管线配置…" />
-      <div v-else-if="filteredPipelines.length" class="pipeline-grid">
-        <article v-for="pipeline in filteredPipelines" :key="pipeline.name" class="pipeline-card">
-          <div class="pipeline-card__top"><span class="pipeline-card__icon" :class="`is-${pipeline.kind}`"><Image v-if="pipeline.kind === 'image'" :size="22" /><Activity v-else :size="22" /></span><div class="pipeline-card__actions"><button class="icon-button icon-button--small" title="编辑管线" aria-label="编辑管线" @click="openEdit(pipeline)"><Edit3 :size="16" /></button><button class="icon-button icon-button--small icon-button--danger" title="删除管线" aria-label="删除管线" @click="confirmDelete(pipeline)"><Trash2 :size="16" /></button></div></div>
-          <div class="pipeline-card__title"><h3>{{ pipeline.name }}</h3><p>{{ pipeline.description || '暂无描述，为这条生成管线补充用途说明。' }}</p></div>
-          <div class="tag-list"><span class="tag tag--accent">{{ kindLabels[pipeline.kind] }}</span><span class="tag">{{ providerLabels[pipeline.provider] }}</span><span v-if="workflowCount(pipeline)" class="tag"><Layers3 :size="12" />{{ workflowCount(pipeline) }} 个节点</span></div>
-          <details class="config-preview"><summary><span><FileJson2 :size="14" />查看 config</span><Braces :size="14" /></summary><pre>{{ JSON.stringify(pipeline.config, null, 2) }}</pre></details>
-          <footer class="pipeline-card__footer"><span>更新于 {{ formatDate(pipeline.updatedAt) }}</span><button class="text-button" @click="openEdit(pipeline)">配置管线<Edit3 :size="13" /></button></footer>
-        </article>
-        <button class="pipeline-card pipeline-card--new" @click="openCreate"><span><CopyPlus :size="25" /></span><strong>创建另一条管线</strong><small>复用工作流配置</small></button>
+      <div v-else-if="filteredPipelines.length" class="responsive-table-wrap">
+        <table class="data-table responsive-table pipeline-table">
+          <thead><tr><th>管线</th><th>类型</th><th>工作流</th><th>更新时间</th><th class="align-right">操作</th></tr></thead>
+          <tbody><tr v-for="pipeline in filteredPipelines" :key="pipeline.name">
+            <td data-label="管线"><div class="pipeline-name"><strong>{{ pipeline.name }}</strong><span>{{ pipeline.description || '暂无描述' }}</span></div></td>
+            <td data-label="类型"><div class="pipeline-meta"><span class="tag tag--accent">{{ kindLabels[pipeline.kind] }}</span><span class="tag">{{ providerLabels[pipeline.provider] }}</span></div></td>
+            <td data-label="工作流"><span v-if="workflowCount(pipeline)">{{ workflowCount(pipeline) }} 个节点</span><span v-else class="subtle">—</span></td>
+            <td data-label="更新时间"><span>{{ formatDate(pipeline.updatedAt) }}</span></td>
+            <td data-label="操作" class="align-right"><div class="table-actions">
+              <button class="icon-button icon-button--small" type="button" title="编辑管线" aria-label="编辑管线" @click="openEdit(pipeline)"><Edit3 :size="15" /></button>
+              <button class="icon-button icon-button--small icon-button--danger" type="button" title="删除管线" aria-label="删除管线" @click="confirmDelete(pipeline)"><Trash2 :size="15" /></button>
+            </div></td>
+          </tr></tbody>
+        </table>
       </div>
       <EmptyState v-else-if="!pipelines.error && pipelines.items.length" title="没有匹配的管线" description="尝试调整搜索关键词或生成类型。" :icon="Search"><button class="button button--secondary button--small" @click="search = ''; kindFilter = ''">清除筛选</button></EmptyState>
       <EmptyState v-else-if="!pipelines.error" title="创建第一条生成管线" description="将 ComfyUI workflow 或 YuE2 参数保存为可复用的命名配置。" :icon="Workflow"><button class="button button--primary button--small" @click="openCreate"><Plus :size="15" />新建管线</button></EmptyState>

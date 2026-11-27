@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, LoaderCircle, LockKeyhole, ShieldCheck } from 'lucide-vue-next'
+import { ArrowRight, Eye, EyeOff, KeyRound, LoaderCircle } from 'lucide-vue-next'
 import BrandMark from '../components/BrandMark.vue'
 import { healthApi } from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -47,76 +47,47 @@ onMounted(() => void checkHealth())
 
 <template>
   <main class="login-page">
-    <section class="login-visual">
-      <div class="login-visual__glow" />
-      <div class="login-visual__content">
-        <div class="login-brand"><BrandMark :size="48" /><div><strong>Mahoujin</strong><span>AI GENERATION GRID</span></div></div>
-        <div class="login-visual__copy">
-          <span class="eyebrow"><span />分布式生成，有序发生</span>
-          <h1>让每一份算力，<br /><em>各就其位。</em></h1>
-          <p>统一调度 ComfyUI 与 YuE2 节点，以物理主机互斥保护本地资源，让图像与音频生成清晰可见。</p>
-        </div>
-        <div class="magic-orbit" aria-hidden="true">
-          <div class="magic-orbit__ring magic-orbit__ring--outer" />
-          <div class="magic-orbit__ring magic-orbit__ring--inner" />
-          <BrandMark :size="150" />
-          <span class="magic-orbit__point magic-orbit__point--one" />
-          <span class="magic-orbit__point magic-orbit__point--two" />
-          <span class="magic-orbit__point magic-orbit__point--three" />
-        </div>
-        <div class="login-visual__features">
-          <span><ShieldCheck :size="16" />物理主机互斥</span>
-          <span><Activity :size="16" />任务状态可追踪</span>
-        </div>
+    <section class="login-card">
+      <div class="login-brand"><BrandMark :size="26" /><strong>Mahoujin</strong></div>
+      <div class="login-heading">
+        <h1>登录控制台</h1>
+        <p>输入 server 的 API token 以访问调度接口</p>
       </div>
-    </section>
 
-    <section class="login-panel">
-      <div class="login-form-wrap">
-        <div class="login-mobile-brand"><BrandMark :size="40" /><strong>Mahoujin</strong></div>
-        <div class="login-form__heading">
-          <span class="login-form__icon"><LockKeyhole :size="22" /></span>
-          <h2>欢迎回来</h2>
-          <p>使用 API token 接入你的生成集群</p>
-        </div>
+      <div v-if="route.query.reason === 'expired'" class="inline-alert inline-alert--warning">登录状态已失效，请重新输入 token。</div>
 
-        <div v-if="route.query.reason === 'expired'" class="inline-alert inline-alert--warning">登录状态已失效，请重新输入 token。</div>
-
-        <form class="login-form" @submit.prevent="submit">
-          <label class="field">
-            <span class="field__label">API Token</span>
-            <div class="input-with-icon">
-              <KeyRound :size="18" />
-              <input
-                v-model="token"
-                :type="showToken ? 'text' : 'password'"
-                placeholder="输入你的访问令牌"
-                autocomplete="current-password"
-                autofocus
-                @input="error = ''"
-              />
-              <button class="icon-button icon-button--small" type="button" :aria-label="showToken ? '隐藏 token' : '显示 token'" @click="showToken = !showToken">
-                <EyeOff v-if="showToken" :size="17" /><Eye v-else :size="17" />
-              </button>
-            </div>
-            <span class="field__hint">Token 仅保存在当前浏览器的 localStorage 中。</span>
-          </label>
-          <div v-if="error" class="inline-alert inline-alert--error" role="alert">{{ error }}</div>
-          <button class="button button--primary button--large login-submit" type="submit" :disabled="auth.authenticating">
-            <LoaderCircle v-if="auth.authenticating" class="spin" :size="18" />
-            <template v-else>进入控制台<ArrowRight :size="18" /></template>
-          </button>
-        </form>
-
-        <button class="api-health" type="button" :disabled="health === 'checking'" @click="checkHealth">
-          <span class="live-dot" :class="{ 'live-dot--error': health === 'offline', 'live-dot--pending': health === 'checking' }" />
-          <span v-if="health === 'checking'">正在检查 API 服务…</span>
-          <span v-else-if="health === 'online'">API 服务可达 · /api/v1/health</span>
-          <span v-else>API 服务暂不可达，点击重试</span>
-          <CheckCircle2 v-if="health === 'online'" :size="15" />
+      <form class="login-form" @submit.prevent="submit">
+        <label class="field">
+          <span class="field__label">API Token</span>
+          <div class="input-with-icon">
+            <KeyRound :size="16" />
+            <input
+              v-model="token"
+              :type="showToken ? 'text' : 'password'"
+              placeholder="粘贴访问令牌"
+              autocomplete="current-password"
+              autofocus
+              @input="error = ''"
+            />
+            <button class="icon-button icon-button--small" type="button" :aria-label="showToken ? '隐藏 token' : '显示 token'" @click="showToken = !showToken">
+              <EyeOff v-if="showToken" :size="15" /><Eye v-else :size="15" />
+            </button>
+          </div>
+        </label>
+        <div v-if="error" class="inline-alert inline-alert--error" role="alert">{{ error }}</div>
+        <button class="button button--primary button--large login-submit" type="submit" :disabled="auth.authenticating">
+          <LoaderCircle v-if="auth.authenticating" class="spin" :size="16" />
+          <template v-else>进入控制台<ArrowRight :size="16" /></template>
         </button>
-      </div>
-      <footer class="login-footer">MAHOUJIN CONSOLE <span>·</span> 本地生成基础设施</footer>
+      </form>
+
+      <button class="api-health" type="button" :disabled="health === 'checking'" @click="checkHealth">
+        <span class="live-dot" :class="{ 'live-dot--error': health === 'offline', 'live-dot--pending': health === 'checking' }" />
+        <span v-if="health === 'checking'">正在检查 API 服务…</span>
+        <span v-else-if="health === 'online'">API 服务可达</span>
+        <span v-else>API 服务不可达，点击重试</span>
+      </button>
+      <p class="login-footnote">Token 仅保存在当前浏览器</p>
     </section>
   </main>
 </template>
