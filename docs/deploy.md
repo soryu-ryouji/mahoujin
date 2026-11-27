@@ -169,6 +169,119 @@ Invoke-RestMethod 'http://127.0.0.1:8188/system_stats'
 
 再用一个最小 workflow 跑一张 512×512 图，确认能出图、能在 ComfyUI 的 `output` 目录看到文件。只看到模型名称、没跑出图，不算完成。
 
+### 2.6 3D 生成模型（可选）
+
+ComfyUI 0.34 起内核自带 3D 节点（`Save3DAdvanced`、`Trellis2ShapeStage`、`TripoSplatConditioning` 等），不需要装自定义节点，也不需要降级 PyTorch。0.37 实测可用。
+
+两条开源路线：
+
+| 路线 | 显存 | 产物 | 适用 |
+|---|---|---|---|
+| TRELLIS.2（微软，4B，MIT） | 官方参考 24 GB；INT8 权重 4.89 GiB 也不等于 8 GB 能跑 | 带 PBR 贴图的 GLB，最高 1536³ | 有 16 GB 以上显卡时质量最好 |
+| TripoSplat（VAST） | 模型合计约 3.1 GiB，轻量 | 高斯泼溅 SPZ，可 `SplatToMesh` 转 GLB | 8 GB 显卡 |
+
+模型文件（1 GiB = 1,073,741,824 字节）：
+
+| 文件 | 目标目录 | 大小 | 作用 |
+|---|---|---|---|
+| `trellis_2_int8_convrot.safetensors` | `models\diffusion_models\` | 4.89 GiB | TRELLIS.2 主干，INT8 |
+| `trellis_2_shape_vae_bf16.safetensors` | `models\vae\` | 1.02 GiB | 结构与形状解码 |
+| `trellis_2_texture_vae_bf16.safetensors` | `models\vae\` | 0.88 GiB | 贴图解码 |
+| `dino_v3_vit_l.safetensors` | `models\clip_vision\` | 1.13 GiB | 图像条件编码 |
+| `birefnet.safetensors` | `models\background_removal\` | 0.41 GiB | 去背景，两条路线共用 |
+| `triposplat_fp16.safetensors` | `models\diffusion_models\` | 0.69 GiB | TripoSplat 主干 |
+| `triposplat_vae_decoder_fp16.safetensors` | `models\vae\` | 0.54 GiB | 泼溅解码 |
+| `flux2-vae.safetensors` | `models\vae\` | 0.31 GiB | 潜空间编码 |
+| `dino_v3_vit_h.safetensors` | `models\clip_vision\` | 1.57 GiB | TripoSplat 图像条件 |
+
+Hugging Face 直连在大陆经常超时，单连接走镜像也只有 1 MB/s 左右。`tools/hf-download.ps1` 把文件切块后用多个连接并发拉取，默认走 `hf-mirror.com`，中断重跑只补缺失的分块：
+
+```powershell
+$root = 'D:\Tools\ComfyUI\ComfyUI\models'
+.\tools\hf-download.ps1 -Repo Comfy-Org/TRELLIS.2 -Root $root -Files @(
+  'diffusion_models/trellis_2_int8_convrot.safetensors',
+  'vae/trellis_2_shape_vae_bf16.safetensors',
+  'vae/trellis_2_texture_vae_bf16.safetensors',
+  'clip_vision/dino_v3_vit_l.safetensors'
+)
+.\tools\hf-download.ps1 -Repo VAST-AI/TripoSplat -Root $root -Files @(
+  'diffusion_models/triposplat_fp16.safetensors',
+  'vae/triposplat_vae_decoder_fp16.safetensors',
+  'vae/flux2-vae.safetensors',
+  'clip_vision/dino_v3_vit_h.safetensors'
+)
+.\tools\hf-download.ps1 -Repo Comfy-Org/BiRefNet -Root $root -Files @(
+  'background_removal/birefnet.safetensors'
+)
+```
+
+有稳定代理时把 `-Endpoint` 换成 `https://huggingface.co`，或者连同 `HTTPS_PROXY` 一起用。
+
+跑通一次：ComfyUI 模板库 → 3D → “Pixal3D & TRELLIS.2: Image to Model” 或 “TripoSplat: Image to Gaussian Splat”，丢一张图执行。产物在 `ComfyUI\output\3d\ComfyUI\`，TRELLIS.2/Pixal3D 出 `.glb`，TripoSplat 出 `.spz`。8 GB 显卡跑 TRELLIS.2 需要先试；OOM 就退回 TripoSplat 或 Hunyuan3D-2（内置，几何 5–6 GB，不带贴图）。
+
+实测：RTX 4060 Laptop 8 GB，TRELLIS.2 INT8、`target_resolution=1024`，首次约 2 分 30 秒，峰值显存约 7.2 GB，产出 66 MB 的 GLB。TRELLIS.2 升采样目标分辨率最低 1024（节点 `min=1024`），想再省显存只能换模型，不能往下调。
+
+模板是按较新 ComfyUI 写的，装的是旧版本时要先对齐节点签名。0.37 的 `RemeshMesh` 用 `sign_mode` 动态下拉（`udf` / `sdf`），官方模板里的 `sign_mode: "solid"` 会被校验拒绝，且 `sign_mode.fill`、`sign_mode.qef` 不是有效字段。用 `server/cmd/workflow-convert` 转换后要改成：
+
+```json
+"sign_mode": "udf",
+"sign_mode.qef": true,
+"sign_mode.drop_inverted_components": true,
+"sign_mode.drop_enclosed_components": false
+```
+
+另外，官方模板把 Pixal3D 和 TRELLIS.2 画在同一张图里，靠 `ComfySwitchNode` 切换。ComfyUI 会执行图里所有节点，所以合并模板要求两套 UNet（约 11 GB）同时装；8 GB 机器必须裁掉一条分支，只保留 TRELLIS.2 那条（删掉 Pixal3D 条件、Pixal3D UNETLoader、MoGe 节点和对应的 switch）。
+
+然后把工作流按 2.4 导出成 API Format 存进 `workflows\`。Mahoujin 会按输出节点识别管线类型：工作流里含 `Save3DAdvanced`、`SaveGLB`、`SaveGaussianSplat`、`SavePointCloud`、`Preview3D*` 任一节点，自动导入的管线 `kind` 就是 `3d`。
+
+3D 任务在 Mahoujin 里的行为：
+
+- 产物来自 ComfyUI history 的 `3d` 字段，和图片一样集中下载；`.glb` 的媒体类型是 `model/gltf-binary`。
+- 控制台只预览图片/音频/视频，3D 文件显示为普通文件，只能下载。
+- 参考图可以直接放进任务 input：`"image": "data:image/png;base64,..."` 会在创建任务时落成文件，等调度到节点后再上传进 ComfyUI 的 `input\`，替换 `{{image}}`。也支持先 `POST /api/v1/files` 拿 `file:<id>` 引用。不需要预先往 ComfyUI 的 `input\` 放图。
+
+#### 包体优化（小游戏）
+
+同一张参考图、同一套 TRELLIS.2，不同档位的实测体积：
+
+| 档位 | 纹理 | 面数 | GLB |
+|---|---|---|---|
+| 默认（模板原值） | 基础色 4096、法线 2048、AO 1024 | 694k | 66.1 MB |
+| 游戏档（`trellis2-game-3d`） | 1024 / 1024 / 512 | 19.8k | 4.98 MB |
+| 游戏档 + meshopt + WebP 1024 | WebP 1024 | 19.8k | 0.78 MB |
+| 游戏档 + Draco + WebP 512 | WebP 512 | 19.8k | 0.37 MB |
+
+游戏档工作流在 ComfyUI 的 `workflows\trellis2-game-3d.json`，相对默认档改了四个参数：
+
+| 参数 | 默认 | 游戏档 | 说明 |
+|---|---|---|---|
+| `DecimateMesh.target_face_count` | 700000 | 20000 | 面数是体积和性能的第一来源 |
+| `PrimitiveInt`（接 `UnwrapMesh.resolution` 和 `BakeTextureFromVoxel.texture_size`） | 4096 | 1024 | 基础色贴图边长 |
+| `BakeNormalMapFromMesh.resolution` | 2048 | 1024 | 法线贴图 |
+| `BakeAmbientOcclusion.resolution` | 1024 | 512 | AO 贴图 |
+| `RemeshMesh.resolution` | 768 | 512 | 重建密度，配合降面更快 |
+
+拿到 GLB 之后还能再压一层，用 [tools/optimize-glb.ps1](../tools/optimize-glb.ps1)（封装 `@gltf-transform/cli`）：
+
+```powershell
+# 1024 纹理 + meshopt，约 0.8 MB，适合主角和主要道具
+.\tools\optimize-glb.ps1 -Path .\mahoujin-output\game-axe.glb -Preset balanced
+
+# 512 纹理 + meshopt，约 0.4 MB，适合场景小物件
+.\tools\optimize-glb.ps1 -Path .\mahoujin-output\game-axe.glb -Preset small
+
+# 512 纹理 + Draco，约 0.35 MB，运行时需要 Draco 解码器
+.\tools\optimize-glb.ps1 -Path .\mahoujin-output\game-axe.glb -Preset tiny
+```
+
+引擎侧注意：
+
+- meshopt 和 Draco 是 glTF 扩展，不是所有运行时都默认支持。three.js 要挂 `MeshoptDecoder` 或 `DRACOLoader`，Godot 4 支持 meshopt 不支持 Draco，Unity 用 glTFast 两者都行，微信/抖音小游戏需要把解码器打进包，体积会反过来吃掉一点收益。
+- 不确定引擎支持情况时用 `-Preset texture-only`：只转 WebP 贴图，不碰几何，任何 glTF 2.0 运行时都能读。
+- WebP 贴图在 iOS 14+ / Android 4.0+ 的 WebGL 里都可用；要兼容极老机型可以改回 PNG，但体积会翻几倍。
+- 小游戏单模型预算参考：主角 1–2 MB、道具 0.3–0.8 MB、场景小物件 0.2 MB 以内。生成完先用 `-Preset small` 压，再按引擎支持情况决定是否启用几何压缩。
+
+
 ## 3. YuE2 全套组件
 
 ### 3.1 两种部署形态

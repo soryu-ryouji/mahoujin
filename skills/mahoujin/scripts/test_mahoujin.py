@@ -198,6 +198,29 @@ class MahoujinCliTest(unittest.TestCase):
                 {"name": "bad.mp3", "url": "https://example.com/steal-token"}, self.output / "bad.mp3"
             )
 
+    def test_cli_embeds_reference_image(self) -> None:
+        reference = Path(self.temp.name) / "reference.png"
+        reference.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        code, _stdout, _stderr = self.run_cli(
+            "submit", "--pipeline", "comfyui-trellis2-game-3d",
+            "--input-json", '{"note":"keep"}',
+            "--image", str(reference), "--title", "axe",
+            "--idempotency-key", "image-test-key",
+        )
+        self.assertEqual(code, 0)
+        job = self.server.state.jobs["job-test"]
+        self.assertTrue(job["input"]["image"].startswith("data:image/png;base64,"))
+        self.assertEqual(job["input"]["title"], "axe")
+        self.assertEqual(job["input"]["note"], "keep")
+
+    def test_file_data_url_rejects_missing_and_oversize(self) -> None:
+        with self.assertRaises(mahoujin.MahoujinError):
+            mahoujin.file_data_url(str(Path(self.temp.name) / "missing.png"))
+        big = Path(self.temp.name) / "big.png"
+        big.write_bytes(b"0" * (mahoujin.MAX_INLINE_FILE_BYTES + 1))
+        with self.assertRaises(mahoujin.MahoujinError):
+            mahoujin.file_data_url(str(big))
+
 
 if __name__ == "__main__":
     unittest.main()

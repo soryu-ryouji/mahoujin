@@ -1,12 +1,12 @@
-# ComfyUI 图像任务
+# ComfyUI 图像与 3D 任务
 
 Mahoujin 使用节点已保存的 **API Format** workflow。普通 ComfyUI 页面导出的 UI Format 不是同一种格式。
 
 ## 选择管线
 
-1. 用 `pipelines --kind image` 找到已有管线。
+1. 用 `pipelines --kind image` 或 `pipelines --kind 3d` 找到已有管线。
 2. 用 `nodes --pipeline <名称>` 确认在线支持节点。
-3. 查看管线 `config.workflow` 中的输入和模板占位符，不猜测 checkpoint、LoRA 或模型名称。
+3. 查看管线 `config.workflow` 中的输入和模板占位符，不猜测 checkpoint、LoRA、3D 模型名称。
 
 模板规则：
 
@@ -27,6 +27,12 @@ python scripts/mahoujin.py generate \
   --output-dir ./mahoujin-output
 ```
 
-用户没有指定管线时使用实际发现的名称，不固定假设为 `character-image`。任务成功后下载所有图片或 GIF 产物，返回实际保存路径。
+用户没有指定管线时使用实际发现的名称，不固定假设为 `character-image`。任务成功后下载所有产物：图像管线是图片或 GIF，3D 管线是 `.glb`、`.ply`、`.spz` 等模型文件，可能同时带预览图。返回实际保存路径。
+
+## 参考图与 3D 管线
+
+- 3D 管线通常需要一个 `image` 输入。可以传 `data:image/png;base64,...`，也可以先调 `POST /api/v1/files` 拿 `file:<id>` 再传引用；不要把图片路径或 URL 当成文件名传。
+- 同一台 ComfyUI 上常有两个 3D 管线：默认档和 `-game-3d` 游戏档。小游戏、包体敏感的项目优先用游戏档，默认档出的是 60 MB 级高模。
+- 生成完的 GLB 仍建议用 `tools/optimize-glb.ps1` 压纹理和几何；这一步不属于 Mahoujin 任务。
 
 只有用户明确要求管理 workflow 时才调用节点 workflow 写入、发现或管线修改接口。API Format workflow 可以执行自定义节点，不能把它当作无副作用的 JSON 上传。

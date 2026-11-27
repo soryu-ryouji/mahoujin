@@ -27,6 +27,7 @@ Authorization: Bearer <MAHOUJIN_API_TOKEN>
 | `GET /api/v1/jobs/{id}` | 任务详情和产物 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
 | `GET /api/v1/artifacts/{id}/content` | 下载已集中保存的产物，支持 Range |
+| `POST /api/v1/files` | 上传参考图等任务输入文件，返回 `file:<id>` |
 
 节点是否可调度同时取决于：`enabled=true`、`health="online"`、`blocked=false`，以及 `pipelines` 包含目标管线。不要只看 client 在线就提交未知管线。
 
@@ -66,6 +67,28 @@ curl --fail-with-body \
 ```
 
 Windows 使用 `curl.exe`，或者优先用 Skill 自带脚本避免 JSON 转义差异。
+
+## 参考图与文件输入
+
+图像/3D 管线可以吃参考图。两种传法：
+
+```json
+// 内联：创建任务时自动落盘，适合 2 MB 以内的图
+{"pipeline": "comfyui-trellis2-game-3d", "input": {"image": "data:image/png;base64,iVBORw0...", "title": "axe"}}
+
+// 先上传再引用：适合大图，返回的 reference 直接放进 input
+{"pipeline": "comfyui-trellis2-game-3d", "input": {"image": "file:file_4ca080943bc0cd58", "title": "axe"}}
+```
+
+上传接口接收 multipart 字段 `file`，或直接发原始字节并带 `X-File-Name`，单文件上限 16 MiB：
+
+```bash
+curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
+  -F "file=@./reference.png" "$MAHOUJIN_URL/api/v1/files"
+# => {"id":"file_...","name":"reference.png","mediaType":"image/png","size":1106832,"reference":"file:file_..."}
+```
+
+`file:<id>` 在任务调度到具体节点后才上传进该节点的 ComfyUI `input/` 目录，文件名是 `mj_<jobId>_<序号>.<ext>`，工作流里的 `{{image}}` 会被替换成它。任务详情返回的 `input.image` 保留 `file:<id>` 形式。
 
 ## 等待与下载
 

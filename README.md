@@ -189,7 +189,7 @@ go run ./cmd/server
 
 ## 当前 Provider 状态
 
-- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；所有请求经 client agent 转发。
+- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；所有请求经 client agent 转发。带 3D 输出节点（`Save3DAdvanced`、`SaveGLB` 等）的 workflow 导入为 `kind = 3d` 管线，产物从 history 的 `3d` 字段收集。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
 - **YuE2**：client 声明、`/synth` 提交、`/job` 轮询和 multipart 产物下载已接入；管线需在 client 配置中显式声明（`tools/yue2-node` 的 `configure.ps1` 会生成）。正式批量使用前在目标节点完成一次短生成联调。
 
 ## 验证

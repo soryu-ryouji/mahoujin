@@ -90,6 +90,8 @@ curl.exe -X POST 'http://127.0.0.1:8080/api/v1/pipelines' `
 - 大整数通过 `json.Number` 处理，不会先转为 float64，适用于 ComfyUI 64 位 seed。
 - 管线的 `name`、`kind`、`provider` 创建后不可修改；需要变更时新建管线。
 
+ComfyUI 管线支持 `kind = "image"` 和 `"3d"`。自动发现时，workflow 里含 `Save3DAdvanced`、`SaveGLB`、`SaveGaussianSplat`、`SavePointCloud`、`Preview3D*` 任一节点就导入为 `3d`，否则按 `image` 处理。3D 产物来自 ComfyUI history 的 `3d` 字段，和图片一起集中保存；`.glb` 会记为 `model/gltf-binary`，控制台只能下载、不做预览。
+
 ### 2. 在目标机器配置 client 资源
 
 把 `mahoujin-client` 和一份 `mahoujin-client.toml` 复制到生成机器。完整字段见 [client/README.md](../client/README.md)，最小示例：

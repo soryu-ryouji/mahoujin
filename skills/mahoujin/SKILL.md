@@ -1,6 +1,6 @@
 ---
 name: mahoujin
-description: 通过 Mahoujin 中心 HTTP API 使用多机 GPU 资源，发现图像/音频管线，提交 ComfyUI 或 YuE2 任务，等待结果、取消任务并下载产物。用户要求用 Mahoujin 生图、生成歌曲/BGM、查看节点或 GPU、排查任务、批量生成时使用。不需要 MCP；不要绕过中心 Server 直接访问生成节点。
+description: 通过 Mahoujin 中心 HTTP API 使用多机 GPU 资源，发现图像/3D/音频管线，提交 ComfyUI 或 YuE2 任务，等待结果、取消任务并下载产物。用户要求用 Mahoujin 生图、生成 3D 模型、生成歌曲/BGM、查看节点或 GPU、排查任务、批量生成时使用。不需要 MCP；不要绕过中心 Server 直接访问生成节点。
 ---
 
 # Mahoujin
@@ -32,7 +32,7 @@ Linux/macOS 使用 `export MAHOUJIN_URL=...` 和 `export MAHOUJIN_API_TOKEN=...`
 python scripts/mahoujin.py summary
 python scripts/mahoujin.py nodes
 
-# 发现管线；音频任务可添加 --kind audio
+# 发现管线；3D 任务可加 --kind 3d，音频任务可加 --kind audio
 python scripts/mahoujin.py pipelines
 
 # 一步完成提交、等待和下载
@@ -43,6 +43,28 @@ python scripts/mahoujin.py generate \
 ```
 
 所有命令输出 UTF-8 JSON；错误写 stderr 并返回非零状态。`generate` 成功时返回任务和本地下载文件列表。
+
+## 3D 模型任务
+
+3D 管线的 `kind` 是 `3d`，input 基本就是一张参考图加标题：
+
+```bash
+# 找 3D 管线，并确认有在线节点支持
+python scripts/mahoujin.py pipelines --kind 3d
+python scripts/mahoujin.py nodes --pipeline comfyui-trellis2-game-3d
+
+# --image 会把本地图片转成 data URL；--title 决定产物文件名前缀
+python scripts/mahoujin.py generate \
+  --pipeline comfyui-trellis2-game-3d \
+  --image ./reference.png \
+  --title hero-axe \
+  --output-dir ./mahoujin-output
+```
+
+- 产物里 `.glb` 是模型文件，同时会有若干张预览 PNG；全部下载再汇报。
+- `--image` 上限 16 MiB；更大的图先 `POST /api/v1/files` 拿 `file:<id>`，再用 `--input-json '{"image":"file:..."}'`。不要传本地路径或图片 URL 当文件名。
+- 管线名带 `game` 的是小游戏档（约 5 MB GLB），不带的是高模默认档（约 60 MB）。包体敏感时选游戏档；产物还可以再用 `tools/optimize-glb.ps1` 压到 0.4–0.8 MB。
+- 3D 任务单机约 100–160 秒，不要因为 10 秒没结果就判定失败或重复提交。
 
 ## 标准工作流程
 

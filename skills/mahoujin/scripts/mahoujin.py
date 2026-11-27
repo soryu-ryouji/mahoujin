@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -17,6 +18,16 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 TERMINAL_STATES = {"succeeded", "failed", "cancelled"}
+
+# 与 Server 的 /api/v1/files 上限保持一致；内联 data URL 也走同一上限。
+MAX_INLINE_FILE_BYTES = 16 << 20
+MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 
 
 class MahoujinError(RuntimeError):
@@ -45,6 +56,22 @@ def read_input(path: str | None, inline: str | None) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise MahoujinError("input 必须是 JSON 对象，不能是数组、字符串或 null")
     return value
+
+
+def file_data_url(path: str) -> str:
+    """把本地文件读成 data URL；Server 会在创建任务时把它落成 file:<id>。"""
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise MahoujinError(f"文件不存在：{source}")
+    data = source.read_bytes()
+    if not data:
+        raise MahoujinError(f"文件为空：{source}")
+    if len(data) > MAX_INLINE_FILE_BYTES:
+        raise MahoujinError(
+            f"文件 {source.name} 超过 16 MiB；先压缩，或直接调用 POST /api/v1/files 改用 file:<id> 引用"
+        )
+    media_type = MEDIA_TYPES.get(source.suffix.lower(), "application/octet-stream")
+    return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 class Mahoujin:
@@ -232,6 +259,9 @@ def add_submit_options(parser: argparse.ArgumentParser) -> None:
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--input", help="UTF-8 input JSON 文件；- 表示 stdin")
     source.add_argument("--input-json", help="直接提供 input JSON 对象")
+    parser.add_argument("--image", help="参考图路径；自动转成 data URL 写进 input")
+    parser.add_argument("--image-field", default="image", help="参考图写入的字段名，默认 image")
+    parser.add_argument("--title", help="写入 input.title；产物文件名会跟着变")
     parser.add_argument("--max-attempts", type=int, default=1, choices=range(1, 6))
     parser.add_argument("--idempotency-key", help="网络重试时沿用原键；新任务不要复用旧键")
 
@@ -250,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("summary", help="查看中心概况")
 
     pipelines = commands.add_parser("pipelines", help="列出管线")
-    pipelines.add_argument("--kind", choices=["image", "audio"])
+    pipelines.add_argument("--kind", choices=["image", "3d", "audio"])
     pipelines.add_argument("--provider", choices=["comfyui", "yue2"])
 
     nodes = commands.add_parser("nodes", help="列出节点")
@@ -330,6 +360,10 @@ def main(arguments: list[str] | None = None) -> int:
             if len(key) > 128:
                 raise MahoujinError("Idempotency-Key 不能超过 128 个字符")
             input_object = read_input(args.input, args.input_json)
+            if getattr(args, "image", None):
+                input_object[args.image_field] = file_data_url(args.image)
+            if getattr(args, "title", None):
+                input_object["title"] = args.title
             print(f"Idempotency-Key: {key}", file=sys.stderr)
             job = client.create_job(args.pipeline, input_object, args.max_attempts, key)
             if args.command == "submit":
