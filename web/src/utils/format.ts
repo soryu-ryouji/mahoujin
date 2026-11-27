@@ -1,4 +1,4 @@
-import type { JobStatus, NodeHealth, PipelineKind, Provider } from '../types'
+import type { Job, JobStatus, NodeHealth, PipelineKind, Provider } from '../types'
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -69,6 +69,29 @@ export const kindLabels: Record<PipelineKind, string> = {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
+}
+
+// 任务没有独立的 name 字段；input.title 是显式展示名，图片任务还可以用 prompt 兜底。
+const IMAGE_PROMPT_TITLE_LENGTH = 48
+
+function promptTitle(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const text = value.replace(/\s+/g, ' ').trim()
+  const characters = Array.from(text)
+  if (!characters.length) return ''
+  return characters.length > IMAGE_PROMPT_TITLE_LENGTH
+    ? `${characters.slice(0, IMAGE_PROMPT_TITLE_LENGTH).join('')}…`
+    : text
+}
+
+export function jobTitle(job: Pick<Job, 'input' | 'pipeline' | 'kind'>): string {
+  const title = job.input?.title
+  if (typeof title === 'string' && title.trim()) return title.trim()
+  if (job.kind === 'image') {
+    const prompt = promptTitle(job.input?.prompt)
+    if (prompt) return prompt
+  }
+  return job.pipeline
 }
 
 export function saveBlob(blob: Blob, filename: string): void {

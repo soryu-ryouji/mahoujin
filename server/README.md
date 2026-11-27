@@ -234,6 +234,8 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 
 任务成功后，响应的 `artifacts[]` 包含鉴权下载地址。文件已经集中保存到 Server，原 ComfyUI 资源离线也不影响下载。
 
+任务 input 支持可选的 `title`：用于 Dashboard 标题和产物下载文件名。ComfyUI 管线会把它当作普通模板变量；YuE2 Provider 会在提交前移除，不会发给 yue-server。省略时产物沿用 Provider 的原始文件名。
+
 ## HTTP API
 
 除 `GET /api/v1/health` 外，均需 `Authorization: Bearer <token>`，也支持 `X-API-Key`。client 心跳与 agent 转发使用独立的 `client-token`。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -414,8 +415,10 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 		s.handleExecutionError(ctx, job, node, implementation, remoteJobID, err)
 		return
 	}
-	for _, remoteArtifact := range artifacts {
-		if err := s.saveArtifact(ctx, implementation, node, job.ID, remoteArtifact); err != nil {
+	title := jobArtifactTitle(job)
+	for index, remoteArtifact := range artifacts {
+		displayName := artifactName(title, remoteArtifact, index, len(artifacts))
+		if err := s.saveArtifact(ctx, implementation, node, job.ID, remoteArtifact, displayName); err != nil {
 			s.logger.Error("save artifact", "job_id", job.ID, "error", err)
 			if cause := context.Cause(ctx); !errors.Is(cause, errServerStopped) && !errors.Is(cause, errUserCancelled) {
 				s.finishLocal(job, "远端已完成，但保存产物失败: "+err.Error())
@@ -490,7 +493,7 @@ func (s *Scheduler) quarantineJob(job model.Job, status model.JobStatus, message
 	return nil
 }
 
-func (s *Scheduler) saveArtifact(ctx context.Context, implementation provider.Provider, node model.Node, jobID string, remote provider.RemoteArtifact) error {
+func (s *Scheduler) saveArtifact(ctx context.Context, implementation provider.Provider, node model.Node, jobID string, remote provider.RemoteArtifact, displayName string) error {
 	hash := sha256.Sum256([]byte(jobID + "\x00" + remote.Reference))
 	artifactID := "artifact_" + hex.EncodeToString(hash[:16])
 	if existing, err := s.store.GetArtifact(ctx, artifactID); err == nil {
@@ -522,6 +525,9 @@ func (s *Scheduler) saveArtifact(ctx context.Context, implementation provider.Pr
 		return closeErr
 	}
 	name := filepath.Base(remote.Name)
+	if displayName != "" {
+		name = displayName
+	}
 	if name == "." || name == "" {
 		name = "artifact"
 	}
@@ -545,4 +551,56 @@ func (s *Scheduler) saveArtifact(ctx context.Context, implementation provider.Pr
 		return err
 	}
 	return nil
+}
+
+// jobArtifactTitle 读取任务 input 里的 title。title 只用于 Mahoujin 的展示和下载文件名，
+// 不参与 Provider 请求；没有 title 时保留 Provider 给出的原始产物名。
+func jobArtifactTitle(job model.Job) string {
+	if len(job.Input) == 0 {
+		return ""
+	}
+	var input struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(job.Input, &input); err != nil {
+		return ""
+	}
+	return safeFileName(input.Title)
+}
+
+func artifactName(title string, remote provider.RemoteArtifact, index, total int) string {
+	if title == "" {
+		return ""
+	}
+	extension := filepath.Ext(filepath.Base(remote.Name))
+	if total > 1 {
+		return fmt.Sprintf("%s-%02d%s", title, index+1, extension)
+	}
+	return title + extension
+}
+
+// safeFileName 去掉路径分隔符和 Windows 不允许的字符，并限制长度，避免 title 破坏下载文件名。
+func safeFileName(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	const maxRunes = 80
+	var builder strings.Builder
+	written := 0
+	for _, character := range value {
+		if written >= maxRunes {
+			break
+		}
+		if character < 0x20 || character == 0x7f {
+			continue
+		}
+		if strings.ContainsRune(`<>:"/\|?*`, character) {
+			character = '-'
+		}
+		builder.WriteRune(character)
+		written++
+	}
+	name := strings.TrimSpace(builder.String())
+	return strings.TrimRight(name, ". ")
 }

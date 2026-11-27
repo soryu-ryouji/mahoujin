@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   Ban,
@@ -8,6 +8,7 @@ import {
   CircleAlert,
   Clock3,
   Copy,
+  Download,
   FileBox,
   FileJson2,
   Hash,
@@ -31,14 +32,16 @@ import LoadingState from '../components/LoadingState.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { fetchArtifact } from '../api'
+import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useJobsStore } from '../stores/jobs'
 import type { Artifact, Job, JobStatus } from '../types'
-import { errorMessage, formatDate, jobStatusLabels, kindLabels, providerLabels, shortId } from '../utils/format'
+import { errorMessage, formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
 const jobs = useJobsStore()
 const route = useRoute()
 const toasts = useToasts()
+const { downloading: downloadingArtifact, download: downloadArtifact } = useArtifactDownload()
 const JOB_VIEW_STORAGE_KEY = 'mahoujin.jobs.view'
 type JobViewMode = 'list' | 'grid'
 function storedViewMode(): JobViewMode {
@@ -60,6 +63,8 @@ const viewerArtifact = ref<Artifact | null>(null)
 const audioJobId = ref('')
 const audioLoadingId = ref('')
 const audioPlaying = ref(false)
+const selectedTitle = computed(() => (jobs.selected ? jobTitle(jobs.selected) : ''))
+const viewerTitle = computed(() => (viewerJob.value ? jobTitle(viewerJob.value) : undefined))
 let pollTimer: number | undefined
 let audioEl: HTMLAudioElement | null = null
 let audioObjectUrl = ''
@@ -216,6 +221,11 @@ async function copyKey(value: string) {
   }
 }
 
+function downloadFirst(job: Job) {
+  const artifact = job.artifacts[0]
+  if (artifact) void downloadArtifact(artifact)
+}
+
 watch(statusFilter, () => {
   pauseAudio()
   closePreview()
@@ -280,8 +290,8 @@ onBeforeUnmount(() => {
                 <div class="job-cell">
                   <JobThumb :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
                   <div class="job-cell__text">
-                    <button class="job-name-link" type="button" :title="`查看 ${job.pipeline} 任务详情`" @click="openJob(job)">{{ job.pipeline }}</button>
-                    <span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                    <button class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
+                    <span><template v-if="jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }} · <span class="mono">{{ shortId(job.id) }}</span></span>
                   </div>
                 </div>
               </td>
@@ -290,7 +300,7 @@ onBeforeUnmount(() => {
               <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
               <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
               <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
-              <td data-label="操作" class="align-right"><div class="table-actions"><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button></div></td>
+              <td data-label="操作" class="align-right"><div class="table-actions"><button v-if="job.artifacts.length" class="icon-button icon-button--small" :title="`下载 ${job.artifacts[0]?.name || '首个产物'}`" aria-label="下载首个产物" :disabled="downloadingArtifact === job.artifacts[0]?.id" @click="downloadFirst(job)"><LoaderCircle v-if="downloadingArtifact === job.artifacts[0]?.id" class="spin" :size="16" /><Download v-else :size="16" /></button><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button></div></td>
             </tr></tbody>
           </table>
         </div>
@@ -305,7 +315,7 @@ onBeforeUnmount(() => {
     <AppModal :open="detailOpen" title="任务详情" :description="jobs.selected?.id" width="large" @close="closeDetail">
       <LoadingState v-if="jobs.detailLoading && !jobs.selected" label="正在读取任务详情…" />
       <div v-else-if="jobs.selected" class="job-detail">
-        <div class="job-detail__hero"><div><span class="job-detail__pipeline-icon"><Braces :size="24" /></span><div><h3>{{ jobs.selected.pipeline }}</h3><p>{{ kindLabels[jobs.selected.kind] }} · {{ providerLabels[jobs.selected.provider] }}</p></div></div><StatusBadge :status="jobs.selected.status" :label="jobStatusLabels[jobs.selected.status]" /></div>
+        <div class="job-detail__hero"><div><span class="job-detail__pipeline-icon"><Braces :size="24" /></span><div><h3>{{ selectedTitle }}</h3><p><template v-if="selectedTitle !== jobs.selected.pipeline">{{ jobs.selected.pipeline }} · </template>{{ kindLabels[jobs.selected.kind] }} · {{ providerLabels[jobs.selected.provider] }}</p></div></div><StatusBadge :status="jobs.selected.status" :label="jobStatusLabels[jobs.selected.status]" /></div>
         <div v-if="jobs.detailLoading" class="detail-updating"><span class="spinner" />正在同步最新状态…</div>
         <div v-if="jobs.selected.error" class="job-failure"><CircleAlert :size="20" /><div><strong>失败原因</strong><p>{{ jobs.selected.error }}</p></div></div>
         <div class="detail-grid">
@@ -330,6 +340,6 @@ onBeforeUnmount(() => {
       <template #footer><button class="button button--secondary" @click="cancelOpen = false">保留任务</button><button class="button button--danger" :disabled="cancelling" @click="cancel"><LoaderCircle v-if="cancelling" class="spin" :size="16" />确认取消</button></template>
     </AppModal>
 
-    <MediaViewer :artifact="viewerArtifact" :title="viewerJob?.pipeline" @close="closePreview" />
+    <MediaViewer :artifact="viewerArtifact" :title="viewerTitle" @close="closePreview" />
   </div>
 </template>

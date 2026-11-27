@@ -306,6 +306,8 @@ func mergeYuERequest(config, input []byte) (map[string]any, error) {
 	if strings.TrimSpace(format) == "" {
 		merged["output_format"] = "mp3"
 	}
+	// title 只是 Mahoujin 的展示名和下载文件名，YuE2 的 /synth 不接受该字段。
+	delete(merged, "title")
 	return merged, nil
 }
 

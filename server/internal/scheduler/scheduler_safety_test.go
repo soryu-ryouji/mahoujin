@@ -208,7 +208,7 @@ func TestArtifactResumeDoesNotDuplicateDownload(t *testing.T) {
 	scheduler := New(storage, provider.NewRegistry(implementation, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler))
 	remote := provider.RemoteArtifact{Name: "same.png", MediaType: "image/png", Reference: "full-reference"}
 	for range 2 {
-		if err := scheduler.saveArtifact(context.Background(), implementation, model.Node{}, "job-0", remote); err != nil {
+		if err := scheduler.saveArtifact(context.Background(), implementation, model.Node{}, "job-0", remote, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

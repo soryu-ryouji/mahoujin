@@ -12,6 +12,7 @@
 
 | 字段 | 说明 |
 |---|---|
+| `title` | 可选，仅用于任务中心展示和音频下载文件名；不会发送给 YuE2，省略时显示管线名 |
 | `style` | YuE2 直接读取的英文风格描述 |
 | `lyrics` | 实际演唱的歌词和英文段落标签 |
 | `seed` | 声学随机种子；省略或负数表示随机 |
@@ -51,6 +52,6 @@ python scripts/mahoujin.py generate \
 
 默认一次生成一首，即 `lm_batch_size = 1`、`synth_batch_size = 1`。需要多个不同结果时明确用户要求，再创建对应数量的任务；不要以网络重试为理由生成多个任务。
 
-成功后返回 MP3 或管线指定的其他音频文件。失败时报告任务 `error`，不擅自更改风格、歌词或 seed 重试。需要复用时保存任务 ID、input、实际 seed 和产物路径。
+成功后返回 MP3 或管线指定的其他音频文件。建议在 input 里提供 `title`，否则产物会保留 `yue2-<远端任务ID>` 这类技术文件名。失败时报告任务 `error`，不擅自更改风格、歌词或 seed 重试。需要复用时保存任务 ID、input、实际 seed 和产物路径。
 
 官方 YuE2 Studio 的写作资源可作为额外参考：<https://github.com/timoncool/YuE2-Studio/blob/main/docs/mcp-skill.md>。调用 Mahoujin 时不要求安装或启动 Studio MCP。

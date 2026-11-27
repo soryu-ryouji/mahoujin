@@ -386,6 +386,10 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .job-card__title span { color: var(--muted); font-size: 10px; }
 .job-card__meta { display: flex; justify-content: space-between; gap: 8px; color: var(--faint); font-size: 10px; }
 .job-card__meta .mono { color: var(--muted); }
+.job-card__actions { margin-top: 1px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.job-card__download { min-height: 26px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-2); background: var(--surface); font-size: 10px; }
+.job-card__download:hover:not(:disabled) { color: var(--accent-strong); border-color: #dcdffb; background: var(--accent-soft); }
+.job-card__actions-hint { color: var(--faint); font-size: 10px; }
 .job-error-preview { max-width: 170px; margin-top: 2px; padding: 0; display: block; border: 0; background: none; color: #a85c63; font-size: 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-assignment { display: flex; flex-direction: column; }
 .node-assignment > span { font-size: 11px; }
