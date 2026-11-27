@@ -5,7 +5,6 @@ import {
   Info,
   LoaderCircle,
   LockKeyhole,
-  RefreshCw,
   Search,
   Server,
 } from 'lucide-vue-next'
@@ -77,7 +76,6 @@ onMounted(() => {
           <select v-model="healthFilter" class="select select--compact" aria-label="按健康状态筛选">
             <option value="">全部健康状态</option><option value="online">在线</option><option value="offline">离线</option><option value="unknown">未检查</option>
           </select>
-          <button class="icon-button icon-button--small" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="15" :class="{ spin: nodes.loading }" /></button>
         </div>
       </div>
 

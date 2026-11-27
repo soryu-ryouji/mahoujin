@@ -6,7 +6,6 @@ import {
   Edit3,
   LoaderCircle,
   Plus,
-  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -152,7 +151,6 @@ onMounted(() => void pipelines.load())
         <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线名称或描述…" aria-label="搜索管线" /></div>
         <div class="filter-bar__right">
           <select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="3d">3D 生成</option><option value="audio">音频生成</option></select>
-          <button class="icon-button icon-button--small" type="button" title="刷新管线" aria-label="刷新管线" :disabled="pipelines.loading" @click="pipelines.load"><RefreshCw :size="15" :class="{ spin: pipelines.loading }" /></button>
           <button class="button button--primary button--small" @click="openCreate"><Plus :size="15" />新建管线</button>
         </div>
       </div>

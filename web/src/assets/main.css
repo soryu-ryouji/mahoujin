@@ -312,8 +312,6 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .view-toggle button { min-height: 27px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 11px; transition: .12s; }
 .view-toggle button:hover { color: var(--text-2); }
 .view-toggle button.active { color: var(--text); background: var(--surface); box-shadow: var(--shadow); font-weight: 500; }
-.polling-indicator { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; white-space: nowrap; }
-.polling-indicator .live-dot { width: 5px; height: 5px; }
 .job-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px; }
 .job-card { min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); transition: border-color .15s, box-shadow .15s; }
 .job-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
@@ -596,7 +594,6 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
   .segmented-filter { overflow-x: auto; }
   .segmented-filter button { flex: 1; white-space: nowrap; }
   .job-filter-bar__right { justify-content: space-between; }
-  .polling-indicator { justify-content: flex-end; }
 }
 
 @media (max-width: 560px) {

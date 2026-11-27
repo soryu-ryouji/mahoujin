@@ -311,7 +311,6 @@ onBeforeUnmount(() => {
             <button type="button" :class="{ active: viewMode === 'list' }" :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
             <button type="button" :class="{ active: viewMode === 'grid' }" :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
           </div>
-          <div class="polling-indicator"><span class="live-dot" /><span>自动刷新</span><button class="icon-button icon-button--small" type="button" title="立即刷新" aria-label="立即刷新" :disabled="jobs.loading" @click="refresh()"><RefreshCw :size="16" :class="{ spin: jobs.loading }" /></button></div>
         </div>
       </div>
       <ErrorState v-if="jobs.error" :message="jobs.error" @retry="refresh()" />
