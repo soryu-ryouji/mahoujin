@@ -254,13 +254,12 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .client-block__title > span:first-child svg { color: var(--accent); }
 .client-block__empty { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .client-block__empty svg { margin-top: 1px; color: var(--amber); }
-.client-gpu-list { display: flex; flex-direction: column; gap: 9px; }
-.client-gpu { display: flex; flex-direction: column; gap: 4px; }
+.client-gpu-list { display: flex; flex-direction: column; gap: 12px; }
+.client-gpu { display: flex; flex-direction: column; gap: 6px; }
 .client-gpu__head { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .client-gpu__head strong { font-size: 11px; font-weight: 600; }
 .client-gpu__name { flex: 1; min-width: 0; color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.client-gpu__value { color: var(--text); font-size: 11px; font-weight: 600; }
-.client-gpu__memory { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; }
+.client-gpu__temp { color: var(--muted); font-size: 10px; }
 .client-gpu .progress { margin-bottom: 0; }
 .client-meter-list { display: flex; flex-direction: column; gap: 10px; }
 .client-meter { display: flex; flex-direction: column; gap: 4px; }

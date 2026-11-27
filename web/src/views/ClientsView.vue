@@ -63,11 +63,6 @@ function systemMemoryPercent(system: SystemMetrics | null): number | null {
   return usagePercent(system.memoryUsed, system.memoryTotal)
 }
 
-function memoryLabel(gpus: GPUMetrics[]): string {
-  const total = gpus.reduce((result, gpu) => ({ used: result.used + gpu.memoryUsed, total: result.total + gpu.memoryTotal }), { used: 0, total: 0 })
-  return `${formatBytes(total.used)} / ${formatBytes(total.total)}`
-}
-
 function providerLabel(provider: Provider): string {
   return providerLabels[provider] ?? provider
 }
@@ -167,24 +162,32 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
             <section class="client-block">
               <div class="client-block__title">
                 <span><Cpu :size="13" />GPU 占用</span>
-                <span v-if="client.gpus.length">{{ client.gpus.length }} 张 · 显存 {{ memoryLabel(client.gpus) }}</span>
+                <span v-if="client.gpus.length">{{ client.gpus.length }} 张</span>
               </div>
               <div v-if="client.gpus.length" class="client-gpu-list">
                 <div v-for="gpu in client.gpus" :key="gpu.index" class="client-gpu">
                   <div class="client-gpu__head">
                     <strong>GPU {{ gpu.index }}</strong>
                     <span class="client-gpu__name" :title="gpu.name">{{ gpu.name }}</span>
-                    <span class="client-gpu__value">{{ percentLabel(gpu.utilization) }}</span>
+                    <span v-if="gpu.temperature !== null" class="client-gpu__temp">{{ gpu.temperature }}°C</span>
                   </div>
-                  <UsageBar :value="gpu.utilization" :title="`核心利用率 ${percentLabel(gpu.utilization)}`" />
-                  <div class="client-gpu__memory">
-                    <span>显存 {{ formatBytes(gpu.memoryUsed) }} / {{ formatBytes(gpu.memoryTotal) }}</span>
-                    <span>{{ gpuMemoryPercent(gpu).toFixed(0) }}%<template v-if="gpu.temperature !== null"> · {{ gpu.temperature }}°C</template></span>
+                  <div class="client-meter">
+                    <div class="client-meter__head">
+                      <span>核心利用率</span>
+                      <strong>{{ percentLabel(gpu.utilization) }}</strong>
+                    </div>
+                    <UsageBar :value="gpu.utilization" :title="`核心利用率 ${percentLabel(gpu.utilization)}`" />
                   </div>
-                  <UsageBar
-                    :value="gpuMemoryPercent(gpu)"
-                    :title="`显存占用 ${gpuMemoryPercent(gpu).toFixed(0)}%（${formatBytes(gpu.memoryUsed)} / ${formatBytes(gpu.memoryTotal)}）`"
-                  />
+                  <div class="client-meter">
+                    <div class="client-meter__head">
+                      <span>显存 {{ formatBytes(gpu.memoryUsed) }} / {{ formatBytes(gpu.memoryTotal) }}</span>
+                      <strong>{{ gpuMemoryPercent(gpu).toFixed(0) }}%</strong>
+                    </div>
+                    <UsageBar
+                      :value="gpuMemoryPercent(gpu)"
+                      :title="`显存占用 ${gpuMemoryPercent(gpu).toFixed(0)}%（${formatBytes(gpu.memoryUsed)} / ${formatBytes(gpu.memoryTotal)}）`"
+                    />
+                  </div>
                 </div>
               </div>
               <p v-else class="client-block__empty"><TriangleAlert :size="13" />未收到 GPU 数据，client 未安装 nvidia-smi 或没有 NVIDIA GPU。</p>
@@ -193,7 +196,6 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
             <section class="client-block">
               <div class="client-block__title">
                 <span><Gauge :size="13" />主机占用</span>
-                <span v-if="client.system">内存 {{ formatBytes(client.system.memoryUsed) }} / {{ formatBytes(client.system.memoryTotal) }}</span>
               </div>
               <div v-if="client.system" class="client-meter-list">
                 <div class="client-meter">
@@ -205,7 +207,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
                 </div>
                 <div class="client-meter">
                   <div class="client-meter__head">
-                    <span>内存占用</span>
+                    <span>内存 {{ formatBytes(client.system.memoryUsed) }} / {{ formatBytes(client.system.memoryTotal) }}</span>
                     <strong>{{ percentLabel(systemMemoryPercent(client.system)) }}</strong>
                   </div>
                   <UsageBar :value="systemMemoryPercent(client.system)" :title="`内存占用 ${percentLabel(systemMemoryPercent(client.system))}`" />
