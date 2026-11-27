@@ -1,0 +1,89 @@
+import type { JobStatus, NodeHealth, PipelineKind, Provider } from '../types'
+
+const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
+export function formatDate(value: string | null, full = false): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return (full ? fullDateFormatter : dateFormatter).format(date)
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB']
+  let value = bytes / 1024
+  let unit = units[0]
+  for (let index = 1; value >= 1024 && index < units.length; index += 1) {
+    value /= 1024
+    unit = units[index]
+  }
+  return `${value.toFixed(value >= 10 ? 1 : 2)} ${unit}`
+}
+
+export function shortId(value: string | null, length = 8): string {
+  if (!value) return '—'
+  return value.length > length ? value.slice(0, length) : value
+}
+
+export const jobStatusLabels: Record<JobStatus, string> = {
+  queued: '排队中',
+  running: '运行中',
+  succeeded: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
+export const nodeHealthLabels: Record<NodeHealth, string> = {
+  unknown: '未检查',
+  online: '在线',
+  offline: '离线',
+}
+
+export const providerLabels: Record<Provider, string> = {
+  comfyui: 'ComfyUI',
+  yue2: 'YuE2',
+}
+
+export const kindLabels: Record<PipelineKind, string> = {
+  image: '图像生成',
+  audio: '音频生成',
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : '操作失败，请稍后重试。'
+}
+
+export function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
+  const random = Math.random().toString(36).slice(2)
+  return `mahoujin-${Date.now().toString(36)}-${random}`
+}
+
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

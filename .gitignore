@@ -1,0 +1,10 @@
+server/data/
+server/mahoujin.db*
+server/controller
+server/controller.exe
+server/collector
+web/node_modules/
+web/dist/
+web/coverage/
+*.log
+.DS_Store

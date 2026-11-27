@@ -1,0 +1,112 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchArtifact, request, storeToken, TOKEN_STORAGE_KEY } from '../api/client'
+import { hostsApi } from '../api'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('API client', () => {
+  const fetchMock = vi.fn()
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockReset()
+  })
+
+  it('sends Bearer token and returns parsed JSON', async () => {
+    storeToken('secret-token')
+    fetchMock.mockResolvedValue(jsonResponse({ items: [] }))
+
+    await expect(request('/nodes')).resolves.toEqual({ items: [] })
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/nodes', expect.objectContaining({
+      headers: expect.any(Headers),
+    }))
+    const headers = fetchMock.mock.calls[0][1]?.headers as Headers
+    expect(headers.get('Authorization')).toBe('Bearer secret-token')
+  })
+
+  it('preserves structured API error code, message and status', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      error: { code: 'VALIDATION_ERROR', message: '管线配置无效' },
+    }, 422))
+
+    const promise = request('/pipelines', { method: 'POST' })
+    await expect(promise).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'VALIDATION_ERROR',
+      message: '管线配置无效',
+      status: 422,
+    })
+  })
+
+  it('falls back to HTTP information for non-JSON errors', async () => {
+    fetchMock.mockResolvedValue(new Response('bad gateway', { status: 502, statusText: 'Bad Gateway' }))
+
+    await expect(request('/summary')).rejects.toMatchObject({
+      code: 'HTTP_502',
+      message: 'Bad Gateway',
+      status: 502,
+    })
+  })
+
+  it('normalizes network failures to a readable ApiError', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'))
+
+    await expect(request('/jobs')).rejects.toEqual(expect.objectContaining({
+      code: 'NETWORK_ERROR',
+      status: 0,
+    }))
+  })
+
+  it('does not send Authorization to the public health endpoint', async () => {
+    storeToken('secret-token')
+    fetchMock.mockResolvedValue(jsonResponse({ status: 'ok' }))
+
+    await request('/health', { auth: false })
+
+    const headers = fetchMock.mock.calls[0][1]?.headers as Headers
+    expect(headers.has('Authorization')).toBe(false)
+  })
+
+  it('clears credentials and emits an event after an authenticated 401', async () => {
+    storeToken('expired-token')
+    fetchMock.mockResolvedValue(jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'token 已过期' } }, 401))
+    const listener = vi.fn()
+    window.addEventListener('mahoujin:unauthorized', listener, { once: true })
+
+    await expect(request('/summary')).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(listener).toHaveBeenCalledOnce()
+  })
+
+  it('unblocks a host with an authenticated POST and parses updated nodes', async () => {
+    storeToken('admin-token')
+    fetchMock.mockResolvedValue(jsonResponse({ items: [] }))
+
+    await expect(hostsApi.unblock('gpu host/01')).resolves.toEqual([])
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/hosts/gpu%20host%2F01/unblock')
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('POST')
+    const headers = fetchMock.mock.calls[0][1]?.headers as Headers
+    expect(headers.get('Authorization')).toBe('Bearer admin-token')
+  })
+
+  it('loads relative artifact paths with authentication', async () => {
+    storeToken('artifact-token')
+    fetchMock.mockResolvedValue(new Response(new Blob(['image']), { status: 200 }))
+
+    const blob = await fetchArtifact('/api/v1/artifacts/a-1/content')
+
+    expect(blob.size).toBeGreaterThan(0)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/artifacts/a-1/content')
+    const headers = fetchMock.mock.calls[0][1]?.headers as Headers
+    expect(headers.get('Authorization')).toBe('Bearer artifact-token')
+  })
+})

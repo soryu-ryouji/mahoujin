@@ -1,0 +1,36 @@
+# Mahoujin Console
+
+Mahoujin AI 生成集群前端。使用 Vue 3、TypeScript、Vite、Pinia 和 Vue Router，无大型 UI 组件库。
+
+## 本地开发
+
+```bash
+npm install
+npm run dev
+```
+
+Vite 将 `/api` 代理到 `http://127.0.0.1:8080`，前端请求基路径为 `/api/v1`。
+
+## 验证
+
+```bash
+npm run build
+npm test
+```
+
+## 实现说明
+
+- API token 存储于 `localStorage` 的 `mahoujin.api.token`，除 `/health` 外的 API 与产物请求均携带 `Authorization: Bearer <token>`。
+- 登录通过 `/summary` 验证 token；`/health` 仅用于公开服务可达性检查。
+- 任务列表每 5 秒轮询，默认 `limit=100`，支持服务端状态筛选。
+- 每次打开任务提交对话框都会生成新的 `Idempotency-Key`，也可在提交前手动重新生成。
+- 产物 URL 按同源相对路径处理，使用鉴权 `fetch` 转为 Blob；图片、音频、视频可预览，所有产物均可下载。
+- Pipeline config 和 Job input 均要求顶层 JSON 对象，编辑器提供实时校验与格式化。
+
+## 页面
+
+- 集群总览：节点、任务统计，按 hostId 展示物理主机互斥/锁定状态和最近任务。
+- 节点管理：节点 CRUD、搜索、健康筛选、启停与手动健康检查。
+- 主机安全锁：节点 `blocked=true` 时显示“主机锁定 / 需确认 GPU 空闲”；解锁调用 `POST /hosts/{hostId}/unblock`，必须显式确认 ComfyUI / YuE2 均已实际空闲，普通节点编辑不会提交 `blocked`。
+- 管线管理：管线 CRUD、JSON config 校验、ComfyUI workflow 模板示例。
+- 任务中心：命名管线 + JSON input 提交、轮询、筛选、取消、失败原因与产物管理。
