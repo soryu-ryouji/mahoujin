@@ -8,7 +8,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import UsageBar from '../components/UsageBar.vue'
 import { useClientsStore } from '../stores/clients'
 import type { ClientInfo, ClientResourceStatus, GPUMetrics, NodeHealth, Provider, SystemMetrics } from '../types'
-import { formatBytes, formatDate, providerLabels } from '../utils/format'
+import { formatBytes, providerLabels } from '../utils/format'
 
 type ResourceBadge = 'busy' | 'disabled' | 'blocked' | NodeHealth
 
@@ -90,6 +90,18 @@ function clientTitle(client: ClientInfo): string {
   return `${client.clientId} · ${client.hostId || '未指定主机'}`
 }
 
+function clientAddress(client: ClientInfo): string {
+  const raw = (client.agentUrl || '').trim()
+  if (!raw) {
+    return 'IP 未上报'
+  }
+  try {
+    return new URL(raw).hostname.replace(/^\[|\]$/g, '')
+  } catch {
+    return raw.replace(/^https?:\/\//, '').split('/')[0].split(':')[0]
+  }
+}
+
 async function loadAll(silent = false) {
   await clients.load(silent)
 }
@@ -128,7 +140,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
             <span class="client-card__icon"><MonitorSmartphone :size="17" /></span>
             <div class="client-card__identity">
               <strong :title="client.clientId">{{ client.clientId }}</strong>
-              <span>主机 <code>{{ client.hostId || '未指定' }}</code> · 心跳 {{ formatDate(client.lastHeartbeat, true) }}</span>
+              <span>{{ clientAddress(client) }}</span>
             </div>
             <div class="client-card__badges">
               <span :title="client.online ? undefined : offlineHint">
@@ -222,8 +234,6 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
               </div>
               <p v-else class="client-block__empty">该客户端没有声明资源，只上报心跳、GPU 与主机监控。</p>
             </section>
-
-            <p class="client-card__agent" :title="client.agentUrl">agent {{ client.agentUrl || '未上报' }}</p>
           </div>
         </article>
       </div>

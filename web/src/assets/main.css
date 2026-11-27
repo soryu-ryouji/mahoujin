@@ -241,7 +241,6 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .client-card__identity { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .client-card__identity strong { color: var(--text); font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .client-card__identity span { color: var(--muted); font-size: 10px; }
-.client-card__identity code { color: var(--text-2); font-size: 10px; }
 .client-card__badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
 .client-card__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--border-soft); background: var(--surface-2); }
 .client-card__stats > div { padding: 9px 15px; display: flex; flex-direction: column; gap: 1px; border-right: 1px solid var(--border-soft); }
@@ -276,7 +275,6 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .client-resource__identity code { font-size: 10px; }
 .client-resource__none { color: var(--faint); font-size: 10px; }
 .client-resource__message { color: var(--muted); font-size: 10px; }
-.client-card__agent { color: var(--faint); font-size: 10px; overflow-wrap: anywhere; }
 .filter-check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
 .filter-check input { width: 14px; height: 14px; accent-color: var(--accent); }
 
