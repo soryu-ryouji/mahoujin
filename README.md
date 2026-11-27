@@ -48,7 +48,27 @@ Linux / macOS：
 ./tools/build.sh ./release
 ```
 
-构建机需要 Node.js、npm 和 Go 1.24 或兼容版本。参数是产物输出路径，相对路径按当前终端目录解析。脚本根据 `package-lock.json` 安装前端依赖，然后构建当前操作系统和架构的 Server 与 client。输出目录包含：
+构建全部组件需要 Node.js、npm 和 Go 1.24 或兼容版本；只构建 `web` 只需要 Node.js/npm，只构建 `server` 或 `client` 只需要 Go。参数是产物输出路径，相对路径按当前终端目录解析。默认构建全部组件；只更新某一部分时用 `-p` / `--platform`：
+
+```powershell
+# 只更新前端
+.\tools\build.ps1 .\release -p web
+
+# 只更新 Server 和 client
+.\tools\build.ps1 .\release -p server,client
+```
+
+```bash
+# 只更新前端
+./tools/build.sh ./release -p web
+
+# 只更新 Server 和 client
+./tools/build.sh ./release -p server,client
+```
+
+可选值为 `all`（默认）、`web`、`server`、`client`，可以组合。旧的 `-Components` / `--components` 仍可用。只构建某个组件时不会动输出目录里的其他文件。前端依赖只在 `node_modules` 缺失，或 `package.json` / `package-lock.json` 比已安装版本新时安装；需要强制重装时加 `-ForceInstall`（PowerShell）或 `--force-install`（bash）。
+
+输出目录包含：
 
 ```text
 release/
@@ -57,7 +77,7 @@ release/
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建会替换两个可执行文件和 `web/`，保留输出目录中的其他文件。配置文件不再由构建生成，需要时用子命令创建：
+重复构建只替换所选组件（`web/`、`mahoujin`、`mahoujin-client` 中实际构建的部分），保留输出目录中的其他文件。配置文件不再由构建生成，需要时用子命令创建：
 
 ```powershell
 .\release\mahoujin.exe init-config .\release\mahoujin.toml
