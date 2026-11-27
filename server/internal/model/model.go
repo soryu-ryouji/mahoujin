@@ -81,6 +81,88 @@ type PipelineInput struct {
 	Config      json.RawMessage `json:"config"`
 }
 
+type PipelineSource struct {
+	Provider Provider `json:"provider"`
+	NodeID   string   `json:"nodeId"`
+	Path     string   `json:"path"`
+}
+
+type DiscoveredModel struct {
+	Kind       string   `json:"kind"`
+	Names      []string `json:"names"`
+	NodeTypes  []string `json:"nodeTypes"`
+	InputNames []string `json:"inputNames"`
+}
+
+type DiscoveredWorkflow struct {
+	Name         string          `json:"name"`
+	Path         string          `json:"path"`
+	Format       string          `json:"format"`
+	Executable   bool            `json:"executable"`
+	Pipeline     string          `json:"pipeline,omitempty"`
+	ImportStatus string          `json:"importStatus"`
+	Message      string          `json:"message,omitempty"`
+	Config       json.RawMessage `json:"-"`
+}
+
+type NodeSystemStats struct {
+	System      NodeSystemInfo   `json:"system"`
+	Devices     []NodeDeviceInfo `json:"devices"`
+	CollectedAt time.Time        `json:"collectedAt"`
+}
+
+type NodeSystemInfo struct {
+	OS             string `json:"os"`
+	RAMTotal       int64  `json:"ramTotal"`
+	RAMFree        int64  `json:"ramFree"`
+	ComfyUIVersion string `json:"comfyuiVersion"`
+	PythonVersion  string `json:"pythonVersion"`
+	PyTorchVersion string `json:"pytorchVersion"`
+	EmbeddedPython bool   `json:"embeddedPython"`
+}
+
+type NodeDeviceInfo struct {
+	Name           string   `json:"name"`
+	Type           string   `json:"type"`
+	Index          int      `json:"index"`
+	VRAMTotal      int64    `json:"vramTotal"`
+	VRAMFree       int64    `json:"vramFree"`
+	TorchVRAMTotal int64    `json:"torchVramTotal"`
+	TorchVRAMFree  int64    `json:"torchVramFree"`
+	GPUUtilization *float64 `json:"gpuUtilization"`
+}
+
+type NodeDiscovery struct {
+	System    *NodeSystemStats     `json:"system"`
+	Models    []DiscoveredModel    `json:"models"`
+	Workflows []DiscoveredWorkflow `json:"workflows"`
+	Warnings  []string             `json:"warnings"`
+}
+
+type GPUMetrics struct {
+	Index       int      `json:"index"`
+	Name        string   `json:"name"`
+	Utilization *float64 `json:"utilization"`
+	MemoryTotal int64    `json:"memoryTotal"`
+	MemoryUsed  int64    `json:"memoryUsed"`
+	MemoryFree  int64    `json:"memoryFree"`
+	Temperature *float64 `json:"temperature"`
+}
+
+type ClientHeartbeat struct {
+	ClientID string       `json:"clientId"`
+	HostID   string       `json:"hostId"`
+	GPUs     []GPUMetrics `json:"gpus"`
+}
+
+type HostMonitor struct {
+	ClientID   string       `json:"clientId"`
+	HostID     string       `json:"hostId"`
+	ReceivedAt time.Time    `json:"receivedAt"`
+	Stale      bool         `json:"stale"`
+	GPUs       []GPUMetrics `json:"gpus"`
+}
+
 type Artifact struct {
 	ID        string    `json:"id"`
 	JobID     string    `json:"jobId"`

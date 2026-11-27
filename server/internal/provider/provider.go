@@ -79,6 +79,10 @@ type Provider interface {
 	Cancel(ctx context.Context, node model.Node, remoteJobID string) error
 }
 
+type Discoverer interface {
+	Discover(ctx context.Context, node model.Node) (model.NodeDiscovery, error)
+}
+
 type Registry struct {
 	providers map[model.Provider]Provider
 }

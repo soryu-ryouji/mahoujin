@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mahoujin/server/internal/ids"
@@ -22,19 +23,23 @@ import (
 )
 
 type API struct {
-	store     *store.Store
-	scheduler *scheduler.Scheduler
-	token     string
-	webDir    string
-	logger    *slog.Logger
-	handler   http.Handler
+	store          *store.Store
+	scheduler      *scheduler.Scheduler
+	token          string
+	clientToken    string
+	webDir         string
+	logger         *slog.Logger
+	handler        http.Handler
+	discoveryMu    sync.Mutex
+	discoveryLocks map[string]chan struct{}
+	monitor        *clientMonitor
 }
 
 func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir string, logger *slog.Logger) *API {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	a := &API{store: store, scheduler: scheduler, token: token, webDir: webDir, logger: logger}
+	a := &API{store: store, scheduler: scheduler, token: token, webDir: webDir, logger: logger, monitor: newClientMonitor()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
@@ -43,6 +48,9 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("PUT /api/v1/nodes/{id}", a.handleUpdateNode)
 	mux.HandleFunc("DELETE /api/v1/nodes/{id}", a.handleDeleteNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
+	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
+	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
+	mux.HandleFunc("POST /api/v1/client/heartbeat", a.handleClientHeartbeat)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)
 	mux.HandleFunc("GET /api/v1/pipelines", a.handleListPipelines)
 	mux.HandleFunc("POST /api/v1/pipelines", a.handleCreatePipeline)
@@ -66,6 +74,10 @@ func (a *API) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 func (a *API) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/client/heartbeat" {
+			next.ServeHTTP(writer, request)
+			return
+		}
 		if a.token == "" || !strings.HasPrefix(request.URL.Path, "/api/v1/") || request.URL.Path == "/api/v1/health" {
 			next.ServeHTTP(writer, request)
 			return

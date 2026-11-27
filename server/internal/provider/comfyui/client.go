@@ -397,7 +397,7 @@ func (c *Client) Cancel(ctx context.Context, node model.Node, remoteJobID string
 			}
 		} else if running && !interrupted {
 			// ComfyUI only exposes instance-wide interruption. Check the target first;
-			// registered instances must be dedicated to this controller.
+			// registered instances must be dedicated to this server.
 			if err := c.postCancellation(ctx, node, "/interrupt", nil); err != nil {
 				return err
 			}

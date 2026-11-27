@@ -1,0 +1,15 @@
+{
+  "clientId": "client-a",
+  "hostId": "host-a",
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 4060",
+      "utilization": 42,
+      "memoryTotal": 8589934592,
+      "memoryUsed": 2147483648,
+      "memoryFree": 6442450944,
+      "temperature": 61
+    }
+  ]
+}

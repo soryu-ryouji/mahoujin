@@ -6,6 +6,8 @@ import type {
   JobStatus,
   ListResponse,
   NodeInput,
+  NodeDiscoveryResponse,
+  NodeMonitorResponse,
   Pipeline,
   PipelineInput,
   PipelineUpdate,
@@ -36,6 +38,10 @@ export const nodesApi = {
     request<void>(`/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   check: (id: string) =>
     request<ClusterNode>(`/nodes/${encodeURIComponent(id)}/check`, { method: 'POST' }),
+  discover: (id: string) =>
+    request<NodeDiscoveryResponse>(`/nodes/${encodeURIComponent(id)}/discover`, { method: 'POST' }),
+  monitor: (id: string) =>
+    request<NodeMonitorResponse>(`/nodes/${encodeURIComponent(id)}/monitor`),
 }
 
 export const hostsApi = {

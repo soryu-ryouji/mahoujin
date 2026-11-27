@@ -25,8 +25,9 @@ import (
 )
 
 type commandOptions struct {
-	address string
-	token   string
+	address     string
+	token       string
+	clientToken string
 }
 
 func main() {
@@ -40,7 +41,7 @@ func main() {
 		err = run(logger, options)
 	}
 	if err != nil {
-		logger.Error("controller stopped", "error", err)
+		logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }
@@ -68,6 +69,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 	providers := provider.NewRegistry(comfyui.NewClient(), provider.YuE2{})
 	jobs := scheduler.New(database, providers, absoluteDataDir, logger)
 	application := api.New(database, jobs, options.token, webDir, logger)
+	application.SetClientToken(options.clientToken)
 	server := &http.Server{
 		Addr: options.address, Handler: application, ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 120 * time.Second, MaxHeaderBytes: 1 << 20,
@@ -210,6 +212,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	host := flags.String("host", defaultHost, "HTTP 监听地址")
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
 	token := flags.String("token", "", "API Bearer token（默认使用 MAHOUJIN_API_TOKEN）")
+	clientToken := flags.String("client-token", "", "client 心跳专用 token（默认使用 MAHOUJIN_CLIENT_TOKEN）")
 	if err := flags.Parse(arguments); err != nil {
 		return commandOptions{}, err
 	}
@@ -220,14 +223,18 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 		return commandOptions{}, fmt.Errorf("端口必须在 1-65535 之间：%d", *port)
 	}
 	tokenValue := os.Getenv("MAHOUJIN_API_TOKEN")
+	clientTokenValue := os.Getenv("MAHOUJIN_CLIENT_TOKEN")
 	flags.Visit(func(current *flag.Flag) {
-		if current.Name == "token" {
+		switch current.Name {
+		case "token":
 			tokenValue = *token
+		case "client-token":
+			clientTokenValue = *clientToken
 		}
 	})
 	return commandOptions{
 		address: net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
-		token:   tokenValue,
+		token:   tokenValue, clientToken: clientTokenValue,
 	}, nil
 }
 

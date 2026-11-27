@@ -9,6 +9,7 @@ fi
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 WEB_DIR="$PROJECT_ROOT/web"
 SERVER_DIR="$PROJECT_ROOT/server"
+CLIENT_DIR="$PROJECT_ROOT/client"
 
 mkdir -p -- "$1"
 OUTPUT_DIR="$(cd -- "$1" && pwd -P)"
@@ -35,11 +36,15 @@ npm --prefix "$WEB_DIR" run build
 rm -rf -- "$WEB_OUTPUT"
 cp -R "$WEB_DIR/dist" "$WEB_OUTPUT"
 
-echo "==> 构建 Controller"
+echo "==> 构建 Server"
 (
     cd "$SERVER_DIR"
-    CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/mahoujin" ./cmd/controller
+    CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/mahoujin" ./cmd/server
+)
+(
+    cd "$CLIENT_DIR"
+    CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/mahoujin-client" ./cmd/mahoujin-client
 )
 
-printf '\n构建完成：%s\nMahoujin：%s\n前端目录：%s\n' \
-    "$OUTPUT_DIR" "$OUTPUT_DIR/mahoujin" "$WEB_OUTPUT"
+printf '\n构建完成：%s\nMahoujin：%s\nClient：%s\n前端目录：%s\n' \
+    "$OUTPUT_DIR" "$OUTPUT_DIR/mahoujin" "$OUTPUT_DIR/mahoujin-client" "$WEB_OUTPUT"

@@ -4,6 +4,8 @@ server/controller
 server/controller.exe
 server/mahoujin
 server/mahoujin.exe
+client/mahoujin-client
+client/mahoujin-client.exe
 server/collector
 web/node_modules/
 web/dist/

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mahoujin.local/contracts/client-heartbeat.v1.schema.json",
+  "title": "Mahoujin Client Heartbeat v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["clientId", "hostId", "gpus"],
+  "properties": {
+    "clientId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+    },
+    "hostId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+    },
+    "gpus": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "name", "utilization", "memoryTotal", "memoryUsed", "memoryFree", "temperature"],
+        "properties": {
+          "index": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" },
+          "utilization": {
+            "oneOf": [
+              { "type": "number", "minimum": 0, "maximum": 100 },
+              { "type": "null" }
+            ]
+          },
+          "memoryTotal": { "type": "integer", "minimum": 0 },
+          "memoryUsed": { "type": "integer", "minimum": 0 },
+          "memoryFree": { "type": "integer", "minimum": 0 },
+          "temperature": {
+            "oneOf": [
+              { "type": "number" },
+              { "type": "null" }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

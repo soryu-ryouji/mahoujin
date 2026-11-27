@@ -8,12 +8,14 @@ import (
 
 func TestParseCommandOptions(t *testing.T) {
 	tests := []struct {
-		name             string
-		environment      string
-		environmentToken string
-		arguments        []string
-		wantAddress      string
-		wantToken        string
+		name                   string
+		environment            string
+		environmentToken       string
+		environmentClientToken string
+		arguments              []string
+		wantAddress            string
+		wantToken              string
+		wantClientToken        string
 	}{
 		{name: "default", wantAddress: "127.0.0.1:8080"},
 		{name: "environment", environment: "0.0.0.0:9000", wantAddress: "0.0.0.0:9000"},
@@ -26,12 +28,15 @@ func TestParseCommandOptions(t *testing.T) {
 		{name: "token flag", arguments: []string{"--token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
 		{name: "token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
 		{name: "empty token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--token="}, wantAddress: "127.0.0.1:8080"},
+		{name: "client token environment", environmentClientToken: "client-environment", wantAddress: "127.0.0.1:8080", wantClientToken: "client-environment"},
+		{name: "client token flag", environmentClientToken: "client-environment", arguments: []string{"--client-token", "client-command"}, wantAddress: "127.0.0.1:8080", wantClientToken: "client-command"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("MAHOUJIN_ADDR", test.environment)
 			t.Setenv("MAHOUJIN_API_TOKEN", test.environmentToken)
+			t.Setenv("MAHOUJIN_CLIENT_TOKEN", test.environmentClientToken)
 			got, err := parseCommandOptions(test.arguments)
 			if err != nil {
 				t.Fatalf("parseCommandOptions() error = %v", err)
@@ -41,6 +46,9 @@ func TestParseCommandOptions(t *testing.T) {
 			}
 			if got.token != test.wantToken {
 				t.Fatalf("parseCommandOptions() token = %q, want %q", got.token, test.wantToken)
+			}
+			if got.clientToken != test.wantClientToken {
+				t.Fatalf("parseCommandOptions() client token = %q, want %q", got.clientToken, test.wantClientToken)
 			}
 		})
 	}

@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $WebDir = Join-Path $ProjectRoot 'web'
 $ServerDir = Join-Path $ProjectRoot 'server'
+$ClientDir = Join-Path $ProjectRoot 'client'
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $WebOutput = Join-Path $OutputDirectory 'web'
 
@@ -48,15 +49,28 @@ Copy-Item -LiteralPath (Join-Path $WebDir 'dist') -Destination $WebOutput -Recur
 
 $BinaryName = if ($env:OS -eq 'Windows_NT') { 'mahoujin.exe' } else { 'mahoujin' }
 $MahoujinPath = Join-Path $OutputDirectory $BinaryName
+$ClientBinaryName = if ($env:OS -eq 'Windows_NT') { 'mahoujin-client.exe' } else { 'mahoujin-client' }
+$ClientPath = Join-Path $OutputDirectory $ClientBinaryName
 $PreviousCgoEnabled = $env:CGO_ENABLED
 try {
     $env:CGO_ENABLED = '0'
-    Write-Host '==> 构建 Controller'
+    Write-Host '==> 构建 Server'
     Push-Location $ServerDir
     try {
-        & go build -trimpath -o $MahoujinPath ./cmd/controller
+        & go build -trimpath -o $MahoujinPath ./cmd/server
         if ($LASTEXITCODE -ne 0) {
-            throw "Controller 构建失败，退出码：$LASTEXITCODE"
+            throw "Server 构建失败，退出码：$LASTEXITCODE"
+        }
+    }
+    finally {
+        Pop-Location
+    }
+    Write-Host '==> 构建 mahoujin-client'
+    Push-Location $ClientDir
+    try {
+        & go build -trimpath -o $ClientPath ./cmd/mahoujin-client
+        if ($LASTEXITCODE -ne 0) {
+            throw "mahoujin-client 构建失败，退出码：$LASTEXITCODE"
         }
     }
     finally {
@@ -70,4 +84,5 @@ finally {
 Write-Host ''
 Write-Host "构建完成：$OutputDirectory"
 Write-Host "Mahoujin：$MahoujinPath"
+Write-Host "Client：$ClientPath"
 Write-Host "前端目录：$WebOutput"

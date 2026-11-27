@@ -25,6 +25,84 @@ export type NodeInput = Pick<
   'name' | 'provider' | 'baseUrl' | 'hostId' | 'pipelines' | 'enabled'
 >
 
+export interface DiscoveredModel {
+  kind: string
+  names: string[]
+  nodeTypes: string[]
+  inputNames: string[]
+}
+
+export interface DiscoveredWorkflow {
+  name: string
+  path: string
+  format: 'api' | 'ui' | 'unknown'
+  executable: boolean
+  pipeline?: string
+  importStatus: 'pending' | 'imported' | 'updated' | 'existing' | 'conflict' | 'unsupported'
+  message?: string
+}
+
+export interface NodeSystemInfo {
+  os: string
+  ramTotal: number
+  ramFree: number
+  comfyuiVersion: string
+  pythonVersion: string
+  pytorchVersion: string
+  embeddedPython: boolean
+}
+
+export interface NodeDeviceInfo {
+  name: string
+  type: string
+  index: number
+  vramTotal: number
+  vramFree: number
+  torchVramTotal: number
+  torchVramFree: number
+  gpuUtilization: number | null
+}
+
+export interface NodeSystemStats {
+  system: NodeSystemInfo
+  devices: NodeDeviceInfo[]
+  collectedAt: string
+}
+
+export interface GPUMetrics {
+  index: number
+  name: string
+  utilization: number | null
+  memoryTotal: number
+  memoryUsed: number
+  memoryFree: number
+  temperature: number | null
+}
+
+export interface HostMonitor {
+  clientId: string
+  hostId: string
+  receivedAt: string
+  stale: boolean
+  gpus: GPUMetrics[]
+}
+
+export interface NodeDiscoveryResponse {
+  node: ClusterNode
+  system: NodeSystemStats | null
+  models: DiscoveredModel[]
+  workflows: DiscoveredWorkflow[]
+  warnings: string[]
+  monitor: HostMonitor | null
+  imported: number
+  updated: number
+  existing: number
+}
+
+export interface NodeMonitorResponse {
+  monitor: HostMonitor | null
+}
+
 export interface Pipeline {
   name: string
   kind: PipelineKind

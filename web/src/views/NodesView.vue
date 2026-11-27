@@ -6,6 +6,7 @@ import {
   Edit3,
   ExternalLink,
   HeartPulse,
+  Info,
   LoaderCircle,
   LockKeyhole,
   Plus,
@@ -20,6 +21,7 @@ import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import HostUnblockControl from '../components/HostUnblockControl.vue'
 import LoadingState from '../components/LoadingState.vue'
+import NodeDetailsModal from '../components/NodeDetailsModal.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useNodesStore } from '../stores/nodes'
 import type { ClusterNode, NodeHealth, NodeInput, Provider } from '../types'
@@ -34,6 +36,8 @@ const modalOpen = ref(false)
 const deleteOpen = ref(false)
 const editing = ref<ClusterNode | null>(null)
 const deleting = ref<ClusterNode | null>(null)
+const detailNode = ref<ClusterNode | null>(null)
+const detailOpen = ref(false)
 const saving = ref(false)
 const deleteSaving = ref(false)
 const checkingId = ref('')
@@ -129,6 +133,11 @@ async function check(node: ClusterNode) {
   }
 }
 
+function openDetails(node: ClusterNode) {
+  detailNode.value = node
+  detailOpen.value = true
+}
+
 function confirmDelete(node: ClusterNode) {
   deleting.value = node
   deleteOpen.value = true
@@ -187,6 +196,7 @@ onMounted(() => void nodes.load())
             <td data-label="最后检查"><span>{{ formatDate(node.lastCheckedAt) }}</span><small v-if="node.lastAssignedAt" class="table-subline">分配 {{ formatDate(node.lastAssignedAt) }}</small></td>
             <td data-label="操作" class="align-right"><div class="table-actions">
               <HostUnblockControl v-if="node.blocked" :host-id="node.hostId" compact />
+              <button class="icon-button icon-button--small" type="button" title="查看节点详情" aria-label="查看节点详情" @click="openDetails(node)"><Info :size="16" /></button>
               <button class="icon-button icon-button--small" type="button" title="手动健康检查" aria-label="手动健康检查" :disabled="checkingId === node.id" @click="check(node)"><LoaderCircle v-if="checkingId === node.id" class="spin" :size="16" /><HeartPulse v-else :size="16" /></button>
               <button class="icon-button icon-button--small" type="button" title="编辑节点" aria-label="编辑节点" @click="openEdit(node)"><Edit3 :size="16" /></button>
               <button class="icon-button icon-button--small icon-button--danger" type="button" title="删除节点" aria-label="删除节点" @click="confirmDelete(node)"><Trash2 :size="16" /></button>
@@ -210,6 +220,8 @@ onMounted(() => void nodes.load())
       </form>
       <template #footer><button class="button button--secondary" type="button" @click="modalOpen = false">取消</button><button class="button button--primary" type="submit" form="node-form" :disabled="saving"><LoaderCircle v-if="saving" class="spin" :size="16" />{{ saving ? '保存中…' : editing ? '保存更改' : '添加节点' }}</button></template>
     </AppModal>
+
+    <NodeDetailsModal :open="detailOpen" :node="detailNode" @close="detailOpen = false" />
 
     <AppModal :open="deleteOpen" title="删除节点" width="small" @close="deleteOpen = false">
       <div class="confirm-content"><span class="confirm-content__icon confirm-content__icon--danger"><Trash2 :size="24" /></span><p>确定删除节点 <strong>{{ deleting?.name }}</strong> 吗？</p><span>删除后将无法向该节点分配任务，已有任务记录不受影响。</span></div>

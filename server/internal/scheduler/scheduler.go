@@ -19,7 +19,7 @@ import (
 	"mahoujin/server/internal/store"
 )
 
-var errControllerStopped = errors.New("controller stopped")
+var errServerStopped = errors.New("server stopped")
 var errUserCancelled = errors.New("job cancelled by user")
 var ErrCancellationUnconfirmed = errors.New("remote cancellation unconfirmed; host blocked")
 
@@ -80,7 +80,7 @@ func (s *Scheduler) stopActive() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, active := range s.active {
-		active.cancel(errControllerStopped)
+		active.cancel(errServerStopped)
 	}
 }
 
@@ -101,7 +101,7 @@ func (s *Scheduler) start(job model.Job, node model.Node, pipeline model.Pipelin
 	s.mu.Lock()
 	if _, exists := s.active[job.ID]; exists {
 		s.mu.Unlock()
-		cancel(errControllerStopped)
+		cancel(errServerStopped)
 		return
 	}
 	// A reconciliation list is a snapshot. Recheck the job while holding the
@@ -109,7 +109,7 @@ func (s *Scheduler) start(job model.Job, node model.Node, pipeline model.Pipelin
 	current, err := s.store.GetJob(context.Background(), job.ID)
 	if err != nil || current.Status != model.JobRunning {
 		s.mu.Unlock()
-		cancel(errControllerStopped)
+		cancel(errServerStopped)
 		return
 	}
 	job = current
@@ -118,7 +118,7 @@ func (s *Scheduler) start(job model.Job, node model.Node, pipeline model.Pipelin
 	s.mu.Unlock()
 	go func() {
 		defer s.workers.Done()
-		defer cancel(errControllerStopped)
+		defer cancel(errServerStopped)
 		defer func() {
 			s.mu.Lock()
 			delete(s.active, job.ID)
@@ -297,6 +297,22 @@ func (s *Scheduler) CheckNode(ctx context.Context, id string) error {
 	return err
 }
 
+func (s *Scheduler) DiscoverNode(ctx context.Context, id string) (model.NodeDiscovery, error) {
+	node, err := s.store.GetNode(ctx, id)
+	if err != nil {
+		return model.NodeDiscovery{}, err
+	}
+	implementation, err := s.providers.Get(node.Provider)
+	if err != nil {
+		return model.NodeDiscovery{}, err
+	}
+	discoverer, ok := implementation.(provider.Discoverer)
+	if !ok {
+		return model.NodeDiscovery{}, fmt.Errorf("Provider %s 不支持资源发现", node.Provider)
+	}
+	return discoverer.Discover(ctx, node)
+}
+
 func (s *Scheduler) Cancel(ctx context.Context, id string) error {
 	job, err := s.store.GetJob(ctx, id)
 	if err != nil {
@@ -376,7 +392,7 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 	for _, remoteArtifact := range artifacts {
 		if err := s.saveArtifact(ctx, implementation, node, job.ID, remoteArtifact); err != nil {
 			s.logger.Error("save artifact", "job_id", job.ID, "error", err)
-			if cause := context.Cause(ctx); !errors.Is(cause, errControllerStopped) && !errors.Is(cause, errUserCancelled) {
+			if cause := context.Cause(ctx); !errors.Is(cause, errServerStopped) && !errors.Is(cause, errUserCancelled) {
 				s.finishLocal(job, "远端已完成，但保存产物失败: "+err.Error())
 			}
 			return
@@ -391,7 +407,7 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 
 func (s *Scheduler) handleExecutionError(ctx context.Context, job model.Job, node model.Node, implementation provider.Provider, remoteJobID string, executionErr error) {
 	cause := context.Cause(ctx)
-	if errors.Is(cause, errControllerStopped) || errors.Is(cause, errUserCancelled) {
+	if errors.Is(cause, errServerStopped) || errors.Is(cause, errUserCancelled) {
 		return
 	}
 	message := executionErr.Error()
