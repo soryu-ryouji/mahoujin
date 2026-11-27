@@ -98,6 +98,84 @@ func TestWebDirBesideExecutable(t *testing.T) {
 	}
 }
 
+func TestParseCommandOptionsFromTOML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mahoujin.toml")
+	content := `host = "0.0.0.0"
+port = 9090
+token = "config-admin"
+client_token = "config-client"
+data_dir = "./config-data"
+database = "./config-data/custom.db"
+web_dir = "./config-web"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MAHOUJIN_CONFIG", path)
+	t.Setenv("MAHOUJIN_ADDR", "")
+	t.Setenv("MAHOUJIN_API_TOKEN", "")
+	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
+	t.Setenv("MAHOUJIN_DATA_DIR", "")
+	t.Setenv("MAHOUJIN_DATABASE", "")
+	t.Setenv("MAHOUJIN_WEB_DIR", "")
+
+	got, err := parseCommandOptions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.address != "0.0.0.0:9090" || got.token != "config-admin" || got.clientToken != "config-client" {
+		t.Fatalf("config options = %#v", got)
+	}
+	configDir := filepath.Dir(path)
+	if got.dataDir != filepath.Join(configDir, "config-data") ||
+		got.database != filepath.Join(configDir, "config-data", "custom.db") ||
+		got.webDir != filepath.Join(configDir, "config-web") {
+		t.Fatalf("config paths = %#v", got)
+	}
+
+	// Environment variables override the file, explicit flags override both.
+	t.Setenv("MAHOUJIN_ADDR", "127.0.0.1:9300")
+	t.Setenv("MAHOUJIN_API_TOKEN", "env-admin")
+	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "env-client")
+	t.Setenv("MAHOUJIN_DATA_DIR", "./env-data")
+	got, err = parseCommandOptions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.address != "127.0.0.1:9300" || got.token != "env-admin" || got.clientToken != "env-client" || got.dataDir != "./env-data" {
+		t.Fatalf("environment options = %#v", got)
+	}
+	got, err = parseCommandOptions([]string{"--host", "0.0.0.0", "--port", "9400", "--token", "flag-admin", "--client-token", "flag-client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.address != "0.0.0.0:9400" || got.token != "flag-admin" || got.clientToken != "flag-client" {
+		t.Fatalf("flag options = %#v", got)
+	}
+}
+
+func TestServerExampleTOMLParses(t *testing.T) {
+	t.Setenv("MAHOUJIN_CONFIG", filepath.Join("..", "..", "mahoujin.example.toml"))
+	t.Setenv("MAHOUJIN_ADDR", "")
+	t.Setenv("MAHOUJIN_API_TOKEN", "")
+	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
+	t.Setenv("MAHOUJIN_DATA_DIR", "")
+	got, err := parseCommandOptions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.address != "0.0.0.0:8080" || got.token == "" || got.clientToken == "" || got.dataDir == "" {
+		t.Fatalf("example options = %#v", got)
+	}
+}
+
+func TestParseCommandOptionsRejectsMissingConfig(t *testing.T) {
+	t.Setenv("MAHOUJIN_CONFIG", "")
+	if _, err := parseCommandOptions([]string{"--config", filepath.Join(t.TempDir(), "absent.toml")}); err == nil {
+		t.Fatal("parseCommandOptions() expected an error")
+	}
+}
+
 func TestParseCommandOptionsRejectsInvalidConfig(t *testing.T) {
 	tests := []struct {
 		name        string

@@ -4,8 +4,25 @@ Go 实现的中心调度器。生成资源由各机器的 `mahoujin-client` 配�
 
 ## 运行配置
 
+最简单的方式是使用 TOML 配置文件。复制 [mahoujin.example.toml](mahoujin.example.toml) 为 `mahoujin.toml`，放在程序目录或当前工作目录：
+
+```toml
+host = "0.0.0.0"
+port = 8080
+token = "替换为管理 token"
+client_token = "替换为节点 token"
+data_dir = "./data"
+```
+
+```powershell
+./mahoujin.exe --config ./mahoujin.toml
+```
+
+配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
+
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
+| `MAHOUJIN_CONFIG` | 当前目录或程序目录的 `mahoujin.toml` | TOML 配置文件路径 |
 | `MAHOUJIN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址；非回环地址必须配置 token |
 | `MAHOUJIN_API_TOKEN` | 空 | 管理 API Bearer token；空值仅允许回环监听 |
 | `MAHOUJIN_CLIENT_TOKEN` | 空 | client 心跳与 agent 访问专用 token；空值关闭心跳接口，调度器不会获得资源 |
@@ -13,7 +30,7 @@ Go 实现的中心调度器。生成资源由各机器的 `mahoujin-client` 配�
 | `MAHOUJIN_DATABASE` | `<data>/mahoujin.db` | 可选的独立 SQLite 路径 |
 | `MAHOUJIN_WEB_DIR` | 程序旁的 `web/` | 可选的 Vue `dist` 目录；未设置时自动加载包含 `index.html` 的程序旁 `web/`，没有则不托管前端 |
 
-`--host` 和 `--port` 分别覆盖 `MAHOUJIN_ADDR` 中的主机和端口；未提供时沿用环境变量，默认是 `127.0.0.1:8080`。支持 IPv4、主机名和 IPv6，例如 `--host ::1 --port 8080`。`--token` 覆盖 `MAHOUJIN_API_TOKEN`，`--client-token` 覆盖 `MAHOUJIN_CLIENT_TOKEN`，未提供时沿用对应环境变量。
+`--host` 和 `--port` 分别覆盖配置文件和 `MAHOUJIN_ADDR` 中的主机和端口；优先级是 命令行 > 环境变量 > 配置文件 > 默认值。未提供时默认 `127.0.0.1:8080`，支持 IPv4、主机名和 IPv6，例如 `--host ::1 --port 8080`。`--token` 覆盖 `MAHOUJIN_API_TOKEN` 和配置文件的 `token`，`--client-token` 同理。
 
 只运行一个 Server 实例。当前没有多 Server lease/fencing，不支持多个实例共享同一数据库。
 
@@ -24,10 +41,10 @@ go build -o mahoujin-client.exe ./cmd/mahoujin-client
 Pop-Location
 
 $env:MAHOUJIN_WEB_DIR = '../web/dist'
-./mahoujin.exe --host 0.0.0.0 --port 8080 --token '替换为管理 token' --client-token '替换为节点 token'
+./mahoujin.exe --config ./mahoujin.toml
 ```
 
-命令行中的 token 可能留在终端历史或被进程查看工具看到，共享机器上建议改用 `MAHOUJIN_API_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
+开发构建时 `web/dist` 在 `server/` 的上一级，所以用环境变量指一下；发布产物里 `web/` 在程序旁边，会自动加载。命令行中的 token 可能留在终端历史或被进程查看工具看到，共享机器上建议改用 `MAHOUJIN_API_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
 
 `client token` 同时用于心跳和 server 调用 client agent，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
 

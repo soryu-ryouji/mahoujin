@@ -1,0 +1,21 @@
+# Mahoujin Server 配置（TOML）
+# 复制本文件为 mahoujin.toml，放在程序目录或当前工作目录。
+
+# HTTP 监听地址。默认 127.0.0.1:8080；局域网访问改为 0.0.0.0。
+host = "0.0.0.0"
+port = 8080
+
+# 管理 API token；监听非回环地址时必填。
+token = "替换为管理 token"
+
+# client 心跳与 agent 专用 token；必须与每个 client 的 token 一致。
+client_token = "替换为节点 token"
+
+# 数据目录（SQLite 和产物），默认 ./data。
+# data_dir = "./data"
+
+# 可选：独立 SQLite 路径；默认 <data_dir>/mahoujin.db。
+# database = "./data/mahoujin.db"
+
+# 可选：前端静态目录；留空使用程序旁的 web/。
+# web_dir = "./web"

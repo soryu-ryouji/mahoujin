@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"mahoujin/server/internal/api"
+	"mahoujin/server/internal/config"
 	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
@@ -28,6 +29,9 @@ type commandOptions struct {
 	address     string
 	token       string
 	clientToken string
+	dataDir     string
+	database    string
+	webDir      string
 }
 
 func main() {
@@ -47,10 +51,13 @@ func main() {
 }
 
 func run(logger *slog.Logger, options commandOptions) error {
-	dataDir := environment("MAHOUJIN_DATA_DIR", "./data")
-	webDir := resolveWebDir(os.Getenv("MAHOUJIN_WEB_DIR"))
+	dataDir := options.dataDir
+	if strings.TrimSpace(dataDir) == "" {
+		dataDir = "./data"
+	}
+	webDir := resolveWebDir(options.webDir)
 	if options.token == "" && !isLoopbackAddress(options.address) {
-		return fmt.Errorf("监听非回环地址时必须设置 --token 或 MAHOUJIN_API_TOKEN")
+		return fmt.Errorf("监听非回环地址时必须设置 --token、MAHOUJIN_API_TOKEN 或配置文件的 token")
 	}
 	absoluteDataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -59,7 +66,10 @@ func run(logger *slog.Logger, options commandOptions) error {
 	if err := os.MkdirAll(absoluteDataDir, 0o750); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
-	databasePath := environment("MAHOUJIN_DATABASE", filepath.Join(absoluteDataDir, "mahoujin.db"))
+	databasePath := strings.TrimSpace(options.database)
+	if databasePath == "" {
+		databasePath = filepath.Join(absoluteDataDir, "mahoujin.db")
+	}
 	database, err := store.Open(databasePath)
 	if err != nil {
 		return err
@@ -202,22 +212,87 @@ func webDirBesideExecutable(executable string) string {
 	return webDir
 }
 
+const defaultConfigName = "mahoujin.toml"
+
 func parseCommandOptions(arguments []string) (commandOptions, error) {
-	defaultAddress := environment("MAHOUJIN_ADDR", "127.0.0.1:8080")
-	defaultHost, defaultPortText, err := net.SplitHostPort(defaultAddress)
+	configFile := configPath(arguments)
+	file, err := loadConfigFile(configFile)
 	if err != nil {
-		return commandOptions{}, fmt.Errorf("MAHOUJIN_ADDR 格式无效：%w", err)
+		return commandOptions{}, err
 	}
-	defaultPort, err := strconv.Atoi(defaultPortText)
-	if err != nil || defaultPort < 1 || defaultPort > 65535 {
-		return commandOptions{}, fmt.Errorf("MAHOUJIN_ADDR 端口无效：%q", defaultPortText)
+	configDir := ""
+	if path := strings.TrimPrefix(configFile, "required:"); path != "" {
+		configDir = filepath.Dir(path)
+	}
+	// Relative paths in the file are relative to the file itself, so a
+	// release directory works even when the server is started from elsewhere.
+	resolveConfigRelative := func(value string) string {
+		value = strings.TrimSpace(value)
+		if value == "" || filepath.IsAbs(value) || configDir == "" {
+			return value
+		}
+		return filepath.Join(configDir, value)
+	}
+
+	defaultHost := "127.0.0.1"
+	defaultPort := 8080
+	if file.Host != nil {
+		defaultHost = strings.TrimSpace(*file.Host)
+	}
+	if file.Port != nil {
+		defaultPort = *file.Port
+	}
+	// MAHOUJIN_ADDR overrides both host and port from the file.
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_ADDR")); value != "" {
+		host, portText, splitErr := net.SplitHostPort(value)
+		if splitErr != nil {
+			return commandOptions{}, fmt.Errorf("MAHOUJIN_ADDR 格式无效：%w", splitErr)
+		}
+		parsedPort, parseErr := strconv.Atoi(portText)
+		if parseErr != nil {
+			return commandOptions{}, fmt.Errorf("MAHOUJIN_ADDR 端口无效：%q", portText)
+		}
+		defaultHost, defaultPort = host, parsedPort
+	}
+	if defaultPort < 1 || defaultPort > 65535 {
+		return commandOptions{}, fmt.Errorf("监听端口必须在 1-65535 之间：%d", defaultPort)
+	}
+
+	defaultToken := strings.TrimSpace(file.Token)
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_API_TOKEN")); value != "" {
+		defaultToken = value
+	}
+	defaultClientToken := strings.TrimSpace(file.ClientToken)
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_CLIENT_TOKEN")); value != "" {
+		defaultClientToken = value
+	}
+
+	dataDir := resolveConfigRelative(file.DataDir)
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_DATA_DIR")); value != "" {
+		dataDir = value
+	}
+	if dataDir == "" {
+		if configDir != "" {
+			dataDir = filepath.Join(configDir, "data")
+		} else {
+			dataDir = "./data"
+		}
+	}
+	database := resolveConfigRelative(file.Database)
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_DATABASE")); value != "" {
+		database = value
+	}
+	webDir := resolveConfigRelative(file.WebDir)
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_WEB_DIR")); value != "" {
+		webDir = value
 	}
 
 	flags := flag.NewFlagSet("mahoujin", flag.ContinueOnError)
+	flags.String("config", "", "Server TOML 配置文件路径（默认读取当前目录或程序目录的 "+defaultConfigName+"）")
 	host := flags.String("host", defaultHost, "HTTP 监听地址")
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
-	token := flags.String("token", "", "API Bearer token（默认使用 MAHOUJIN_API_TOKEN）")
-	clientToken := flags.String("client-token", "", "client 心跳专用 token（默认使用 MAHOUJIN_CLIENT_TOKEN）")
+	token := flags.String("token", defaultToken, "API Bearer token（默认使用配置文件或 MAHOUJIN_API_TOKEN）")
+	clientToken := flags.String("client-token", defaultClientToken, "client 心跳专用 token（默认使用配置文件或 MAHOUJIN_CLIENT_TOKEN）")
 	if err := flags.Parse(arguments); err != nil {
 		return commandOptions{}, err
 	}
@@ -227,27 +302,69 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	if *port < 1 || *port > 65535 {
 		return commandOptions{}, fmt.Errorf("端口必须在 1-65535 之间：%d", *port)
 	}
-	tokenValue := os.Getenv("MAHOUJIN_API_TOKEN")
-	clientTokenValue := os.Getenv("MAHOUJIN_CLIENT_TOKEN")
-	flags.Visit(func(current *flag.Flag) {
-		switch current.Name {
-		case "token":
-			tokenValue = *token
-		case "client-token":
-			clientTokenValue = *clientToken
-		}
-	})
 	return commandOptions{
-		address: net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
-		token:   tokenValue, clientToken: clientTokenValue,
+		address:     net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
+		token:       strings.TrimSpace(*token),
+		clientToken: strings.TrimSpace(*clientToken),
+		dataDir:     dataDir,
+		database:    database,
+		webDir:      webDir,
 	}, nil
 }
 
-func environment(key, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-		return value
+func configPath(arguments []string) string {
+	explicit := ""
+	for index, argument := range arguments {
+		switch {
+		case argument == "--config" || argument == "-config":
+			if index+1 < len(arguments) {
+				explicit = arguments[index+1]
+			}
+		case strings.HasPrefix(argument, "--config="):
+			explicit = strings.TrimPrefix(argument, "--config=")
+		case strings.HasPrefix(argument, "-config="):
+			explicit = strings.TrimPrefix(argument, "-config=")
+		}
 	}
-	return fallback
+	if strings.TrimSpace(explicit) != "" {
+		return "required:" + strings.TrimSpace(explicit)
+	}
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_CONFIG")); value != "" {
+		return "required:" + value
+	}
+	if path, ok := findConfigFile("", defaultConfigName); ok {
+		return path
+	}
+	if executable, err := os.Executable(); err == nil {
+		if path, ok := findConfigFile(filepath.Dir(executable), defaultConfigName); ok {
+			return path
+		}
+	}
+	return ""
+}
+
+func findConfigFile(directory, name string) (string, bool) {
+	candidate := name
+	if directory != "" {
+		candidate = filepath.Join(directory, name)
+	}
+	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+		return candidate, true
+	}
+	return "", false
+}
+
+func loadConfigFile(path string) (config.File, error) {
+	required := strings.HasPrefix(path, "required:")
+	path = strings.TrimPrefix(path, "required:")
+	if path == "" {
+		return config.File{}, nil
+	}
+	file, err := config.Load(path)
+	if os.IsNotExist(err) && !required {
+		return config.File{}, nil
+	}
+	return file, err
 }
 
 func isLoopbackAddress(address string) bool {

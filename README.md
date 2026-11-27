@@ -43,25 +43,32 @@ Linux / macOS：
 release/
 ├── mahoujin                    # Windows 为 mahoujin.exe
 ├── mahoujin-client             # Windows 为 mahoujin-client.exe
+├── mahoujin.example.toml       # Server 配置样例
 ├── mahoujin-client.example.toml
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建会替换两个可执行文件、配置样例和 `web/`，保留输出目录中的其他文件。程序会自动托管同目录下的 `web/`，通过 `--host` 和 `--port` 指定监听地址与端口，例如：
+重复构建会替换两个可执行文件、`*.example.toml` 和 `web/`，保留输出目录中的其他文件；已有的 `mahoujin.toml` / `mahoujin-client.toml` 不会被创建或修改。不要把实际配置直接写在 example 文件里，复制成正式文件名再改。程序会自动托管同目录下的 `web/`。复制 Server 配置样例并修改 token：
 
 ```powershell
-.\release\mahoujin.exe --host 0.0.0.0 --port 8080 --token '替换为管理 token' --client-token '替换为节点 token'
+Copy-Item .\release\mahoujin.example.toml .\release\mahoujin.toml
+# 编辑 .\release\mahoujin.toml 里的 host、token、client_token
+.\release\mahoujin.exe --config .\release\mahoujin.toml
 ```
 
 ```bash
-./release/mahoujin --host 0.0.0.0 --port 8080 --token '替换为管理 token' --client-token '替换为节点 token'
+cp ./release/mahoujin.example.toml ./release/mahoujin.toml
+# 编辑 ./release/mahoujin.toml
+./release/mahoujin --config ./release/mahoujin.toml
 ```
 
-监听成功后，日志会输出本机控制台 URL；监听所有网卡时还会输出局域网访问 URL。未提供 `--token` 时仍读取 `MAHOUJIN_API_TOKEN`。命令行参数可能留在终端历史或被进程查看工具显示，共享机器上建议改用环境变量。
+配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
+
+监听成功后，日志会输出本机控制台 URL；监听所有网卡时还会输出局域网访问 URL。token 没放在命令行时，会读取 `MAHOUJIN_API_TOKEN` 或配置文件。命令行参数可能留在终端历史或被进程查看工具显示，共享机器上建议使用配置文件或环境变量。
 
 ## 目标机器资源配置
 
-Server 必须配置 `--client-token` 或 `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，按 [client/mahoujin-client.example.toml](client/mahoujin-client.example.toml) 创建配置文件：
+Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，或用 `--client-token` / `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，按 [client/mahoujin-client.example.toml](client/mahoujin-client.example.toml) 创建配置文件：
 
 ```toml
 server_url = "http://192.168.0.10:8080"
@@ -110,14 +117,21 @@ cd ../server
 go run ./cmd/server
 ```
 
-允许 Mac、iPad 或其他电脑通过局域网访问：
+允许 Mac、iPad 或其他电脑通过局域网访问，在 `server/` 下创建 `mahoujin.toml`：
+
+```toml
+host = "0.0.0.0"
+port = 8080
+token = "替换为足够长的随机 token"
+client_token = "替换为节点 token"
+web_dir = "../web/dist"
+```
 
 ```powershell
-$env:MAHOUJIN_ADDR = '0.0.0.0:8080'
-$env:MAHOUJIN_API_TOKEN = '替换为足够长的随机 token'
-$env:MAHOUJIN_WEB_DIR = '../web/dist'
 go run ./cmd/server
 ```
+
+默认会读取当前目录的 `mahoujin.toml`。不需要局域网访问时，`host` 可以保持 `127.0.0.1`。
 
 打开 `http://<中心电脑IP>:8080`，输入同一个 API token。操作系统防火墙需要允许所选端口。
 

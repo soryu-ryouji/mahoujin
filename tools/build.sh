@@ -46,7 +46,9 @@ echo "==> 构建 Server"
     CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/mahoujin-client" ./cmd/mahoujin-client
 )
 cp "$CLIENT_DIR/mahoujin-client.example.toml" "$OUTPUT_DIR/mahoujin-client.example.toml"
+cp "$SERVER_DIR/mahoujin.example.toml" "$OUTPUT_DIR/mahoujin.example.toml"
 
-printf '\n构建完成：%s\nMahoujin：%s\nClient：%s\nClient 配置样例：%s\n前端目录：%s\n' \
+printf '\n构建完成：%s\nMahoujin：%s\nClient：%s\nServer 配置样例：%s\nClient 配置样例：%s\n前端目录：%s\n' \
     "$OUTPUT_DIR" "$OUTPUT_DIR/mahoujin" "$OUTPUT_DIR/mahoujin-client" \
-    "$OUTPUT_DIR/mahoujin-client.example.toml" "$WEB_OUTPUT"
+    "$OUTPUT_DIR/mahoujin.example.toml" "$OUTPUT_DIR/mahoujin-client.example.toml" "$WEB_OUTPUT"
+printf '注意：mahoujin.toml / mahoujin-client.toml（实际配置）不会被修改\n'
