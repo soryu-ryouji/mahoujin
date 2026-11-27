@@ -330,8 +330,29 @@ svg { flex: 0 0 auto; }
 .segmented-filter button { min-height: 27px; padding: 0 10px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 11px; transition: .12s; }
 .segmented-filter button:hover { color: var(--text-2); }
 .segmented-filter button.active { color: var(--text); background: var(--surface); box-shadow: var(--shadow); font-weight: 500; }
+.job-filter-bar__right { display: flex; align-items: center; gap: 12px; }
+.view-toggle { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border-soft); border-radius: 7px; background: var(--surface-2); }
+.view-toggle button { min-height: 27px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 11px; transition: .12s; }
+.view-toggle button:hover { color: var(--text-2); }
+.view-toggle button.active { color: var(--text); background: var(--surface); box-shadow: var(--shadow); font-weight: 500; }
 .polling-indicator { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; white-space: nowrap; }
 .polling-indicator .live-dot { width: 5px; height: 5px; }
+.job-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px; }
+.job-card { min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.job-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
+.job-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.job-card__media { position: relative; aspect-ratio: 1 / 1; display: grid; place-items: center; overflow: hidden; background: var(--surface-2); }
+.job-card__media img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.job-card__placeholder { display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--faint); font-size: 11px; }
+.job-card__placeholder svg { color: var(--faint); }
+.job-card__status { position: absolute; top: 10px; left: 10px; }
+.job-card__count { position: absolute; right: 10px; bottom: 10px; padding: 2px 7px; border-radius: 20px; color: #fff; background: rgba(17, 24, 39, .72); font-size: 10px; }
+.job-card__body { padding: 11px 13px 13px; display: flex; flex-direction: column; gap: 6px; }
+.job-card__title { min-width: 0; display: flex; flex-direction: column; }
+.job-card__title strong { overflow: hidden; color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.job-card__title span { color: var(--muted); font-size: 10px; }
+.job-card__meta { display: flex; justify-content: space-between; gap: 8px; color: var(--faint); font-size: 10px; }
+.job-card__meta .mono { color: var(--muted); }
 .job-error-preview { max-width: 170px; margin-top: 2px; padding: 0; display: block; border: 0; background: none; color: #a85c63; font-size: 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-assignment { display: flex; flex-direction: column; }
 .node-assignment > span { font-size: 11px; }
@@ -518,6 +539,7 @@ svg { flex: 0 0 auto; }
   .stat-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .overview-grid { grid-template-columns: 1fr; }
   .client-grid { grid-template-columns: 1fr; }
+  .job-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 860px) {
@@ -556,6 +578,7 @@ svg { flex: 0 0 auto; }
   .job-filter-bar { align-items: stretch; flex-direction: column; }
   .segmented-filter { overflow-x: auto; }
   .segmented-filter button { flex: 1; white-space: nowrap; }
+  .job-filter-bar__right { justify-content: space-between; }
   .polling-indicator { justify-content: flex-end; }
 }
 
@@ -594,6 +617,9 @@ svg { flex: 0 0 auto; }
   .detail-summary > span:last-child { margin-left: 0; }
   .job-detail__hero { align-items: flex-start; }
   .job-detail__hero h3 { font-size: 14px; overflow-wrap: anywhere; }
+  .job-grid { grid-template-columns: 1fr; padding: 10px; }
+  .view-toggle button span { display: none; }
+  .view-toggle button { padding: 0 9px; }
   .artifact-item__summary { gap: 7px; }
   .artifact-item__icon { display: none; }
   .artifact-item__meta strong { max-width: 190px; }

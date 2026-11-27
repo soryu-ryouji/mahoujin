@@ -12,6 +12,8 @@ import {
   FileJson2,
   Hash,
   KeyRound,
+  LayoutGrid,
+  List,
   ListFilter,
   ListTodo,
   LoaderCircle,
@@ -27,6 +29,7 @@ import AppModal from '../components/AppModal.vue'
 import ArtifactItem from '../components/ArtifactItem.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import JobGridCard from '../components/JobGridCard.vue'
 import JsonEditor from '../components/JsonEditor.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -40,7 +43,17 @@ const jobs = useJobsStore()
 const pipelines = usePipelinesStore()
 const route = useRoute()
 const toasts = useToasts()
+const JOB_VIEW_STORAGE_KEY = 'mahoujin.jobs.view'
+type JobViewMode = 'list' | 'grid'
+function storedViewMode(): JobViewMode {
+  try {
+    return localStorage.getItem(JOB_VIEW_STORAGE_KEY) === 'list' ? 'list' : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
 const statusFilter = ref<JobStatus | ''>('')
+const viewMode = ref<JobViewMode>(storedViewMode())
 const submitOpen = ref(false)
 const detailOpen = ref(false)
 const cancelOpen = ref(false)
@@ -175,6 +188,13 @@ async function copyKey(value: string) {
 }
 
 watch(statusFilter, () => refresh())
+watch(viewMode, (value) => {
+  try {
+    localStorage.setItem(JOB_VIEW_STORAGE_KEY, value)
+  } catch {
+    // 浏览器禁用存储时只保留当前会话的切换。
+  }
+})
 
 onMounted(async () => {
   void pipelines.load()
@@ -202,25 +222,36 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
         <div class="segmented-filter" aria-label="按任务状态筛选">
           <button v-for="option in statusOptions" :key="option.value" type="button" :class="{ active: statusFilter === option.value }" :aria-pressed="statusFilter === option.value" @click="statusFilter = option.value">{{ option.label }}</button>
         </div>
-        <div class="polling-indicator"><span class="live-dot" /><span>自动刷新</span><button class="icon-button icon-button--small" type="button" title="立即刷新" aria-label="立即刷新" :disabled="jobs.loading" @click="refresh()"><RefreshCw :size="16" :class="{ spin: jobs.loading }" /></button></div>
+        <div class="job-filter-bar__right">
+          <div class="view-toggle" role="group" aria-label="切换任务视图">
+            <button type="button" :class="{ active: viewMode === 'list' }" :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
+            <button type="button" :class="{ active: viewMode === 'grid' }" :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
+          </div>
+          <div class="polling-indicator"><span class="live-dot" /><span>自动刷新</span><button class="icon-button icon-button--small" type="button" title="立即刷新" aria-label="立即刷新" :disabled="jobs.loading" @click="refresh()"><RefreshCw :size="16" :class="{ spin: jobs.loading }" /></button></div>
+        </div>
       </div>
       <ErrorState v-if="jobs.error" :message="jobs.error" @retry="refresh()" />
       <LoadingState v-if="jobs.loading && !jobs.loaded" label="正在获取任务列表…" />
-      <div v-else-if="jobs.items.length" class="responsive-table-wrap">
-        <table class="data-table responsive-table jobs-table">
-          <thead><tr><th>任务</th><th>管线</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
-          <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row" @dblclick="openJob(job)">
-            <td data-label="任务"><button class="job-id-link" @click="openJob(job)">{{ shortId(job.id) }}</button></td>
-            <td data-label="管线"><div class="pipeline-cell"><div><strong>{{ job.pipeline }}</strong><span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span></div></div></td>
-            <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
-            <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '未分配主机' }}</small></div><span v-else class="subtle">等待调度</span></td>
-            <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
-            <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
-            <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
-            <td data-label="操作" class="align-right"><div class="table-actions"><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button></div></td>
-          </tr></tbody>
-        </table>
-      </div>
+      <template v-else-if="jobs.items.length">
+        <div v-if="viewMode === 'list'" class="responsive-table-wrap">
+          <table class="data-table responsive-table jobs-table">
+            <thead><tr><th>任务</th><th>管线</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
+            <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row" @dblclick="openJob(job)">
+              <td data-label="任务"><button class="job-id-link" @click="openJob(job)">{{ shortId(job.id) }}</button></td>
+              <td data-label="管线"><div class="pipeline-cell"><div><strong>{{ job.pipeline }}</strong><span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span></div></div></td>
+              <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
+              <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '未分配主机' }}</small></div><span v-else class="subtle">等待调度</span></td>
+              <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
+              <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
+              <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
+              <td data-label="操作" class="align-right"><div class="table-actions"><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button></div></td>
+            </tr></tbody>
+          </table>
+        </div>
+        <div v-else class="job-grid">
+          <JobGridCard v-for="job in jobs.items" :key="job.id" :job="job" @open="openJob" />
+        </div>
+      </template>
       <EmptyState v-else-if="!jobs.error && statusFilter" title="当前筛选下没有任务" description="任务状态可能已变化，也可以切换到其他状态查看。" :icon="ListFilter"><button class="button button--secondary button--small" @click="statusFilter = ''">查看全部任务</button></EmptyState>
       <EmptyState v-else-if="!jobs.error" title="任务队列静候指令" description="选择命名管线，填写 JSON input，即可提交一个幂等生成任务。" :icon="ListTodo"><button class="button button--primary button--small" @click="openSubmit"><Plus :size="15" />提交第一个任务</button></EmptyState>
     </section>
