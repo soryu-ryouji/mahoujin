@@ -162,13 +162,13 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
             <section class="client-block">
               <div class="client-block__title">
                 <span><Cpu :size="13" />GPU 占用</span>
-                <span v-if="client.gpus.length">{{ client.gpus.length }} 张</span>
+                <span v-if="client.gpus.length > 1">{{ client.gpus.length }} 张</span>
               </div>
               <div v-if="client.gpus.length" class="client-gpu-list">
                 <div v-for="gpu in client.gpus" :key="gpu.index" class="client-gpu">
                   <div class="client-gpu__head">
-                    <strong>GPU {{ gpu.index }}</strong>
-                    <span class="client-gpu__name" :title="gpu.name">{{ gpu.name }}</span>
+                    <strong v-if="client.gpus.length > 1">GPU {{ gpu.index }}</strong>
+                    <span class="client-gpu__name" :class="{ 'client-gpu__name--solo': client.gpus.length === 1 }" :title="gpu.name">{{ gpu.name }}</span>
                     <span v-if="gpu.temperature !== null" class="client-gpu__temp">{{ gpu.temperature }}°C</span>
                   </div>
                   <div class="client-meter">
