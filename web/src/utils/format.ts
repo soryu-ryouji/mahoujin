@@ -71,12 +71,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
 
-export function createIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
-  const random = Math.random().toString(36).slice(2)
-  return `mahoujin-${Date.now().toString(36)}-${random}`
-}
-
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')

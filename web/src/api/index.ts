@@ -3,7 +3,6 @@ import type {
   ClientInfo,
   ClusterNode,
   Job,
-  JobInput,
   JobStatus,
   ListResponse,
   NodeDiscoveryResponse,
@@ -75,12 +74,6 @@ export const jobsApi = {
     return response.items
   },
   get: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}`),
-  create: (input: JobInput, idempotencyKey: string) =>
-    request<Job>('/jobs', {
-      method: 'POST',
-      headers: { 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify(input),
-    }),
   cancel: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
 }
 

@@ -95,7 +95,6 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
         <button class="icon-button" type="button" title="刷新数据" aria-label="刷新数据" :disabled="refreshing" @click="loadAll()">
           <RefreshCw :size="15" :class="{ spin: refreshing }" />
         </button>
-        <RouterLink class="button button--primary button--small" :to="{ name: 'jobs' }">提交任务</RouterLink>
       </div>
     </header>
 
@@ -167,9 +166,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
               <span class="recent-job__time">{{ formatDate(job.createdAt) }}</span>
             </RouterLink>
           </div>
-          <EmptyState v-else-if="!jobs.loading && !jobs.error" title="还没有生成任务" description="选择一条命名管线并提交 JSON input，开始第一次生成。" :icon="ListTodo">
-            <RouterLink class="button button--primary button--small" :to="{ name: 'jobs' }">提交任务</RouterLink>
-          </EmptyState>
+          <EmptyState v-else-if="!jobs.loading && !jobs.error" title="还没有生成任务" description="通过 Mahoujin API 或 Skill 提交任务后，最新记录会显示在这里。" :icon="ListTodo" />
           <LoadingState v-else-if="jobs.loading" compact />
         </section>
       </div>

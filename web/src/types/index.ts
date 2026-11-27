@@ -200,12 +200,6 @@ export interface Job {
   artifacts: Artifact[]
 }
 
-export interface JobInput {
-  pipeline: string
-  input: Record<string, unknown>
-  maxAttempts: number
-}
-
 export interface Summary {
   nodes: {
     total: number

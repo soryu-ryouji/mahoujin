@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { jobsApi } from '../api'
-import type { Job, JobInput, JobStatus } from '../types'
+import type { Job, JobStatus } from '../types'
 import { errorMessage } from '../utils/format'
 
 export const useJobsStore = defineStore('jobs', () => {
@@ -46,12 +46,6 @@ export const useJobsStore = defineStore('jobs', () => {
     }
   }
 
-  async function create(input: JobInput, idempotencyKey: string) {
-    const job = await jobsApi.create(input, idempotencyKey)
-    replace(job)
-    return job
-  }
-
   async function cancel(id: string) {
     const job = await jobsApi.cancel(id)
     replace(job)
@@ -72,7 +66,6 @@ export const useJobsStore = defineStore('jobs', () => {
     hasItems,
     load,
     loadDetail,
-    create,
     cancel,
     replace,
     clearSelected,

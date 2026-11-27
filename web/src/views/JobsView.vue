@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Ban,
   Braces,
@@ -11,16 +11,12 @@ import {
   FileBox,
   FileJson2,
   Hash,
-  KeyRound,
   LayoutGrid,
   List,
   ListFilter,
   ListTodo,
   LoaderCircle,
-  Plus,
   RefreshCw,
-  RotateCcw,
-  Send,
   Server,
   TimerReset,
   X,
@@ -30,17 +26,17 @@ import ArtifactItem from '../components/ArtifactItem.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import JobGridCard from '../components/JobGridCard.vue'
-import JsonEditor from '../components/JsonEditor.vue'
+import JobThumb from '../components/JobThumb.vue'
 import LoadingState from '../components/LoadingState.vue'
+import MediaViewer from '../components/MediaViewer.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { fetchArtifact } from '../api'
 import { useJobsStore } from '../stores/jobs'
-import { usePipelinesStore } from '../stores/pipelines'
-import type { Job, JobStatus } from '../types'
-import { createIdempotencyKey, errorMessage, formatDate, jobStatusLabels, kindLabels, providerLabels, shortId } from '../utils/format'
+import type { Artifact, Job, JobStatus } from '../types'
+import { errorMessage, formatDate, jobStatusLabels, kindLabels, providerLabels, shortId } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
 const jobs = useJobsStore()
-const pipelines = usePipelinesStore()
 const route = useRoute()
 const toasts = useToasts()
 const JOB_VIEW_STORAGE_KEY = 'mahoujin.jobs.view'
@@ -54,20 +50,20 @@ function storedViewMode(): JobViewMode {
 }
 const statusFilter = ref<JobStatus | ''>('')
 const viewMode = ref<JobViewMode>(storedViewMode())
-const submitOpen = ref(false)
 const detailOpen = ref(false)
 const cancelOpen = ref(false)
 const cancelTarget = ref<Job | null>(null)
-const submitting = ref(false)
 const cancelling = ref(false)
 const cancellingId = ref('')
-const submitError = ref('')
-const idempotencyKey = ref('')
-const inputText = ref('{\n  "prompt": ""\n}')
-const inputValid = ref(true)
-const inputParsed = ref<Record<string, unknown> | null>({ prompt: '' })
-const submitForm = reactive({ pipeline: '', maxAttempts: 1 })
+const viewerJob = ref<Job | null>(null)
+const viewerArtifact = ref<Artifact | null>(null)
+const audioJobId = ref('')
+const audioLoadingId = ref('')
+const audioPlaying = ref(false)
 let pollTimer: number | undefined
+let audioEl: HTMLAudioElement | null = null
+let audioObjectUrl = ''
+let audioRequest = 0
 
 const statusOptions: { value: JobStatus | ''; label: string }[] = [
   { value: '', label: '全部' },
@@ -78,55 +74,12 @@ const statusOptions: { value: JobStatus | ''; label: string }[] = [
   { value: 'cancelled', label: '已取消' },
 ]
 
-const selectedPipeline = computed(() => pipelines.items.find((pipeline) => pipeline.name === submitForm.pipeline))
-const activeJobs = computed(() => jobs.items.filter((job) => job.status === 'queued' || job.status === 'running').length)
-
 function refresh(silent = false) {
   void jobs.load(statusFilter.value || undefined, silent)
     .then(async () => {
       if (jobs.selected) await jobs.loadDetail(jobs.selected.id)
     })
     .catch(() => undefined)
-}
-
-function openSubmit() {
-  submitForm.pipeline = pipelines.items[0]?.name ?? ''
-  submitForm.maxAttempts = 1
-  inputText.value = '{\n  "prompt": ""\n}'
-  idempotencyKey.value = createIdempotencyKey()
-  submitError.value = ''
-  submitOpen.value = true
-}
-
-async function submit() {
-  submitError.value = ''
-  if (!submitForm.pipeline) {
-    submitError.value = '请选择一条命名管线。'
-    return
-  }
-  if (!inputValid.value || !inputParsed.value) {
-    submitError.value = '请先修正任务 JSON input。'
-    return
-  }
-  if (!Number.isInteger(submitForm.maxAttempts) || submitForm.maxAttempts < 1) {
-    submitError.value = '最大尝试次数必须是大于等于 1 的整数。'
-    return
-  }
-  submitting.value = true
-  try {
-    const job = await jobs.create({
-      pipeline: submitForm.pipeline,
-      input: inputParsed.value,
-      maxAttempts: submitForm.maxAttempts,
-    }, idempotencyKey.value)
-    toasts.push(`任务 ${shortId(job.id)} 已提交`, 'success')
-    submitOpen.value = false
-    refresh(true)
-  } catch (error) {
-    submitError.value = errorMessage(error)
-  } finally {
-    submitting.value = false
-  }
 }
 
 async function openJob(job: Job) {
@@ -152,6 +105,82 @@ async function openJobById(id: string) {
 function closeDetail() {
   detailOpen.value = false
   jobs.clearSelected()
+}
+
+function openPreview(job: Job) {
+  const artifact = job.artifacts.find((item) => item.mediaType.startsWith('image/'))
+    ?? job.artifacts.find((item) => item.mediaType.startsWith('video/'))
+  if (!artifact) return
+  viewerJob.value = job
+  viewerArtifact.value = artifact
+}
+
+function closePreview() {
+  viewerJob.value = null
+  viewerArtifact.value = null
+}
+
+function audioArtifactOf(job: Job): Artifact | undefined {
+  return job.artifacts.find((artifact) => artifact.mediaType.startsWith('audio/'))
+}
+
+function pauseAudio() {
+  audioRequest += 1
+  audioPlaying.value = false
+  audioLoadingId.value = ''
+  if (audioEl) {
+    audioEl.pause()
+    audioEl.currentTime = 0
+  }
+}
+
+async function playAudio(job: Job, artifact: Artifact) {
+  const request = ++audioRequest
+  audioLoadingId.value = job.id
+  try {
+    if (!(audioEl && audioObjectUrl && audioJobId.value === job.id)) {
+      const blob = await fetchArtifact(artifact.url)
+      if (request !== audioRequest) return
+      if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl)
+      audioObjectUrl = URL.createObjectURL(blob)
+      audioEl ??= new Audio()
+      audioEl.src = audioObjectUrl
+      audioEl.onended = () => { audioPlaying.value = false }
+      audioJobId.value = job.id
+    }
+    if (request !== audioRequest) return
+    audioEl!.currentTime = 0
+    await audioEl!.play()
+    if (request !== audioRequest) return
+    audioPlaying.value = true
+  } catch (error) {
+    if (request === audioRequest) {
+      pauseAudio()
+      toasts.push(
+        error instanceof DOMException && error.name === 'NotAllowedError'
+          ? '浏览器拦截了音频播放，请再点一次播放按钮。'
+          : errorMessage(error),
+        'error',
+      )
+    }
+  } finally {
+    if (request === audioRequest) audioLoadingId.value = ''
+  }
+}
+
+async function toggleAudio(job: Job) {
+  const artifact = audioArtifactOf(job)
+  if (!artifact) return
+  if (audioPlaying.value && audioJobId.value === job.id) {
+    pauseAudio()
+    return
+  }
+  if (audioEl) {
+    audioEl.pause()
+    audioEl.currentTime = 0
+  }
+  audioPlaying.value = false
+  await playAudio(job, artifact)
 }
 
 function requestCancel(job: Job) {
@@ -187,7 +216,12 @@ async function copyKey(value: string) {
   }
 }
 
-watch(statusFilter, () => refresh())
+watch(statusFilter, () => {
+  pauseAudio()
+  closePreview()
+  refresh()
+})
+
 watch(viewMode, (value) => {
   try {
     localStorage.setItem(JOB_VIEW_STORAGE_KEY, value)
@@ -197,24 +231,29 @@ watch(viewMode, (value) => {
 })
 
 onMounted(async () => {
-  void pipelines.load()
   refresh()
   pollTimer = window.setInterval(() => refresh(true), 5000)
   if (typeof route.query.id === 'string') await openJobById(route.query.id)
 })
-onBeforeUnmount(() => window.clearInterval(pollTimer))
+
+onBeforeUnmount(() => {
+  window.clearInterval(pollTimer)
+  audioRequest += 1
+  if (audioEl) {
+    audioEl.pause()
+    audioEl.onended = null
+    audioEl.removeAttribute('src')
+    audioEl.load()
+  }
+  if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl)
+  audioObjectUrl = ''
+})
 </script>
 
 <template>
   <div class="jobs-page">
     <header class="page-head">
-      <div>
-        <h1>任务中心</h1>
-        <p>{{ activeJobs }} 个活跃任务 · 每 5 秒自动刷新 · 最多显示 100 条</p>
-      </div>
-      <div class="page-head__actions">
-        <button class="button button--primary button--small" @click="openSubmit"><Plus :size="15" />提交任务</button>
-      </div>
+      <h1>任务中心</h1>
     </header>
 
     <section class="panel jobs-panel">
@@ -235,10 +274,17 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
       <template v-else-if="jobs.items.length">
         <div v-if="viewMode === 'list'" class="responsive-table-wrap">
           <table class="data-table responsive-table jobs-table">
-            <thead><tr><th>任务</th><th>管线</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
-            <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row" @dblclick="openJob(job)">
-              <td data-label="任务"><button class="job-id-link" @click="openJob(job)">{{ shortId(job.id) }}</button></td>
-              <td data-label="管线"><div class="pipeline-cell"><div><strong>{{ job.pipeline }}</strong><span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span></div></div></td>
+            <thead><tr><th>任务</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
+            <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row">
+              <td data-label="任务">
+                <div class="job-cell">
+                  <JobThumb :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
+                  <div class="job-cell__text">
+                    <button class="job-name-link" type="button" :title="`查看 ${job.pipeline} 任务详情`" @click="openJob(job)">{{ job.pipeline }}</button>
+                    <span>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                  </div>
+                </div>
+              </td>
               <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
               <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '未分配主机' }}</small></div><span v-else class="subtle">等待调度</span></td>
               <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
@@ -249,27 +295,12 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
           </table>
         </div>
         <div v-else class="job-grid">
-          <JobGridCard v-for="job in jobs.items" :key="job.id" :job="job" @open="openJob" />
+          <JobGridCard v-for="job in jobs.items" :key="job.id" :job="job" :audio-playing="audioPlaying && audioJobId === job.id" :audio-loading="audioLoadingId === job.id" @open="openJob" @preview="openPreview" @toggle-audio="toggleAudio" />
         </div>
       </template>
       <EmptyState v-else-if="!jobs.error && statusFilter" title="当前筛选下没有任务" description="任务状态可能已变化，也可以切换到其他状态查看。" :icon="ListFilter"><button class="button button--secondary button--small" @click="statusFilter = ''">查看全部任务</button></EmptyState>
-      <EmptyState v-else-if="!jobs.error" title="任务队列静候指令" description="选择命名管线，填写 JSON input，即可提交一个幂等生成任务。" :icon="ListTodo"><button class="button button--primary button--small" @click="openSubmit"><Plus :size="15" />提交第一个任务</button></EmptyState>
+      <EmptyState v-else-if="!jobs.error" title="还没有任务记录" description="通过 Mahoujin API 或 Skill 提交任务后，执行状态和生成产物会显示在这里。" :icon="ListTodo" />
     </section>
-
-    <AppModal :open="submitOpen" title="提交生成任务" description="通过命名管线创建任务，输入会在调度时注入管线配置" width="large" @close="submitOpen = false">
-      <form id="job-form" class="job-submit-form" @submit.prevent="submit">
-        <div v-if="pipelines.error" class="inline-alert inline-alert--error"><CircleAlert :size="17" />{{ pipelines.error }}</div>
-        <div v-else-if="!pipelines.items.length && !pipelines.loading" class="inline-alert inline-alert--warning"><CircleAlert :size="17" /><span>还没有可用管线。请先到<RouterLink to="/pipelines" @click="submitOpen = false">管线管理</RouterLink>创建配置。</span></div>
-        <div class="form-grid">
-          <label class="field"><span class="field__label">命名 Pipeline <b>*</b></span><select v-model="submitForm.pipeline" class="select" required><option value="" disabled>请选择管线</option><option v-for="pipeline in pipelines.items" :key="pipeline.name" :value="pipeline.name">{{ pipeline.name }}</option></select><span v-if="selectedPipeline" class="field__hint">{{ kindLabels[selectedPipeline.kind] }} · {{ providerLabels[selectedPipeline.provider] }} · {{ selectedPipeline.description || '无描述' }}</span></label>
-          <label class="field"><span class="field__label">最大尝试次数 <b>*</b></span><input v-model.number="submitForm.maxAttempts" class="input" type="number" min="1" step="1" required /><span class="field__hint">仅重试确定未被远端接受的临时错误；响应丢失不会重复生成。</span></label>
-        </div>
-        <JsonEditor v-model="inputText" v-model:valid="inputValid" v-model:parsed="inputParsed" label="任务 input" description="顶层必须是 JSON 对象；字段可通过 {{field}} 注入管线模板。" :rows="12" />
-        <div class="idempotency-field"><div class="idempotency-field__label"><KeyRound :size="16" /><div><strong>Idempotency-Key</strong><span>已自动生成，本次提交将使用此请求头避免重复创建</span></div></div><div class="idempotency-field__value"><code>{{ idempotencyKey }}</code><button class="icon-button icon-button--small" type="button" title="复制 Idempotency-Key" aria-label="复制 Idempotency-Key" @click="copyKey(idempotencyKey)"><Copy :size="15" /></button><button class="icon-button icon-button--small" type="button" title="重新生成" aria-label="重新生成 Idempotency-Key" @click="idempotencyKey = createIdempotencyKey()"><RotateCcw :size="15" /></button></div></div>
-        <div v-if="submitError" class="inline-alert inline-alert--error" role="alert"><CircleAlert :size="17" />{{ submitError }}</div>
-      </form>
-      <template #footer><button class="button button--secondary" @click="submitOpen = false">取消</button><button class="button button--primary" type="submit" form="job-form" :disabled="submitting || !inputValid || !submitForm.pipeline"><LoaderCircle v-if="submitting" class="spin" :size="16" /><Send v-else :size="16" />{{ submitting ? '正在提交…' : '提交任务' }}</button></template>
-    </AppModal>
 
     <AppModal :open="detailOpen" title="任务详情" :description="jobs.selected?.id" width="large" @close="closeDetail">
       <LoadingState v-if="jobs.detailLoading && !jobs.selected" label="正在读取任务详情…" />
@@ -298,5 +329,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
       <div class="confirm-content"><span class="confirm-content__icon"><Ban :size="24" /></span><p>确定取消任务 <strong class="mono">{{ shortId(cancelTarget?.id ?? '') }}</strong> 吗？</p><span>排队任务会被移出队列；运行中的任务将由服务端尝试终止。</span></div>
       <template #footer><button class="button button--secondary" @click="cancelOpen = false">保留任务</button><button class="button button--danger" :disabled="cancelling" @click="cancel"><LoaderCircle v-if="cancelling" class="spin" :size="16" />确认取消</button></template>
     </AppModal>
+
+    <MediaViewer :artifact="viewerArtifact" :title="viewerJob?.pipeline" @close="closePreview" />
   </div>
 </template>
