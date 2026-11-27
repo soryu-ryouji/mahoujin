@@ -19,6 +19,40 @@ server/   Go Controller、调度器、Provider、SQLite、HTTP API
 web/      Vue 3 + TypeScript 响应式控制台
 ```
 
+## 构建部署产物
+
+Windows PowerShell：
+
+```powershell
+.\tools\build.ps1 .\release
+```
+
+Linux / macOS：
+
+```bash
+./tools/build.sh ./release
+```
+
+构建机需要 Node.js、npm 和 Go 1.24 或兼容版本。参数是产物输出路径，相对路径按当前终端目录解析。脚本根据 `package-lock.json` 安装前端依赖，然后构建当前操作系统和架构的 Controller。输出目录包含：
+
+```text
+release/
+├── mahoujin         # Windows 为 mahoujin.exe
+└── web/             # Controller 可直接托管的前端静态文件
+```
+
+重复构建会替换 `mahoujin` 和 `web/`，保留输出目录中的其他文件。程序会自动托管同目录下的 `web/`，通过 `--host` 和 `--port` 指定监听地址与端口，例如：
+
+```powershell
+.\release\mahoujin.exe --host 0.0.0.0 --port 8080 --token '替换为足够长的随机 token'
+```
+
+```bash
+./release/mahoujin --host 0.0.0.0 --port 8080 --token '替换为足够长的随机 token'
+```
+
+监听成功后，日志会输出本机控制台 URL；监听所有网卡时还会输出局域网访问 URL。未提供 `--token` 时仍读取 `MAHOUJIN_API_TOKEN`。命令行参数可能留在终端历史或被进程查看工具显示，共享机器上建议改用环境变量。
+
 ## 快速启动
 
 ### 1. 构建前端

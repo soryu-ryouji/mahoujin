@@ -1,0 +1,116 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseCommandOptions(t *testing.T) {
+	tests := []struct {
+		name             string
+		environment      string
+		environmentToken string
+		arguments        []string
+		wantAddress      string
+		wantToken        string
+	}{
+		{name: "default", wantAddress: "127.0.0.1:8080"},
+		{name: "environment", environment: "0.0.0.0:9000", wantAddress: "0.0.0.0:9000"},
+		{name: "flags", arguments: []string{"--host", "0.0.0.0", "--port", "9000"}, wantAddress: "0.0.0.0:9000"},
+		{name: "host overrides environment", environment: "0.0.0.0:9000", arguments: []string{"--host", "localhost"}, wantAddress: "localhost:9000"},
+		{name: "port overrides environment", environment: "0.0.0.0:9000", arguments: []string{"--port", "9001"}, wantAddress: "0.0.0.0:9001"},
+		{name: "IPv6 environment", environment: "[::1]:9000", wantAddress: "[::1]:9000"},
+		{name: "IPv6 flag", arguments: []string{"--host", "::1", "--port", "9000"}, wantAddress: "[::1]:9000"},
+		{name: "token environment", environmentToken: "environment-secret", wantAddress: "127.0.0.1:8080", wantToken: "environment-secret"},
+		{name: "token flag", arguments: []string{"--token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
+		{name: "token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
+		{name: "empty token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--token="}, wantAddress: "127.0.0.1:8080"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("MAHOUJIN_ADDR", test.environment)
+			t.Setenv("MAHOUJIN_API_TOKEN", test.environmentToken)
+			got, err := parseCommandOptions(test.arguments)
+			if err != nil {
+				t.Fatalf("parseCommandOptions() error = %v", err)
+			}
+			if got.address != test.wantAddress {
+				t.Fatalf("parseCommandOptions() address = %q, want %q", got.address, test.wantAddress)
+			}
+			if got.token != test.wantToken {
+				t.Fatalf("parseCommandOptions() token = %q, want %q", got.token, test.wantToken)
+			}
+		})
+	}
+}
+
+func TestLocalAccessURL(t *testing.T) {
+	tests := []struct {
+		name         string
+		address      string
+		wantURL      string
+		wantWildcard bool
+	}{
+		{name: "IPv4 wildcard", address: "0.0.0.0:9060", wantURL: "http://localhost:9060", wantWildcard: true},
+		{name: "IPv6 wildcard", address: "[::]:9060", wantURL: "http://localhost:9060", wantWildcard: true},
+		{name: "empty host", address: ":9060", wantURL: "http://localhost:9060", wantWildcard: true},
+		{name: "loopback", address: "127.0.0.1:9060", wantURL: "http://127.0.0.1:9060"},
+		{name: "IPv6 loopback", address: "[::1]:9060", wantURL: "http://[::1]:9060"},
+		{name: "LAN address", address: "192.168.1.10:9060", wantURL: "http://192.168.1.10:9060"},
+		{name: "hostname", address: "mahoujin.local:9060", wantURL: "http://mahoujin.local:9060"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gotURL, gotWildcard := localAccessURL(test.address)
+			if gotURL != test.wantURL || gotWildcard != test.wantWildcard {
+				t.Fatalf("localAccessURL() = (%q, %t), want (%q, %t)", gotURL, gotWildcard, test.wantURL, test.wantWildcard)
+			}
+		})
+	}
+}
+
+func TestWebDirBesideExecutable(t *testing.T) {
+	root := t.TempDir()
+	executable := filepath.Join(root, "mahoujin.exe")
+	webDir := filepath.Join(root, "web")
+	if err := os.Mkdir(webDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := webDirBesideExecutable(executable); got != "" {
+		t.Fatalf("webDirBesideExecutable() without index.html = %q, want empty", got)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := webDirBesideExecutable(executable); got != webDir {
+		t.Fatalf("webDirBesideExecutable() = %q, want %q", got, webDir)
+	}
+}
+
+func TestParseCommandOptionsRejectsInvalidConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		environment string
+		arguments   []string
+	}{
+		{name: "environment missing port", environment: "127.0.0.1"},
+		{name: "environment invalid port", environment: "127.0.0.1:http"},
+		{name: "environment port out of range", environment: "127.0.0.1:65536"},
+		{name: "flag port zero", arguments: []string{"--port", "0"}},
+		{name: "flag port out of range", arguments: []string{"--port", "65536"}},
+		{name: "positional argument", arguments: []string{"unexpected"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("MAHOUJIN_ADDR", test.environment)
+			t.Setenv("MAHOUJIN_API_TOKEN", "")
+			if _, err := parseCommandOptions(test.arguments); err == nil {
+				t.Fatal("parseCommandOptions() expected an error")
+			}
+		})
+	}
+}

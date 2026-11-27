@@ -2,6 +2,8 @@ server/data/
 server/mahoujin.db*
 server/controller
 server/controller.exe
+server/mahoujin
+server/mahoujin.exe
 server/collector
 web/node_modules/
 web/dist/

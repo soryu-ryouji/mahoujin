@@ -10,20 +10,20 @@ Go 实现的中心调度器。客户端只依赖 HTTP，不需要在 DSH 或生�
 | `MAHOUJIN_API_TOKEN` | 空 | API Bearer token；空值仅允许回环监听 |
 | `MAHOUJIN_DATA_DIR` | `./data` | SQLite、生成产物和主机锁数据目录 |
 | `MAHOUJIN_DATABASE` | `<data>/mahoujin.db` | 可选的独立 SQLite 路径 |
-| `MAHOUJIN_WEB_DIR` | 空 | 可选的 Vue `dist` 目录；配置后由 Controller 托管前端 |
+| `MAHOUJIN_WEB_DIR` | 程序旁的 `web/` | 可选的 Vue `dist` 目录；未设置时自动加载包含 `index.html` 的程序旁 `web/`，没有则不托管前端 |
+
+`--host` 和 `--port` 分别覆盖 `MAHOUJIN_ADDR` 中的主机和端口；未提供时沿用环境变量，默认是 `127.0.0.1:8080`。支持 IPv4、主机名和 IPv6，例如 `--host ::1 --port 8080`。`--token` 覆盖 `MAHOUJIN_API_TOKEN`，未提供时沿用环境变量。
 
 只运行一个 Controller 实例。当前没有多 Controller lease/fencing，不支持多个实例共享同一数据库。
 
 ```powershell
-go build -o controller.exe ./cmd/controller
+go build -o mahoujin.exe ./cmd/controller
 
-$env:MAHOUJIN_ADDR = '0.0.0.0:8080'
-$env:MAHOUJIN_API_TOKEN = '替换为足够长的随机 token'
 $env:MAHOUJIN_WEB_DIR = '../web/dist'
-./controller.exe
+./mahoujin.exe --host 0.0.0.0 --port 8080 --token '替换为足够长的随机 token'
 ```
 
-HTTP 默认不加密。跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
+命令行中的 token 可能留在终端历史或被进程查看工具显示，共享机器上建议改用 `MAHOUJIN_API_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
 
 ## 首次配置
 
