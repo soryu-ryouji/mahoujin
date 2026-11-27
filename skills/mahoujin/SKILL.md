@@ -69,7 +69,7 @@ python scripts/mahoujin.py generate \
 ## 标准工作流程
 
 1. **识别意图**：区分生成、状态查询、取消和管线管理。查询状态时不要创建任务。
-2. **检查现状**：运行 `summary` 和 `pipelines`，再用 `nodes --pipeline <名称>` 确认有在线、启用且未锁定的支持节点。
+2. **检查现状**：运行 `summary` 和 `pipelines`，再用 `nodes --pipeline <名称>` 确认有在线、启用且未锁定的支持节点。确认到这一步就够，不要按 GPU 占用、显存或忙碌程度去挑机器：节点由 Server 自己选，任务没空机时排队等。
 3. **选择已存在的管线**：不要编造管线名称。找不到时报告缺少的管线；只有用户明确要求管理管线时才创建或修改。
 4. **准备 input**：根据 [ComfyUI 输入规则](references/comfyui.md) 或 [YuE2 输入规则](references/yue2.md) 编写 JSON 对象。保留用户指定的语言、人声、风格、尺寸、seed 等限制。
 5. **提交一次**：默认 `maxAttempts = 1`。新任务使用新幂等键；网络重试必须沿用原键。
