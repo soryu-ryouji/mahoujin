@@ -14,6 +14,12 @@ export interface ClusterNode {
   resourceId: string
   agentUrl: string
   pipelines: string[]
+  manualPipelines: string[]
+  discoveredPipelines: string[]
+  autoPipelines: boolean
+  lastDiscoveryAttemptAt: string | null
+  lastDiscoveredAt: string | null
+  discoveryError: string
   enabled: boolean
   blocked: boolean
   health: NodeHealth
@@ -79,12 +85,42 @@ export interface GPUMetrics {
   temperature: number | null
 }
 
-export interface HostMonitor {
+export interface ClientMonitor {
   clientId: string
   hostId: string
+  agentUrl: string
   receivedAt: string
   stale: boolean
   gpus: GPUMetrics[]
+  resources: ClientResourceStatus[]
+}
+
+export interface ClientResourceStatus {
+  id: string
+  name: string
+  provider: Provider
+  pipelines: string[]
+  autoPipelines: boolean
+  enabled: boolean
+  health: NodeHealth
+  blocked: boolean
+  statusMessage: string
+  busy: boolean
+  runningPipeline: string
+}
+
+export interface ClientInfo {
+  clientId: string
+  hostId: string
+  agentUrl: string
+  online: boolean
+  stale: boolean
+  lastHeartbeat: string | null
+  gpus: GPUMetrics[]
+  resources: ClientResourceStatus[]
+  resourceCount: number
+  pipelineCount: number
+  runningJobs: number
 }
 
 export interface NodeDiscoveryResponse {
@@ -93,14 +129,14 @@ export interface NodeDiscoveryResponse {
   models: DiscoveredModel[]
   workflows: DiscoveredWorkflow[]
   warnings: string[]
-  monitor: HostMonitor | null
+  monitor: ClientMonitor | null
   imported: number
   updated: number
   existing: number
 }
 
 export interface NodeMonitorResponse {
-  monitor: HostMonitor | null
+  monitor: ClientMonitor | null
 }
 
 export interface Pipeline {
@@ -171,6 +207,10 @@ export interface Summary {
   hosts: {
     total: number
     busy: number
+  }
+  clients: {
+    total: number
+    online: number
   }
 }
 

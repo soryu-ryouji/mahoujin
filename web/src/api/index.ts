@@ -1,5 +1,6 @@
 import { fetchArtifact, request } from './client'
 import type {
+  ClientInfo,
   ClusterNode,
   Job,
   JobInput,
@@ -19,6 +20,13 @@ export const healthApi = {
 
 export const summaryApi = {
   get: () => request<Summary>('/summary'),
+}
+
+export const clientsApi = {
+  async list(): Promise<ClientInfo[]> {
+    const response = await request<ListResponse<ClientInfo>>('/clients')
+    return response.items
+  },
 }
 
 export const nodesApi = {

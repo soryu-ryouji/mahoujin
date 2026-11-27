@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS nodes (
     base_url TEXT NOT NULL,
     host_id TEXT NOT NULL,
     pipelines_json TEXT NOT NULL,
+    discovered_pipelines_json TEXT NOT NULL DEFAULT '[]',
+    auto_pipelines INTEGER NOT NULL DEFAULT 0,
+    last_discovery_attempt_at TEXT,
+    last_discovered_at TEXT,
+    discovery_error TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL,
     blocked INTEGER NOT NULL DEFAULT 0,
     health TEXT NOT NULL,
@@ -113,6 +118,11 @@ CREATE INDEX IF NOT EXISTS artifacts_job_id_idx ON artifacts(job_id);
 		{"agent_url", `ALTER TABLE nodes ADD COLUMN agent_url TEXT NOT NULL DEFAULT ''`},
 		{"local_url", `ALTER TABLE nodes ADD COLUMN local_url TEXT NOT NULL DEFAULT ''`},
 		{"last_heartbeat_at", `ALTER TABLE nodes ADD COLUMN last_heartbeat_at TEXT`},
+		{"discovered_pipelines_json", `ALTER TABLE nodes ADD COLUMN discovered_pipelines_json TEXT NOT NULL DEFAULT '[]'`},
+		{"auto_pipelines", `ALTER TABLE nodes ADD COLUMN auto_pipelines INTEGER NOT NULL DEFAULT 0`},
+		{"last_discovery_attempt_at", `ALTER TABLE nodes ADD COLUMN last_discovery_attempt_at TEXT`},
+		{"last_discovered_at", `ALTER TABLE nodes ADD COLUMN last_discovered_at TEXT`},
+		{"discovery_error", `ALTER TABLE nodes ADD COLUMN discovery_error TEXT NOT NULL DEFAULT ''`},
 	} {
 		if err := s.ensureColumn("nodes", column.name, column.statement); err != nil {
 			return fmt.Errorf("migrate node resource column %s: %w", column.name, err)

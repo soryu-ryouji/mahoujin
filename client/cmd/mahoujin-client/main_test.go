@@ -3,8 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"mahoujin/client/internal/config"
 )
 
 func TestParseClientConfig(t *testing.T) {
@@ -27,20 +30,41 @@ func TestParseClientConfig(t *testing.T) {
 
 func TestParseClientConfigFile(t *testing.T) {
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
-	path := filepath.Join(t.TempDir(), "client.json")
-	content := `{
-	  "serverUrl": "http://127.0.0.1:9060",
-	  "clientId": "client-a",
-	  "hostId": "host-a",
-	  "token": "file-secret",
-	  "listen": "0.0.0.0:9100",
-	  "advertiseUrl": "http://192.168.1.11:9100/",
-	  "interval": "3s",
-	  "resources": [
-	    {"id": "comfyui", "name": "ComfyUI", "provider": "comfyui", "baseUrl": "http://127.0.0.1:8188/", "pipelines": ["image"]},
-	    {"id": "yue2", "provider": "yue2", "baseUrl": "http://127.0.0.1:8000", "pipelines": [], "enabled": false}
-	  ]
-	}`
+	path := filepath.Join(t.TempDir(), "client.toml")
+	content := `server_url = "http://127.0.0.1:9060"
+client_id = "client-a"
+host_id = "host-a"
+token = "file-secret"
+listen = "0.0.0.0:9100"
+advertise_url = "http://192.168.1.11:9100/"
+interval = "3s"
+
+[[resources]]
+id = "comfyui"
+name = "ComfyUI"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188/"
+pipelines = ["image"]
+
+[[resources]]
+id = "comfyui-auto"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8189"
+
+[[resources]]
+id = "comfyui-both"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8190"
+pipelines = ["manual"]
+auto_pipelines = true
+
+[[resources]]
+id = "yue2"
+provider = "yue2"
+base_url = "http://127.0.0.1:8000"
+pipelines = []
+enabled = false
+`
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -54,14 +78,22 @@ func TestParseClientConfigFile(t *testing.T) {
 	if config.AdvertiseURL != "http://192.168.1.11:9100" || config.Listen != "0.0.0.0:9100" {
 		t.Fatalf("agent address = %#v", config)
 	}
-	if len(config.Resources) != 2 {
+	if len(config.Resources) != 4 {
 		t.Fatalf("resources = %#v", config.Resources)
 	}
-	if config.Resources[0].ID != "comfyui" || config.Resources[0].BaseURL != "http://127.0.0.1:8188" || !config.Resources[0].Enabled {
-		t.Fatalf("resource defaults = %#v", config.Resources[0])
+	if config.Resources[0].ID != "comfyui" || config.Resources[0].BaseURL != "http://127.0.0.1:8188" ||
+		!config.Resources[0].Enabled || config.Resources[0].AutoPipelines {
+		t.Fatalf("manual resource defaults = %#v", config.Resources[0])
 	}
-	if config.Resources[1].Name != "yue2" || config.Resources[1].Enabled {
-		t.Fatalf("second resource = %#v", config.Resources[1])
+	if config.Resources[1].ID != "comfyui-auto" || !config.Resources[1].AutoPipelines ||
+		len(config.Resources[1].Pipelines) != 0 {
+		t.Fatalf("omitted pipelines must opt into auto discovery: %#v", config.Resources[1])
+	}
+	if !config.Resources[2].AutoPipelines || len(config.Resources[2].Pipelines) != 1 {
+		t.Fatalf("explicit autoPipelines must win over the manual default: %#v", config.Resources[2])
+	}
+	if config.Resources[3].Name != "yue2" || config.Resources[3].Enabled || config.Resources[3].AutoPipelines {
+		t.Fatalf("last resource = %#v", config.Resources[3])
 	}
 
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "environment-secret")
@@ -77,40 +109,103 @@ func TestParseClientConfigFile(t *testing.T) {
 
 func TestParseClientConfigRejectsInvalidInput(t *testing.T) {
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "secret")
-	invalidResource := filepath.Join(t.TempDir(), "invalid.json")
-	if err := os.WriteFile(invalidResource, []byte(`{"serverUrl":"http://127.0.0.1:9060","resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"file:///tmp/socket"}]}`), 0o600); err != nil {
+	invalidResource := filepath.Join(t.TempDir(), "invalid.toml")
+	if err := os.WriteFile(invalidResource, []byte(`server_url = "http://127.0.0.1:9060"
+
+[[resources]]
+id = "comfyui"
+provider = "comfyui"
+base_url = "file:///tmp/socket"
+`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	duplicateResource := filepath.Join(t.TempDir(), "duplicate.json")
-	if err := os.WriteFile(duplicateResource, []byte(`{"serverUrl":"http://127.0.0.1:9060","resources":[{"id":"a","provider":"comfyui","baseUrl":"http://127.0.0.1:8188"},{"id":"a","provider":"comfyui","baseUrl":"http://127.0.0.1:8189"}]}`), 0o600); err != nil {
+	duplicateResource := filepath.Join(t.TempDir(), "duplicate.toml")
+	if err := os.WriteFile(duplicateResource, []byte(`server_url = "http://127.0.0.1:9060"
+
+[[resources]]
+id = "a"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+
+[[resources]]
+id = "a"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8189"
+`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unknownField := filepath.Join(t.TempDir(), "unknown.json")
-	if err := os.WriteFile(unknownField, []byte(`{"serverUrl":"http://127.0.0.1:9060","unknown":1}`), 0o600); err != nil {
+	unknownField := filepath.Join(t.TempDir(), "unknown.toml")
+	if err := os.WriteFile(unknownField, []byte(`server_url = "http://127.0.0.1:9060"
+unknown = 1
+`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	advertiseWithPath := filepath.Join(t.TempDir(), "advertise.json")
-	if err := os.WriteFile(advertiseWithPath, []byte(`{"serverUrl":"http://127.0.0.1:9060","token":"secret","advertiseUrl":"http://127.0.0.1:9100/mahoujin","resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188"}]}`), 0o600); err != nil {
+	unknownResourceField := filepath.Join(t.TempDir(), "unknown-resource.toml")
+	if err := os.WriteFile(unknownResourceField, []byte(`server_url = "http://127.0.0.1:9060"
+
+[[resources]]
+id = "comfyui"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+typo = true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	advertiseWithPath := filepath.Join(t.TempDir(), "advertise.toml")
+	if err := os.WriteFile(advertiseWithPath, []byte(`server_url = "http://127.0.0.1:9060"
+token = "secret"
+advertise_url = "http://127.0.0.1:9100/mahoujin"
+
+[[resources]]
+id = "comfyui"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyJSON := filepath.Join(t.TempDir(), "legacy.json")
+	if err := os.WriteFile(legacyJSON, []byte(`{"serverUrl":"http://127.0.0.1:9060"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
 		name      string
 		arguments []string
 	}{
-		{name: "missing explicit config", arguments: []string{"--config", filepath.Join(t.TempDir(), "absent.json")}},
+		{name: "missing explicit config", arguments: []string{"--config", filepath.Join(t.TempDir(), "absent.toml")}},
 		{name: "invalid resource url", arguments: []string{"--config", invalidResource}},
 		{name: "duplicate resource", arguments: []string{"--config", duplicateResource}},
 		{name: "unknown config field", arguments: []string{"--config", unknownField}},
+		{name: "unknown resource field", arguments: []string{"--config", unknownResourceField}},
 		{name: "advertise url with path", arguments: []string{"--config", advertiseWithPath}},
+		{name: "legacy json config", arguments: []string{"--config", legacyJSON}},
 		{name: "missing server", arguments: []string{"--token", "secret"}},
 		{name: "invalid listen", arguments: []string{"--server", "http://127.0.0.1:9060", "--listen", "not-a-port"}},
 		{name: "interval too short", arguments: []string{"--server", "http://127.0.0.1:9060", "--interval", "500ms"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := parseClientConfig(test.arguments); err == nil {
+			_, err := parseClientConfig(test.arguments)
+			if err == nil {
 				t.Fatal("parseClientConfig() expected an error")
 			}
+			if test.name == "legacy json config" && !strings.Contains(err.Error(), "TOML") {
+				t.Fatalf("legacy JSON error should mention TOML: %v", err)
+			}
 		})
+	}
+}
+
+func TestExampleTOMLParses(t *testing.T) {
+	file, err := config.Load(filepath.Join("..", "..", "mahoujin-client.example.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := file.NormalizeResources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resources) != 1 || resources[0].ID != "comfyui-main" || !resources[0].AutoPipelines ||
+		len(resources[0].Pipelines) != 0 {
+		t.Fatalf("example resources = %#v", resources)
 	}
 }

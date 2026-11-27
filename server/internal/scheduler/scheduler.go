@@ -202,7 +202,7 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		claimed, err := s.store.ClaimJob(ctx, job.ID, node, time.Now())
+		claimed, err := s.store.ClaimJob(ctx, job.ID, node, job.Pipeline, time.Now())
 		if err != nil {
 			s.logger.Error("claim job", "job_id", job.ID, "node_id", node.ID, "error", err)
 			continue

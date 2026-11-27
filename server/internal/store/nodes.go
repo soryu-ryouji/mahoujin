@@ -20,18 +20,20 @@ var ErrHostBlocked = errors.New("host is blocked")
 var ErrNodeBusy = errors.New("node has a running job")
 
 const nodeColumns = `id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
-pipelines_json, enabled,
+pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at,
+last_discovered_at, discovery_error, enabled,
 EXISTS(SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id), health,
 status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at`
 
 func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	var node model.Node
-	var pipelines string
-	var enabled, blocked int
-	var lastChecked, lastAssigned, lastHeartbeat sql.NullString
+	var manualPipelines, discoveredPipelines string
+	var autoPipelines, enabled, blocked int
+	var lastDiscoveryAttempt, lastDiscovered, lastChecked, lastAssigned, lastHeartbeat sql.NullString
 	var createdAt, updatedAt string
 	err := scanner.Scan(&node.ID, &node.Name, &node.Provider, &node.BaseURL, &node.LocalURL, &node.HostID,
-		&node.ClientID, &node.ResourceID, &node.AgentURL, &pipelines, &enabled, &blocked, &node.Health,
+		&node.ClientID, &node.ResourceID, &node.AgentURL, &manualPipelines, &discoveredPipelines, &autoPipelines,
+		&lastDiscoveryAttempt, &lastDiscovered, &node.DiscoveryError, &enabled, &blocked, &node.Health,
 		&node.StatusMessage, &lastChecked, &lastAssigned, &lastHeartbeat, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return node, ErrNotFound
@@ -39,12 +41,18 @@ func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	if err != nil {
 		return node, err
 	}
-	if err := json.Unmarshal([]byte(pipelines), &node.Pipelines); err != nil {
-		return node, fmt.Errorf("decode node pipelines: %w", err)
+	node.ManualPipelines, err = decodePipelines(manualPipelines)
+	if err != nil {
+		return node, fmt.Errorf("decode node manual pipelines: %w", err)
 	}
-	if node.Pipelines == nil {
-		node.Pipelines = []string{}
+	node.DiscoveredPipelines, err = decodePipelines(discoveredPipelines)
+	if err != nil {
+		return node, fmt.Errorf("decode node discovered pipelines: %w", err)
 	}
+	node.AutoPipelines = autoPipelines != 0
+	node.Pipelines = mergePipelines(node.ManualPipelines, node.DiscoveredPipelines, node.AutoPipelines)
+	node.LastDiscoveryAttemptAt = parseNullableTime(lastDiscoveryAttempt)
+	node.LastDiscoveredAt = parseNullableTime(lastDiscovered)
 	node.Enabled = enabled != 0
 	node.Blocked = blocked != 0
 	node.LastCheckedAt = parseNullableTime(lastChecked)
@@ -53,6 +61,49 @@ func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	node.CreatedAt = parseTime(createdAt)
 	node.UpdatedAt = parseTime(updatedAt)
 	return node, nil
+}
+
+func decodePipelines(value string) ([]string, error) {
+	pipelines := []string{}
+	if strings.TrimSpace(value) == "" {
+		return pipelines, nil
+	}
+	if err := json.Unmarshal([]byte(value), &pipelines); err != nil {
+		return nil, err
+	}
+	if pipelines == nil {
+		pipelines = []string{}
+	}
+	return pipelines, nil
+}
+
+// mergePipelines returns the schedulable set: manual declarations always
+// count, auto-discovered pipelines only when the resource enabled discovery.
+func mergePipelines(manual, discovered []string, auto bool) []string {
+	merged := make([]string, 0, len(manual)+len(discovered))
+	seen := make(map[string]bool, len(manual)+len(discovered))
+	appendUnique := func(values []string) {
+		for _, value := range values {
+			if !seen[value] {
+				seen[value] = true
+				merged = append(merged, value)
+			}
+		}
+	}
+	appendUnique(manual)
+	if auto {
+		appendUnique(discovered)
+	}
+	return merged
+}
+
+// manualPipelines keeps test- and recovery-created nodes that only set the
+// effective Pipelines field working without duplicating discovered entries.
+func manualPipelines(node model.Node) []string {
+	if node.ManualPipelines != nil {
+		return node.ManualPipelines
+	}
+	return node.Pipelines
 }
 
 // NodeID derives a stable node identity from the reporting client and the
@@ -98,35 +149,48 @@ func encodePipelines(pipelines []string) (string, error) {
 }
 
 func (s *Store) CreateNode(ctx context.Context, node model.Node) error {
-	pipelines, err := encodePipelines(node.Pipelines)
+	manual, err := encodePipelines(manualPipelines(node))
+	if err != nil {
+		return err
+	}
+	discovered, err := encodePipelines(node.DiscoveredPipelines)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO nodes
-(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url, pipelines_json, enabled,
-blocked, health, status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
+pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at, last_discovered_at,
+discovery_error, enabled, blocked, health, status_message, last_checked_at, last_assigned_at,
+last_heartbeat_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		node.ID, node.Name, node.Provider, node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID,
-		node.AgentURL, pipelines, node.Enabled, node.Blocked, node.Health, node.StatusMessage,
-		nullableTime(node.LastCheckedAt), nullableTime(node.LastAssignedAt), nullableTime(node.LastHeartbeatAt),
-		formatTime(node.CreatedAt), formatTime(node.UpdatedAt))
+		node.AgentURL, manual, discovered, node.AutoPipelines, nullableTime(node.LastDiscoveryAttemptAt),
+		nullableTime(node.LastDiscoveredAt), node.DiscoveryError, node.Enabled, node.Blocked, node.Health,
+		node.StatusMessage, nullableTime(node.LastCheckedAt), nullableTime(node.LastAssignedAt),
+		nullableTime(node.LastHeartbeatAt), formatTime(node.CreatedAt), formatTime(node.UpdatedAt))
 	return err
 }
 
 // UpdateNode is retained for internal recovery paths and tests; the HTTP API no
 // longer accepts manually registered nodes.
 func (s *Store) UpdateNode(ctx context.Context, node model.Node) error {
-	pipelines, err := encodePipelines(node.Pipelines)
+	manual, err := encodePipelines(manualPipelines(node))
+	if err != nil {
+		return err
+	}
+	discovered, err := encodePipelines(node.DiscoveredPipelines)
 	if err != nil {
 		return err
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = ?, provider = ?, base_url = ?, local_url = ?,
-host_id = ?, client_id = ?, resource_id = ?, agent_url = ?, pipelines_json = ?, enabled = ?, health = ?,
+host_id = ?, client_id = ?, resource_id = ?, agent_url = ?, pipelines_json = ?, discovered_pipelines_json = ?,
+auto_pipelines = ?, last_discovery_attempt_at = ?, last_discovered_at = ?, discovery_error = ?, enabled = ?, health = ?,
 status_message = ?, last_checked_at = ?, last_heartbeat_at = ?, updated_at = ?
 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id) AND NOT EXISTS
 (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, node.Name, node.Provider,
-		node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID, node.AgentURL, pipelines,
-		node.Enabled, node.Health, node.StatusMessage, nullableTime(node.LastCheckedAt),
+		node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID, node.AgentURL, manual, discovered,
+		node.AutoPipelines, nullableTime(node.LastDiscoveryAttemptAt), nullableTime(node.LastDiscoveredAt),
+		node.DiscoveryError, node.Enabled, node.Health, node.StatusMessage, nullableTime(node.LastCheckedAt),
 		nullableTime(node.LastHeartbeatAt), formatTime(node.UpdatedAt), node.ID)
 	if err != nil {
 		return err
@@ -179,14 +243,21 @@ func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientH
 		}
 		seen[nodeID] = true
 		nodeIDs = append(nodeIDs, nodeID)
-		pipelines, err := encodePipelines(resource.Pipelines)
+		manual, err := encodePipelines(resource.Pipelines)
 		if err != nil {
 			return nil, err
 		}
+		// Toggling auto discovery or changing the endpoint invalidates the
+		// previous discovered set because the workflows may differ. Keeping it
+		// in manual mode lets the console show the last manual discovery.
+		resetDiscovery := `nodes.auto_pipelines <> excluded.auto_pipelines OR nodes.base_url <> excluded.base_url
+    OR nodes.provider <> excluded.provider OR nodes.host_id <> excluded.host_id`
 		_, err = tx.ExecContext(ctx, `INSERT INTO nodes
-(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url, pipelines_json, enabled,
-blocked, health, status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'unknown', '', NULL, NULL, ?, ?, ?)
+(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
+pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at, last_discovered_at,
+discovery_error, enabled, blocked, health, status_message, last_checked_at, last_assigned_at,
+last_heartbeat_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, NULL, '', ?, 0, 'unknown', '', NULL, NULL, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 name = excluded.name,
 provider = excluded.provider,
@@ -194,6 +265,11 @@ base_url = excluded.base_url,
 local_url = excluded.local_url,
 host_id = excluded.host_id,
 pipelines_json = excluded.pipelines_json,
+auto_pipelines = excluded.auto_pipelines,
+discovered_pipelines_json = CASE WHEN `+resetDiscovery+` THEN '[]' ELSE nodes.discovered_pipelines_json END,
+last_discovery_attempt_at = CASE WHEN `+resetDiscovery+` THEN NULL ELSE nodes.last_discovery_attempt_at END,
+last_discovered_at = CASE WHEN `+resetDiscovery+` THEN NULL ELSE nodes.last_discovered_at END,
+discovery_error = CASE WHEN `+resetDiscovery+` THEN '' ELSE nodes.discovery_error END,
 enabled = excluded.enabled,
 health = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
     OR nodes.host_id <> excluded.host_id THEN 'unknown' ELSE nodes.health END,
@@ -205,8 +281,8 @@ agent_url = excluded.agent_url,
 last_heartbeat_at = excluded.last_heartbeat_at,
 updated_at = excluded.updated_at`,
 			nodeID, resource.Name, resource.Provider, ResourceURL(agentURL, resource.ID), resource.BaseURL,
-			heartbeat.HostID, heartbeat.ClientID, resource.ID, agentURL, string(pipelines), resource.Enabled,
-			formatTime(now), formatTime(now), formatTime(now))
+			heartbeat.HostID, heartbeat.ClientID, resource.ID, agentURL, string(manual), resource.AutoPipelines,
+			resource.Enabled, formatTime(now), formatTime(now), formatTime(now))
 		if err != nil {
 			return nil, err
 		}
@@ -289,6 +365,56 @@ last_checked_at = ?, updated_at = ? WHERE id = ? AND provider = ? AND base_url =
 	// A configuration edit invalidates an in-flight probe; a zero-row update is
 	// intentionally ignored because the probe belongs to the old endpoint.
 	return err
+}
+
+// SetNodeDiscoveredPipelines records the pipelines found by the latest
+// successful discovery. The node identity is re-checked so a discovery running
+// against an old endpoint cannot overwrite the new configuration.
+func (s *Store) SetNodeDiscoveredPipelines(ctx context.Context, node model.Node, pipelines []string, discoveredAt time.Time) error {
+	encoded, err := encodePipelines(pipelines)
+	if err != nil {
+		return err
+	}
+	timestamp := formatTime(discoveredAt)
+	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET discovered_pipelines_json = ?,
+last_discovery_attempt_at = ?, last_discovered_at = ?, discovery_error = '', updated_at = ?
+WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ?`,
+		encoded, timestamp, timestamp, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNodeChanged
+	}
+	return nil
+}
+
+// SetNodeDiscoveryFailure records the last failure without discarding the
+// pipelines from the previous successful discovery.
+func (s *Store) SetNodeDiscoveryFailure(ctx context.Context, node model.Node, message string, attemptedAt time.Time) error {
+	message = strings.TrimSpace(message)
+	if len([]rune(message)) > 1000 {
+		message = string([]rune(message)[:1000])
+	}
+	timestamp := formatTime(attemptedAt)
+	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_discovery_attempt_at = ?, discovery_error = ?,
+updated_at = ? WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ?`,
+		timestamp, message, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNodeChanged
+	}
+	return nil
 }
 
 func (s *Store) HostBlocked(ctx context.Context, hostID string) (bool, error) {

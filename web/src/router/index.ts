@@ -22,6 +22,12 @@ const router = createRouter({
           meta: { title: '集群总览' },
         },
         {
+          path: 'clients',
+          name: 'clients',
+          component: () => import('../views/ClientsView.vue'),
+          meta: { title: '客户端' },
+        },
+        {
           path: 'nodes',
           name: 'nodes',
           component: () => import('../views/NodesView.vue'),

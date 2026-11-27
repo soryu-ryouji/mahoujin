@@ -6,7 +6,7 @@
 
 ## 调度规则
 
-- 资源在 `mahoujin-client` 配置中声明，心跳时上报给 server。
+- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Server 自动发现并关联可执行的 API Format workflow；手动 `pipelines` 仍可作为补充或覆盖。
 - 节点 ID 由 `clientId + resourceId` 派生；client 重启后身份不变。
 - 同一 `hostId` 同时最多运行一个 GPU 重任务，跨 ComfyUI、YuE2 和不同端口生效。
 - 不同 `hostId` 并行执行。
@@ -43,7 +43,7 @@ Linux / macOS：
 release/
 ├── mahoujin                    # Windows 为 mahoujin.exe
 ├── mahoujin-client             # Windows 为 mahoujin-client.exe
-├── mahoujin-client.example.json
+├── mahoujin-client.example.toml
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
@@ -61,40 +61,35 @@ release/
 
 ## 目标机器资源配置
 
-Server 必须配置 `--client-token` 或 `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，按 [client/mahoujin-client.example.json](client/mahoujin-client.example.json) 创建配置文件：
+Server 必须配置 `--client-token` 或 `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，按 [client/mahoujin-client.example.toml](client/mahoujin-client.example.toml) 创建配置文件：
 
-```json
-{
-  "serverUrl": "http://192.168.0.10:8080",
-  "clientId": "gpu-pc-01",
-  "hostId": "gpu-pc-01",
-  "token": "节点 token",
-  "listen": "0.0.0.0:9100",
-  "advertiseUrl": "http://192.168.1.11:9100",
-  "resources": [
-    {
-      "id": "comfyui-main",
-      "name": "GPU PC 01 / ComfyUI",
-      "provider": "comfyui",
-      "baseUrl": "http://127.0.0.1:8188",
-      "pipelines": ["character-image"],
-      "enabled": true
-    }
-  ]
-}
+```toml
+server_url = "http://192.168.0.10:8080"
+token = "节点 token"
+
+[[resources]]
+id = "comfyui-main"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
 ```
 
+`client_id`、`host_id`、`listen`、`advertise_url`、`nvidia_smi`、`interval` 都可以省略，默认值通常够用：前两者默认主机名，`listen` 默认 `0.0.0.0:9100`，`advertise_url` 自动推断。只有同一台机器跑多个 client 时才需要显式设置 `host_id`；Server 无法访问自动推断的 agent 地址时再写 `advertise_url`。
+
 ```powershell
-.\mahoujin-client.exe --config .\mahoujin-client.json
+.\mahoujin-client.exe --config .\mahoujin-client.toml
 ```
 
 ```bash
-./mahoujin-client --config ./mahoujin-client.json
+./mahoujin-client --config ./mahoujin-client.toml
 ```
 
-client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度和资源列表，同时监听 `listen` 提供带鉴权的资源反向代理；server 通过它访问 ComfyUI。`host-id` 必须作为 `hostId` 与配置文件一致；超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
+配置文件只需在启动时指定一次，`resources` 是资源声明的唯一来源；修改后重启 client 生效。client 启动日志会逐条打印已声明的资源、provider、管线与自动发现开关。
 
-Server 必须能访问 `advertiseUrl`，防火墙需要放行 `listen` 端口。client token 同时用于心跳和 agent，不能访问管理 API。
+ComfyUI 资源只写地址即可。Server 在资源首次上线时通过 client agent 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要固定管线或手动控制时，仍可在 `pipelines` 中显式声明；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
+
+client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度和资源列表，同时监听 `listen` 提供带鉴权的资源反向代理；server 通过它访问 ComfyUI。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
+
+Server 必须能访问 `advertise_url`，防火墙需要放行 `listen` 端口。client token 同时用于心跳和 agent，不能访问管理 API。
 
 ## 快速启动
 
@@ -128,16 +123,16 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. 在“管线管理”创建管线（ComfyUI workflow 必须是 API Format），或用 `POST /api/v1/nodes/{id}/discover` 从 ComfyUI 导入。
-2. 在每台生成机器的 `mahoujin-client.json` 中声明资源、`hostId` 和支持的管线。
-3. 启动 client，资源会出现在“资源节点”页；client 停止后自动消失。
+1. ComfyUI 资源可以只写地址，由 Server 自动发现管线（workflow 必须是 API Format）；也可以手动创建管线，或调用 `POST /api/v1/nodes/{id}/discover` 立即同步。
+2. 在每台生成机器的 `mahoujin-client.toml` 中声明资源与 `host_id`。ComfyUI 资源省略 `pipelines` 即启用自动发现；需要手动控制时再写 `pipelines`。
+3. 启动 client，资源会出现在“资源节点”页；同时在“客户端”页可以看到在线客户端数、每个客户端的资源/管线数量和 GPU 占用。client 停止后资源与客户端状态自动消失。
 4. 在“任务”中选择管线并提交 JSON input，或通过 HTTP API 提交。
 
 同一个 server 上的所有 client 共用一个 client token。完整配置、示例和 API 见 [server/README.md](server/README.md)；client 配置字段见 [client/README.md](client/README.md)。
 
 ## 当前 Provider 状态
 
-- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线同步、提交、历史轮询、取消确认、产物集中下载；所有请求经 client agent 转发。
+- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；所有请求经 client agent 转发。
 - **YuE2**：资源已可由 client 声明和上报；具体 HTTP Adapter 等待实际请求/响应格式，当前资源保持离线，不参与调度。
 
 ## 验证

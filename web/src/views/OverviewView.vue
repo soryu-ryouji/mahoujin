@@ -1,26 +1,30 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ArrowRight, HardDrive, ListTodo, RefreshCw, ServerOff } from 'lucide-vue-next'
+import { ArrowRight, HardDrive, ListTodo, MonitorSmartphone, RefreshCw, ServerOff } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import HostUnblockControl from '../components/HostUnblockControl.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useClientsStore } from '../stores/clients'
 import { useJobsStore } from '../stores/jobs'
 import { useNodesStore } from '../stores/nodes'
 import { useSummaryStore } from '../stores/summary'
-import { jobStatusLabels, formatDate, shortId } from '../utils/format'
+import type { GPUMetrics } from '../types'
+import { jobStatusLabels, formatBytes, formatDate, shortId } from '../utils/format'
 
 const summary = useSummaryStore()
 const nodes = useNodesStore()
 const jobs = useJobsStore()
+const clients = useClientsStore()
 const refreshing = ref(false)
 let pollTimer: number | undefined
 
 const stats = computed(() => {
   const data = summary.data
   return [
+    { label: '客户端在线', value: data?.clients.online ?? 0, dot: 'green' },
     { label: '资源', value: data?.nodes.total ?? 0, dot: 'violet' },
     { label: '在线', value: data?.nodes.online ?? 0, dot: 'green' },
     { label: '离线', value: data?.nodes.offline ?? 0, dot: 'red' },
@@ -32,6 +36,23 @@ const stats = computed(() => {
 
 const runningJobs = computed(() => jobs.items.filter((job) => job.status === 'running'))
 const recentJobs = computed(() => jobs.items.slice(0, 6))
+
+function gpuUtilization(gpus: GPUMetrics[]): number | null {
+  const values = gpus.map((gpu) => gpu.utilization).filter((value): value is number => value !== null)
+  if (!values.length) return null
+  return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+function gpuMemory(gpus: GPUMetrics[]): string {
+  const used = gpus.reduce((sum, gpu) => sum + gpu.memoryUsed, 0)
+  const total = gpus.reduce((sum, gpu) => sum + gpu.memoryTotal, 0)
+  return total > 0 ? `${formatBytes(used)} / ${formatBytes(total)}` : '未上报 GPU'
+}
+
+function gpuUtilizationLabel(gpus: GPUMetrics[]): string {
+  const value = gpuUtilization(gpus)
+  return value === null ? '—' : `${Math.round(value)}%`
+}
 
 const hosts = computed(() => {
   const groups = new Map<string, { hostId: string; nodes: typeof nodes.items; running: typeof jobs.items; blocked: boolean }>()
@@ -51,7 +72,7 @@ const hosts = computed(() => {
 
 async function loadAll(silent = false) {
   if (!silent) refreshing.value = true
-  await Promise.allSettled([summary.load(silent), nodes.load(), jobs.load(undefined, silent)])
+  await Promise.allSettled([summary.load(silent), clients.load(silent), nodes.load(), jobs.load(undefined, silent)])
   if (!silent) refreshing.value = false
 }
 
@@ -151,6 +172,36 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
           <LoadingState v-else-if="jobs.loading" compact />
         </section>
       </div>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div><h3><MonitorSmartphone :size="15" />客户端</h3><p>心跳、资源管线与 GPU 占用</p></div>
+          <div class="panel__header-actions">
+            <span class="panel__header-badge">{{ clients.onlineCount }} / {{ clients.items.length }} 在线</span>
+            <RouterLink class="text-link" :to="{ name: 'clients' }">详情<ArrowRight :size="13" /></RouterLink>
+          </div>
+        </header>
+        <ErrorState v-if="clients.error" :message="clients.error" @retry="clients.load()" />
+        <div v-if="clients.items.length" class="overview-client-list">
+          <RouterLink v-for="client in clients.items" :key="client.clientId" class="overview-client" :class="{ 'overview-client--offline': !client.online }" :to="{ name: 'clients' }">
+            <span class="live-dot" :class="{ 'live-dot--error': !client.online }" />
+            <div class="overview-client__identity">
+              <strong>{{ client.clientId }}</strong>
+              <span>主机 {{ client.hostId || '未指定' }} · {{ client.resourceCount }} 个资源 · {{ client.pipelineCount }} 条管线</span>
+            </div>
+            <div class="overview-client__gpu">
+              <div class="overview-client__gpu-head">
+                <span>{{ gpuMemory(client.gpus) }}</span>
+                <strong>{{ gpuUtilizationLabel(client.gpus) }}</strong>
+              </div>
+              <div class="progress"><span class="progress__bar" :style="{ width: `${gpuUtilization(client.gpus) ?? 0}%` }" /></div>
+            </div>
+            <StatusBadge :status="client.online ? 'online' : 'offline'" :label="client.online ? '在线' : '离线'" />
+          </RouterLink>
+        </div>
+        <EmptyState v-else-if="!clients.loading && !clients.error" title="还没有客户端连接" description="运行 mahoujin-client --config mahoujin-client.json 后，这里会显示在线数、资源管线和 GPU 占用。" :icon="MonitorSmartphone" />
+        <LoadingState v-else-if="clients.loading" compact />
+      </section>
     </template>
   </div>
 </template>

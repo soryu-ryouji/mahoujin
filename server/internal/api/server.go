@@ -32,6 +32,7 @@ type API struct {
 	handler        http.Handler
 	discoveryMu    sync.Mutex
 	discoveryLocks map[string]chan struct{}
+	discoverySem   chan struct{}
 	monitor        *clientMonitor
 }
 
@@ -39,10 +40,14 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	if logger == nil {
 		logger = slog.Default()
 	}
-	a := &API{store: store, scheduler: scheduler, token: token, webDir: webDir, logger: logger, monitor: newClientMonitor()}
+	a := &API{
+		store: store, scheduler: scheduler, token: token, webDir: webDir, logger: logger,
+		monitor: newClientMonitor(), discoverySem: make(chan struct{}, 2),
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
+	mux.HandleFunc("GET /api/v1/clients", a.handleListClients)
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
@@ -166,6 +171,17 @@ func (a *API) handleSummary(writer http.ResponseWriter, request *http.Request) {
 	if err != nil {
 		a.handleError(writer, err)
 		return
+	}
+	clients, err := a.listClientViews(request.Context(), time.Now())
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	summary.Clients.Total = len(clients)
+	for _, client := range clients {
+		if client.Online {
+			summary.Clients.Online++
+		}
 	}
 	writeJSON(writer, http.StatusOK, summary)
 }

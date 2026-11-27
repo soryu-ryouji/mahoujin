@@ -6,6 +6,8 @@ server/mahoujin
 server/mahoujin.exe
 client/mahoujin-client
 client/mahoujin-client.exe
+client/mahoujin-client.toml
+client/mahoujin-client.json
 server/collector
 web/node_modules/
 web/dist/

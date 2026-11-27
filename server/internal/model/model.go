@@ -40,25 +40,33 @@ const (
 // Node is a generation resource reported by a mahoujin-client. BaseURL points
 // at the client agent proxy; LocalURL is the address the client itself uses.
 type Node struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Provider        Provider   `json:"provider"`
-	BaseURL         string     `json:"baseUrl"`
-	LocalURL        string     `json:"localUrl"`
-	HostID          string     `json:"hostId"`
-	ClientID        string     `json:"clientId"`
-	ResourceID      string     `json:"resourceId"`
-	AgentURL        string     `json:"agentUrl"`
-	Pipelines       []string   `json:"pipelines"`
-	Enabled         bool       `json:"enabled"`
-	Blocked         bool       `json:"blocked"`
-	Health          Health     `json:"health"`
-	StatusMessage   string     `json:"statusMessage"`
-	LastCheckedAt   *time.Time `json:"lastCheckedAt"`
-	LastAssignedAt  *time.Time `json:"lastAssignedAt"`
-	LastHeartbeatAt *time.Time `json:"lastHeartbeatAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Provider   Provider `json:"provider"`
+	BaseURL    string   `json:"baseUrl"`
+	LocalURL   string   `json:"localUrl"`
+	HostID     string   `json:"hostId"`
+	ClientID   string   `json:"clientId"`
+	ResourceID string   `json:"resourceId"`
+	AgentURL   string   `json:"agentUrl"`
+	// Pipelines is the effective schedulable set: manual declarations plus
+	// auto-discovered pipelines when AutoPipelines is enabled.
+	Pipelines              []string   `json:"pipelines"`
+	ManualPipelines        []string   `json:"manualPipelines"`
+	DiscoveredPipelines    []string   `json:"discoveredPipelines"`
+	AutoPipelines          bool       `json:"autoPipelines"`
+	LastDiscoveryAttemptAt *time.Time `json:"lastDiscoveryAttemptAt"`
+	LastDiscoveredAt       *time.Time `json:"lastDiscoveredAt"`
+	DiscoveryError         string     `json:"discoveryError"`
+	Enabled                bool       `json:"enabled"`
+	Blocked                bool       `json:"blocked"`
+	Health                 Health     `json:"health"`
+	StatusMessage          string     `json:"statusMessage"`
+	LastCheckedAt          *time.Time `json:"lastCheckedAt"`
+	LastAssignedAt         *time.Time `json:"lastAssignedAt"`
+	LastHeartbeatAt        *time.Time `json:"lastHeartbeatAt"`
+	CreatedAt              time.Time  `json:"createdAt"`
+	UpdatedAt              time.Time  `json:"updatedAt"`
 }
 
 type Pipeline struct {
@@ -150,12 +158,13 @@ type GPUMetrics struct {
 // ClientResource is declared by the client configuration. The server turns
 // each entry into a schedulable Node and routes requests through AgentURL.
 type ClientResource struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Provider  Provider `json:"provider"`
-	BaseURL   string   `json:"baseUrl"`
-	Pipelines []string `json:"pipelines"`
-	Enabled   bool     `json:"enabled"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Provider      Provider `json:"provider"`
+	BaseURL       string   `json:"baseUrl"`
+	Pipelines     []string `json:"pipelines"`
+	AutoPipelines bool     `json:"autoPipelines"`
+	Enabled       bool     `json:"enabled"`
 }
 
 type ClientHeartbeat struct {
@@ -166,12 +175,48 @@ type ClientHeartbeat struct {
 	Resources []ClientResource `json:"resources"`
 }
 
-type HostMonitor struct {
-	ClientID   string       `json:"clientId"`
-	HostID     string       `json:"hostId"`
-	ReceivedAt time.Time    `json:"receivedAt"`
-	Stale      bool         `json:"stale"`
-	GPUs       []GPUMetrics `json:"gpus"`
+// ClientMonitor is the latest heartbeat snapshot kept in memory. It is keyed
+// by clientId because several clients may share one hostId.
+type ClientMonitor struct {
+	ClientID   string           `json:"clientId"`
+	HostID     string           `json:"hostId"`
+	AgentURL   string           `json:"agentUrl"`
+	ReceivedAt time.Time        `json:"receivedAt"`
+	Stale      bool             `json:"stale"`
+	GPUs       []GPUMetrics     `json:"gpus"`
+	Resources  []ClientResource `json:"resources"`
+}
+
+// ClientResourceStatus combines a client-declared resource with the state the
+// server currently knows about it.
+type ClientResourceStatus struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Provider        Provider `json:"provider"`
+	Pipelines       []string `json:"pipelines"`
+	AutoPipelines   bool     `json:"autoPipelines"`
+	Enabled         bool     `json:"enabled"`
+	Health          Health   `json:"health"`
+	Blocked         bool     `json:"blocked"`
+	StatusMessage   string   `json:"statusMessage"`
+	Busy            bool     `json:"busy"`
+	RunningPipeline string   `json:"runningPipeline"`
+}
+
+// ClientView is the API view of one mahoujin-client: liveness, declared
+// resources, pipeline coverage and the GPU usage it reports.
+type ClientView struct {
+	ClientID      string                 `json:"clientId"`
+	HostID        string                 `json:"hostId"`
+	AgentURL      string                 `json:"agentUrl"`
+	Online        bool                   `json:"online"`
+	Stale         bool                   `json:"stale"`
+	LastHeartbeat *time.Time             `json:"lastHeartbeat"`
+	GPUs          []GPUMetrics           `json:"gpus"`
+	Resources     []ClientResourceStatus `json:"resources"`
+	ResourceCount int                    `json:"resourceCount"`
+	PipelineCount int                    `json:"pipelineCount"`
+	RunningJobs   int                    `json:"runningJobs"`
 }
 
 type Artifact struct {
@@ -231,8 +276,14 @@ type HostSummary struct {
 	Busy  int `json:"busy"`
 }
 
+type ClientSummary struct {
+	Total  int `json:"total"`
+	Online int `json:"online"`
+}
+
 type Summary struct {
-	Nodes NodeSummary `json:"nodes"`
-	Jobs  JobSummary  `json:"jobs"`
-	Hosts HostSummary `json:"hosts"`
+	Nodes   NodeSummary   `json:"nodes"`
+	Jobs    JobSummary    `json:"jobs"`
+	Hosts   HostSummary   `json:"hosts"`
+	Clients ClientSummary `json:"clients"`
 }

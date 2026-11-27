@@ -45,8 +45,8 @@ echo "==> 构建 Server"
     cd "$CLIENT_DIR"
     CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/mahoujin-client" ./cmd/mahoujin-client
 )
-cp "$CLIENT_DIR/mahoujin-client.example.json" "$OUTPUT_DIR/mahoujin-client.example.json"
+cp "$CLIENT_DIR/mahoujin-client.example.toml" "$OUTPUT_DIR/mahoujin-client.example.toml"
 
 printf '\n构建完成：%s\nMahoujin：%s\nClient：%s\nClient 配置样例：%s\n前端目录：%s\n' \
     "$OUTPUT_DIR" "$OUTPUT_DIR/mahoujin" "$OUTPUT_DIR/mahoujin-client" \
-    "$OUTPUT_DIR/mahoujin-client.example.json" "$WEB_OUTPUT"
+    "$OUTPUT_DIR/mahoujin-client.example.toml" "$WEB_OUTPUT"

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -114,11 +113,7 @@ func (s *Store) ListRunningJobs(ctx context.Context) ([]model.Job, error) {
 	return s.ListJobs(ctx, model.JobRunning, 10000)
 }
 
-func (s *Store) ClaimJob(ctx context.Context, id string, node model.Node, assignedAt time.Time) (bool, error) {
-	pipelines, err := json.Marshal(node.Pipelines)
-	if err != nil {
-		return false, err
-	}
+func (s *Store) ClaimJob(ctx context.Context, id string, node model.Node, pipeline string, assignedAt time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -130,12 +125,16 @@ WHERE id = ? AND status = 'queued' AND NOT EXISTS
     (SELECT 1 FROM jobs AS active WHERE active.host_id = ? AND active.status = 'running')
 AND EXISTS (
     SELECT 1 FROM nodes WHERE nodes.id = ? AND nodes.host_id = ? AND nodes.provider = jobs.provider
-    AND nodes.base_url = ? AND nodes.pipelines_json = ? AND nodes.enabled = 1 AND nodes.blocked = 0
-    AND nodes.health = 'online'
+    AND nodes.base_url = ? AND nodes.enabled = 1 AND nodes.blocked = 0 AND nodes.health = 'online'
+    AND (
+        EXISTS (SELECT 1 FROM json_each(nodes.pipelines_json) WHERE json_each.value = ?)
+        OR (nodes.auto_pipelines = 1 AND EXISTS
+            (SELECT 1 FROM json_each(nodes.discovered_pipelines_json) WHERE json_each.value = ?))
+    )
 )
 AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = ?)`,
 		node.ID, node.HostID, formatTime(assignedAt), formatTime(assignedAt), id, node.HostID,
-		node.ID, node.HostID, node.BaseURL, string(pipelines), node.HostID)
+		node.ID, node.HostID, node.BaseURL, pipeline, pipeline, node.HostID)
 	if err != nil {
 		return false, err
 	}

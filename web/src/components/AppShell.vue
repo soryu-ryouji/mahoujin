@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
-import { LayoutDashboard, ListTodo, LogOut, ServerCog, Workflow } from 'lucide-vue-next'
+import { LayoutDashboard, ListTodo, LogOut, MonitorSmartphone, ServerCog, Workflow } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
 import { useAuthStore } from '../stores/auth'
 import { useSummaryStore } from '../stores/summary'
@@ -12,17 +12,25 @@ const summary = useSummaryStore()
 
 const navigation = [
   { name: 'overview', label: '总览', icon: LayoutDashboard },
+  { name: 'clients', label: '客户端', icon: MonitorSmartphone },
   { name: 'nodes', label: '资源', icon: ServerCog },
   { name: 'pipelines', label: '管线', icon: Workflow },
   { name: 'jobs', label: '任务', icon: ListTodo },
 ]
+
+let summaryTimer: number | undefined
 
 function logout() {
   auth.logout()
   void router.replace({ name: 'login' })
 }
 
-onMounted(() => void summary.load(true))
+onMounted(() => {
+  void summary.load(true)
+  summaryTimer = window.setInterval(() => void summary.load(true), 15000)
+})
+
+onBeforeUnmount(() => window.clearInterval(summaryTimer))
 </script>
 
 <template>
@@ -41,7 +49,7 @@ onMounted(() => void summary.load(true))
         <div class="app-header__actions">
           <span class="app-status" :class="{ 'app-status--error': summary.error }" :title="summary.error || ''">
             <span class="live-dot" :class="{ 'live-dot--error': summary.error }" />
-            <span v-if="summary.data">{{ summary.data.nodes.online }}/{{ summary.data.nodes.total }} 资源在线</span>
+            <span v-if="summary.data">{{ summary.data.clients.online }}/{{ summary.data.clients.total }} 客户端 · {{ summary.data.nodes.online }}/{{ summary.data.nodes.total }} 资源在线</span>
             <span v-else-if="summary.error">API 连接异常</span>
             <span v-else>同步中</span>
           </span>

@@ -25,6 +25,14 @@ const currentNode = computed(() => {
   return nodes.items.find((item) => item.id === props.node?.id) ?? props.node
 })
 
+const pipelineTags = computed(() => {
+  const node = currentNode.value
+  if (!node) return []
+  const manual = new Set(node.manualPipelines ?? [])
+  const discovered = new Set(node.discoveredPipelines ?? [])
+  return node.pipelines.map((name) => ({ name, auto: !manual.has(name) && discovered.has(name) }))
+})
+
 const workflowStatusLabels: Record<string, string> = {
   imported: '已导入', updated: '已更新', existing: '已同步', conflict: '名称冲突', unsupported: '不可执行', pending: '待导入',
 }
@@ -110,9 +118,12 @@ onBeforeUnmount(() => {
             <span>资源 {{ currentNode.resourceId || '—' }}</span>
             <span>本地地址 {{ currentNode.localUrl || '—' }}</span>
             <span>转发地址 {{ currentNode.agentUrl || '—' }}</span>
+            <span>自动发现 {{ currentNode.autoPipelines ? '开' : '关' }}</span>
+            <span>最后发现 {{ formatDate(currentNode.lastDiscoveredAt, true) }}</span>
             <span>最后心跳 {{ formatDate(currentNode.lastHeartbeatAt, true) }}</span>
           </div>
-          <p class="subtle">资源由 client 配置决定；停止 client 后该节点会被 Server 自动移除。</p>
+          <p class="subtle">资源由 client 配置决定；启用自动发现后，Server 通过 agent 读取 ComfyUI 的 API Format workflow 并自动关联管线。停止 client 后该节点会被 Server 自动移除。</p>
+          <div v-if="currentNode.discoveryError" class="inline-alert inline-alert--warning"><TriangleAlert :size="16" />{{ currentNode.discoveryError }}</div>
         </section>
 
         <section class="detail-section">
@@ -158,9 +169,12 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="detail-section">
-          <div class="detail-section__heading"><h3><Layers :size="16" />已关联管线</h3><span>{{ currentNode.pipelines.length }} 个</span></div>
-          <div v-if="currentNode.pipelines.length" class="tag-list detail-pipelines"><span v-for="pipeline in currentNode.pipelines" :key="pipeline" class="tag tag--accent">{{ pipeline }}</span></div>
-          <p v-else class="subtle">该资源没有在 client 配置的 resources.pipelines 中声明管线。导入 workflow 后，把管线名加入 client 配置并等待下一次上报。</p>
+          <div class="detail-section__heading"><h3><Layers :size="16" />已关联管线</h3><span>{{ currentNode.pipelines.length }} 个 · 自动 {{ currentNode.discoveredPipelines?.length ?? 0 }}</span></div>
+          <div v-if="pipelineTags.length" class="tag-list detail-pipelines">
+            <span v-for="tag in pipelineTags" :key="tag.name" class="tag" :class="{ 'tag--accent': tag.auto }" :title="tag.auto ? '自动发现' : 'client 手动声明'">{{ tag.name }}</span>
+          </div>
+          <p v-else-if="currentNode.autoPipelines" class="subtle">尚未发现可执行的 API Format workflow；Server 会在下次自动发现时重试。</p>
+          <p v-else class="subtle">该资源没有在 client 配置的 resources.pipelines 中声明管线，也未启用自动发现。</p>
         </section>
 
         <section class="detail-section">

@@ -1,0 +1,51 @@
+# Mahoujin client 配置（TOML）
+# 复制本文件为 mahoujin-client.toml，按实际环境修改。
+
+# 必填：Server HTTP(S) 根地址。
+server_url = "http://192.168.0.10:8080"
+
+# 必填：与 Server 的 --client-token / MAHOUJIN_CLIENT_TOKEN 一致。
+token = "替换为 server 的 client token"
+
+# 可选：client 进程标识，默认主机名。
+# 只跑一个 client 时不需要填写 client_id / host_id。
+# client_id = "gpu-pc-01"
+# host_id = "gpu-pc-01"
+
+# 可选：agent 监听地址，默认 0.0.0.0:9100。
+# listen = "0.0.0.0:9100"
+
+# 可选：Server 反向访问 agent 的地址；留空自动推断。
+# 跨网段、NAT 或多网卡时再填写。
+# advertise_url = "http://192.168.1.11:9100"
+
+# 可选：nvidia-smi 路径和心跳间隔。
+# nvidia_smi = "nvidia-smi"
+# interval = "5s"
+
+# 资源列表。一台机器可以声明多个 [[resources]]。
+[[resources]]
+id = "comfyui-main"                  # 必填：资源唯一标识
+name = "GPU PC 01 / ComfyUI"         # 可选：显示名称
+provider = "comfyui"                 # 必填：comfyui / yue2
+base_url = "http://127.0.0.1:8188"   # 必填：资源在本机的地址
+
+# 可选：手动声明管线。省略时 ComfyUI 资源默认由 Server 自动发现。
+# pipelines = ["character-image"]
+
+# 可选：自动发现开关。省略时：
+#   pipelines 也省略 -> true（仅 ComfyUI）
+#   pipelines 已写   -> false
+# auto_pipelines = true
+
+# 可选：是否参与调度，默认 true。
+# enabled = true
+
+# 第二个资源示例。YuE2 目前需要手动声明管线。
+# [[resources]]
+# id = "yue2-main"
+# name = "GPU PC 01 / YuE2"
+# provider = "yue2"
+# base_url = "http://127.0.0.1:8000"
+# pipelines = []
+# enabled = false

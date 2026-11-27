@@ -42,17 +42,17 @@ func TestClaimJobEnforcesPhysicalHostExclusion(t *testing.T) {
 		}
 	}
 	nodeA, _ := storage.GetNode(ctx, "node-a")
-	claimed, err := storage.ClaimJob(ctx, "job-a", nodeA, now)
+	claimed, err := storage.ClaimJob(ctx, "job-a", nodeA, "image", now)
 	if err != nil || !claimed {
 		t.Fatalf("first claim: claimed=%v err=%v", claimed, err)
 	}
 	nodeB, _ := storage.GetNode(ctx, "node-b")
-	claimed, err = storage.ClaimJob(ctx, "job-b", nodeB, now)
+	claimed, err = storage.ClaimJob(ctx, "job-b", nodeB, "image", now)
 	if err != nil || claimed {
 		t.Fatalf("same-host claim must fail: claimed=%v err=%v", claimed, err)
 	}
 	nodeC, _ := storage.GetNode(ctx, "node-c")
-	claimed, err = storage.ClaimJob(ctx, "job-c", nodeC, now)
+	claimed, err = storage.ClaimJob(ctx, "job-c", nodeC, "image", now)
 	if err != nil || !claimed {
 		t.Fatalf("other-host claim: claimed=%v err=%v", claimed, err)
 	}
@@ -60,7 +60,7 @@ func TestClaimJobEnforcesPhysicalHostExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodeB, _ = storage.GetNode(ctx, "node-b")
-	claimed, err = storage.ClaimJob(ctx, "job-b", nodeB, now)
+	claimed, err = storage.ClaimJob(ctx, "job-b", nodeB, "image", now)
 	if err != nil || !claimed {
 		t.Fatalf("claim after completion: claimed=%v err=%v", claimed, err)
 	}
@@ -96,7 +96,7 @@ func TestHostBlockPersistsAcrossNewNodesAndClaim(t *testing.T) {
 	if _, _, err := storage.CreateJob(ctx, job); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := storage.ClaimJob(ctx, job.ID, newNode, now)
+	claimed, err := storage.ClaimJob(ctx, job.ID, newNode, "image", now)
 	if err != nil || claimed {
 		t.Fatalf("blocked host claim: claimed=%v err=%v", claimed, err)
 	}
@@ -109,7 +109,7 @@ func TestHostBlockPersistsAcrossNewNodesAndClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	newNode, _ = storage.GetNode(ctx, newNode.ID)
-	claimed, err = storage.ClaimJob(ctx, job.ID, newNode, now)
+	claimed, err = storage.ClaimJob(ctx, job.ID, newNode, "image", now)
 	if err != nil || !claimed {
 		t.Fatalf("unblocked host claim: claimed=%v err=%v", claimed, err)
 	}

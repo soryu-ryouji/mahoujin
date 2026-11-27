@@ -16,11 +16,13 @@ import LoadingState from '../components/LoadingState.vue'
 import NodeDetailsModal from '../components/NodeDetailsModal.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useNodesStore } from '../stores/nodes'
+import { useSummaryStore } from '../stores/summary'
 import type { ClusterNode, NodeHealth } from '../types'
 import { errorMessage, formatDate, nodeHealthLabels, providerLabels } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
 const nodes = useNodesStore()
+const summary = useSummaryStore()
 const toasts = useToasts()
 const search = ref('')
 const healthFilter = ref<NodeHealth | ''>('')
@@ -59,7 +61,10 @@ function providerLabel(node: ClusterNode): string {
   return providerLabels[node.provider] ?? node.provider
 }
 
-onMounted(() => void nodes.load())
+onMounted(() => {
+  void nodes.load()
+  void summary.load(true)
+})
 </script>
 
 <template>
@@ -67,7 +72,7 @@ onMounted(() => void nodes.load())
     <header class="page-head">
       <div>
         <h1>资源节点</h1>
-        <p>{{ nodes.items.length }} 个资源 · {{ nodes.items.filter(n => n.health === 'online').length }} 在线 · {{ nodes.items.filter(n => !n.enabled).length }} 停用 · 由 client 上报</p>
+        <p>{{ summary.data?.clients.online ?? 0 }}/{{ summary.data?.clients.total ?? 0 }} 客户端在线 · {{ nodes.items.length }} 个资源 · {{ nodes.items.filter(n => n.health === 'online').length }} 在线 · {{ nodes.items.filter(n => !n.enabled).length }} 停用 · 由 client 上报</p>
       </div>
       <div class="page-head__actions">
         <button class="icon-button" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="15" :class="{ spin: nodes.loading }" /></button>
@@ -97,9 +102,18 @@ onMounted(() => void nodes.load())
             <td data-label="资源"><div class="node-identity"><span class="node-identity__icon"><Server :size="16" /></span><div><strong>{{ node.name }}</strong><span class="mono">{{ node.resourceId }}</span></div></div><span v-if="!node.enabled" class="disabled-caption">已停用</span></td>
             <td data-label="提供者 / 本地地址"><div class="node-endpoint"><strong>{{ providerLabel(node) }}</strong><span :title="node.localUrl || node.baseUrl">{{ node.localUrl || node.baseUrl }}</span></div></td>
             <td data-label="主机 / Client"><span class="host-chip">{{ node.hostId }}</span><span v-if="node.blocked" class="node-lock-icon" title="主机锁定，需确认 GPU 空闲"><LockKeyhole :size="13" /></span><span v-if="node.clientId && node.clientId !== node.hostId" class="table-subline mono">{{ node.clientId }}</span></td>
-            <td data-label="支持管线"><div v-if="node.pipelines.length" class="tag-list"><span v-for="pipeline in node.pipelines.slice(0, 2)" :key="pipeline" class="tag">{{ pipeline }}</span><span v-if="node.pipelines.length > 2" class="tag">+{{ node.pipelines.length - 2 }}</span></div><span v-else class="subtle">未声明</span></td>
+            <td data-label="支持管线">
+              <div v-if="node.pipelines.length" class="tag-list">
+                <span v-if="node.autoPipelines" class="tag tag--accent" title="由 Server 从 ComfyUI workflow 自动发现">自动</span>
+                <span v-for="pipeline in node.pipelines.slice(0, 2)" :key="pipeline" class="tag">{{ pipeline }}</span>
+                <span v-if="node.pipelines.length > 2" class="tag">+{{ node.pipelines.length - 2 }}</span>
+              </div>
+              <span v-else-if="node.autoPipelines" class="subtle">等待自动发现</span>
+              <span v-else class="subtle">未声明</span>
+              <p v-if="node.discoveryError" class="status-message" :title="node.discoveryError">{{ node.discoveryError }}</p>
+            </td>
             <td data-label="健康状态"><StatusBadge :status="node.health" :label="nodeHealthLabels[node.health]" /><p v-if="node.statusMessage" class="status-message" :title="node.statusMessage">{{ node.statusMessage }}</p></td>
-            <td data-label="最后心跳"><span>{{ formatDate(node.lastHeartbeatAt) }}</span><small class="table-subline">检查 {{ formatDate(node.lastCheckedAt) }}</small></td>
+            <td data-label="最后心跳"><span>{{ formatDate(node.lastHeartbeatAt) }}</span><small class="table-subline">检查 {{ formatDate(node.lastCheckedAt) }}</small><small v-if="node.autoPipelines" class="table-subline">发现 {{ formatDate(node.lastDiscoveredAt) }}</small></td>
             <td data-label="操作" class="align-right"><div class="table-actions">
               <HostUnblockControl v-if="node.blocked" :host-id="node.hostId" compact />
               <button class="icon-button icon-button--small" type="button" title="查看资源详情" aria-label="查看资源详情" @click="openDetails(node)"><Info :size="15" /></button>

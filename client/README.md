@@ -14,38 +14,113 @@ Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`
 
 ## 配置
 
-复制 [mahoujin-client.example.json](mahoujin-client.example.json) 为 `mahoujin-client.json`，放在程序目录或当前工作目录，然后直接启动：
+复制 [mahoujin-client.example.toml](mahoujin-client.example.toml) 为 `mahoujin-client.toml`，放在程序目录或当前工作目录，然后直接启动：
 
 ```powershell
 .\mahoujin-client.exe
 ```
 
-也可以用 `--config` 或 `MAHOUJIN_CLIENT_CONFIG` 指定路径。配置文件字段：
+也可以用 `--config` 或 `MAHOUJIN_CLIENT_CONFIG` 指定路径：
+
+```powershell
+.\mahoujin-client.exe --config .\mahoujin-client.toml
+```
+
+配置文件只在启动时读取一次，`resources` 是资源的唯一来源；改完配置后重启 client 生效，不需要每次启动重复传参数。启动日志会逐条打印已声明的资源、provider、管线与自动发现开关，便于确认配置被读到。
+
+最小可用配置只有三项：
+
+```toml
+server_url = "http://192.168.0.10:8080"
+token = "server 的 client token"
+
+[[resources]]
+id = "comfyui-main"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+```
+
+必填字段：
 
 | 字段 | 说明 |
 |---|---|
-| `serverUrl` | Server HTTP(S) 根地址 |
-| `clientId` | 客户端唯一标识，默认主机名 |
-| `hostId` | 物理主机身份；同一台机器上的所有资源共用它，互斥调度按它生效 |
-| `token` | server 的 client token，心跳与 agent 共用 |
-| `listen` | agent 监听地址，默认 `0.0.0.0:9100` |
-| `advertiseUrl` | server 访问 agent 的地址；留空时按 `listen` 和 server 地址推断 |
-| `nvidiaSmi` | `nvidia-smi` 路径，默认从 PATH 查找 |
-| `interval` | 心跳间隔，默认 `5s`，范围 2s-10s |
-| `resources` | 本机生成资源列表，见下 |
+| `server_url` | Server HTTP(S) 根地址 |
+| `token` | server 的 client token，心跳与 agent 共用；必须与 server 的 `--client-token` 一致 |
+| `[[resources]]` | 本机生成资源列表，见下 |
+
+可省略字段：
+
+| 字段 | 默认值 / 说明 |
+|---|---|
+| `client_id` | 主机名。本次 client 进程的唯一标识；改变它会生成新的资源节点 |
+| `host_id` | 主机名。物理主机身份；同一台机器上的多个 client 必须共用同一个值，互斥调度按它生效 |
+| `listen` | `0.0.0.0:9100`，agent 监听地址 |
+| `advertise_url` | 留空时按 `listen` 和 server 地址推断；NAT、跨网段或多网卡导致推断不对时再显式填写 |
+| `nvidia_smi` | 从 PATH 查找 `nvidia-smi` |
+| `interval` | `5s`，范围 2s-10s |
+
+### 部署拓扑：一台机器一个 client
+
+推荐每台机器只运行一个 `mahoujin-client`。一个 client 可以在 `resources` 里声明多个生成服务，例如两个不同端口的 ComfyUI、ComfyUI + YuE2；它们共用同一个 agent 端口、同一个 `host_id` 和同一份 GPU 心跳。
+
+不要为了“多跑几个任务”在**同一台机器**上起多个 client：调度器按 `host_id` 串行 GPU 重任务，多个 client 只会重复上报资源、争抢同一块 GPU，不会增加并行度。需要多机并行时，用多台机器，而不是单机多 client。
+
+只有确实需要独立进程生命周期、不同系统账号或独立重启粒度时，才在同一台机器上起多个 client。这时：
+
+- 每个 client 用**不同的 `client_id`**，否则会互相覆盖节点和监控。
+- 所有 client 必须写**相同的 `host_id`**，否则会被当成多台机器，GPU 任务可能并发。
+- 每个 client 用不同的 `listen` 端口，并确保 Server 能访问各自的 `advertise_url`。
+
+### client_id 和 host_id 的区别
+
+- `client_id` 标识“这个 client 进程/配置”，用于派生资源节点 ID。client 重启后 `client_id` 不变，节点身份就不变。
+- `host_id` 标识“这台物理主机”，用于 GPU 重任务互斥。同一台电脑上的多个 client（例如两个不同端口的 ComfyUI，或 ComfyUI + YuE2）必须写同一个 `host_id`，否则 server 会认为它们是两台机器，可能同时派发两个 GPU 重任务。
+- 大多数机器只跑一个 client，这时两者可以都省略，默认都是主机名；也可以都写成同一个值，例如 `gpu-pc-01`。
+- 显式设置 `client_id` 但省略 `host_id` 时，`host_id` 仍然是主机名；功能上没问题，只是两个值看起来不一样。只有“同一台机器跑多个 client”时才必须显式设置 `host_id`。
+
+### server_url、listen、advertise_url 不是重复参数
+
+- `server_url`：client 主动连接 Server 的地址（出站）。
+- `listen`：client 在本机监听的 agent 端口，供 Server 反向访问资源。
+- `advertise_url`：Server 实际用来访问这个 agent 的地址。留空时 client 会通过 UDP 连接 Server 推断本机出口 IP；跨网段、NAT、多网卡或 Server 与 client 不在同一网络时，自动推断可能不对，需要显式写。
+- 三者方向不同：`server_url` 是 client → server，`listen`/`advertise_url` 是 server → client。
 
 资源字段：
 
-| 字段 | 说明 |
-|---|---|
-| `id` | 资源唯一标识，1-64 位字母、数字、点、下划线或连字符；server 用 `clientId + id` 派生节点 ID |
-| `name` | 显示名称，省略时用 `id` |
-| `provider` | `comfyui`、`yue2`，或 server 未来支持的 provider 名称 |
-| `baseUrl` | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
-| `pipelines` | 该资源可执行的管线名称；必须是 server 上已创建的管线 |
-| `enabled` | 是否参与调度，默认 `true` |
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 资源唯一标识，1-64 位字母、数字、点、下划线或连字符；server 用 `client_id + id` 派生节点 ID |
+| `provider` | 是 | `comfyui`、`yue2`，或 server 未来支持的 provider 名称 |
+| `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
+| `name` | 否 | 显示名称，省略时用 `id` |
+| `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 资源默认启用自动发现 |
+| `auto_pipelines` | 否 | 是否让 Server 自动发现管线；省略时的默认值见下 |
+| `enabled` | 否 | 是否参与调度，默认 `true` |
 
 资源只在 client 配置中维护。心跳里的 `resources` 是完整集合：从配置里删掉一个资源，server 会在下一次心跳时移除对应节点；client 停止超过 30 秒，其全部资源也会被移除。正在执行任务的资源会先停用，任务结束后再清理。
+
+### ComfyUI 自动发现管线
+
+ComfyUI 资源只需要写 `provider` 和 `base_url`，不用再手写 `pipelines`：
+
+```toml
+[[resources]]
+id = "comfyui-main"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+```
+
+Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 workflow，之后每 5 分钟同步一次。只有 **API Format** 且可执行的 workflow 会自动导入为管线并关联到该资源；UI Format 需要在 ComfyUI 页面重新导出。
+
+默认规则：
+
+- `pipelines` 省略 + provider 为 `comfyui`：`auto_pipelines` 默认 `true`。
+- `pipelines` 显式写成 `[]` 或非空列表：`auto_pipelines` 默认 `false`，保持手动模式。
+- 显式 `auto_pipelines` 优先于以上默认值。
+
+手动 `pipelines` 和自动发现的管线是并集；手动声明的始终参与调度。自动发现失败或缺省时，资源详情会显示最后发现时间和错误，不会影响手动管线。当前只有 ComfyUI 支持自动发现，`yue2` 仍需手动声明。
+
+自动发现的管线按资源来源关联：同一 workflow 在多台机器上会各自导入，名称冲突时带哈希后缀。需要多台机器共用一个管线名并都能被调度时，在这些机器的配置里把同一个管线名写进 `pipelines` 即可。
 
 ## 运行参数
 
@@ -53,10 +128,10 @@ Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`
 
 | 参数 | 对应环境变量 | 说明 |
 |---|---|---|
-| `--config` | `MAHOUJIN_CLIENT_CONFIG` | 配置文件路径；显式指定时必须存在 |
+| `--config` | `MAHOUJIN_CLIENT_CONFIG` | TOML 配置文件路径；显式指定时必须存在 |
 | `--server` | `MAHOUJIN_SERVER_URL` | Server HTTP(S) 根地址 |
 | `--client-id` | `MAHOUJIN_CLIENT_ID` | 客户端标识 |
-| `--host-id` | `MAHOUJIN_CLIENT_HOST_ID` | 物理主机 `hostId` |
+| `--host-id` | `MAHOUJIN_CLIENT_HOST_ID` | 物理主机 `host_id` |
 | `--token` | `MAHOUJIN_CLIENT_TOKEN` | client token |
 | `--listen` | `MAHOUJIN_CLIENT_LISTEN` | agent 监听地址 |
 | `--advertise-url` | `MAHOUJIN_CLIENT_ADVERTISE_URL` | server 访问 agent 的地址 |
@@ -71,7 +146,7 @@ Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`
 配置了 `resources` 时，client 会监听 `--listen` 并在心跳中上报 `agentUrl`：
 
 ```text
-http://<advertiseUrl>/agent/v1/resources/<resourceId>/<资源原始路径>
+http://<advertise_url>/agent/v1/resources/<resourceId>/<资源原始路径>
 ```
 
 - server 使用 `Authorization: Bearer <client-token>` 访问，其他请求一律 401。

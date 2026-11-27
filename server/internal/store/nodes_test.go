@@ -74,7 +74,7 @@ func TestSyncClientResourcesKeepsBusyNodeUntilJobEnds(t *testing.T) {
 	now := time.Now()
 	heartbeat := model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a",
 		Resources: []model.ClientResource{{ID: "comfyui", Name: "ComfyUI", Provider: model.ProviderComfyUI,
-			BaseURL: "http://127.0.0.1:8188", Enabled: true}}}
+			BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true}}}
 	nodes, err := storage.SyncClientResources(ctx, heartbeat, "http://127.0.0.1:9100", now)
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("initial sync = %#v, %v", nodes, err)
@@ -89,7 +89,7 @@ func TestSyncClientResourcesKeepsBusyNodeUntilJobEnds(t *testing.T) {
 		MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := storage.ClaimJob(ctx, "job-a", node, now); err != nil || !claimed {
+	if claimed, err := storage.ClaimJob(ctx, "job-a", node, "image", now); err != nil || !claimed {
 		t.Fatalf("ClaimJob() = %v, %v", claimed, err)
 	}
 
@@ -136,7 +136,7 @@ func TestRemoveStaleClientNodesKeepsFreshHeartbeat(t *testing.T) {
 		}
 		if _, err := storage.SyncClientResources(ctx, model.ClientHeartbeat{ClientID: client, HostID: client,
 			Resources: []model.ClientResource{{ID: "comfyui", Name: client, Provider: model.ProviderComfyUI,
-				BaseURL: "http://127.0.0.1:8188", Enabled: true}}}, "http://127.0.0.1:9100", receivedAt); err != nil {
+				BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true}}}, "http://127.0.0.1:9100", receivedAt); err != nil {
 			t.Fatal(err)
 		}
 	}

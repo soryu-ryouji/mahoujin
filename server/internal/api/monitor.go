@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,41 +15,86 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-const monitorStaleAfter = 15 * time.Second
-const maxClientResources = 32
-const maxPipelinesPerResource = 64
+const (
+	monitorStaleAfter = 15 * time.Second
+	// monitorRetention keeps a disconnected client visible as offline for a
+	// while instead of making it vanish as soon as its heartbeat expires.
+	monitorRetention        = 5 * time.Minute
+	maxClientResources      = 32
+	maxPipelinesPerResource = 64
+)
 
 var providerPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 type clientMonitor struct {
-	mu    sync.RWMutex
-	hosts map[string]model.HostMonitor
+	mu      sync.RWMutex
+	clients map[string]model.ClientMonitor
 }
 
 func newClientMonitor() *clientMonitor {
-	return &clientMonitor{hosts: make(map[string]model.HostMonitor)}
+	return &clientMonitor{clients: make(map[string]model.ClientMonitor)}
 }
 
-func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time) model.HostMonitor {
-	monitor := model.HostMonitor{
-		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, ReceivedAt: receivedAt.UTC(), GPUs: append([]model.GPUMetrics(nil), heartbeat.GPUs...),
+func cloneResources(resources []model.ClientResource) []model.ClientResource {
+	copied := make([]model.ClientResource, len(resources))
+	for index, resource := range resources {
+		copied[index] = resource
+		copied[index].Pipelines = append([]string{}, resource.Pipelines...)
+	}
+	return copied
+}
+
+func cloneGPUs(gpus []model.GPUMetrics) []model.GPUMetrics {
+	copied := make([]model.GPUMetrics, len(gpus))
+	copy(copied, gpus)
+	return copied
+}
+
+func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time) model.ClientMonitor {
+	monitor := model.ClientMonitor{
+		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, AgentURL: heartbeat.AgentURL,
+		ReceivedAt: receivedAt.UTC(), GPUs: cloneGPUs(heartbeat.GPUs),
+		Resources: cloneResources(heartbeat.Resources),
 	}
 	m.mu.Lock()
-	m.hosts[heartbeat.HostID] = monitor
+	m.clients[heartbeat.ClientID] = monitor
 	m.mu.Unlock()
 	return monitor
 }
 
-func (m *clientMonitor) snapshot(hostID string, now time.Time) *model.HostMonitor {
+func snapshotMonitor(monitor model.ClientMonitor, now time.Time) model.ClientMonitor {
+	monitor.Stale = now.Sub(monitor.ReceivedAt) > monitorStaleAfter
+	monitor.GPUs = cloneGPUs(monitor.GPUs)
+	monitor.Resources = cloneResources(monitor.Resources)
+	return monitor
+}
+
+func (m *clientMonitor) snapshot(clientID string, now time.Time) *model.ClientMonitor {
 	m.mu.RLock()
-	monitor, ok := m.hosts[hostID]
+	monitor, ok := m.clients[clientID]
 	m.mu.RUnlock()
 	if !ok {
 		return nil
 	}
-	monitor.Stale = now.Sub(monitor.ReceivedAt) > monitorStaleAfter
-	monitor.GPUs = append([]model.GPUMetrics(nil), monitor.GPUs...)
-	return &monitor
+	snapshot := snapshotMonitor(monitor, now)
+	return &snapshot
+}
+
+// snapshotAll returns every client seen within the retention window and drops
+// older entries so stale clients do not accumulate in memory.
+func (m *clientMonitor) snapshotAll(now time.Time) []model.ClientMonitor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	monitors := make([]model.ClientMonitor, 0, len(m.clients))
+	for clientID, monitor := range m.clients {
+		if now.Sub(monitor.ReceivedAt) > monitorRetention {
+			delete(m.clients, clientID)
+			continue
+		}
+		monitors = append(monitors, snapshotMonitor(monitor, now))
+	}
+	sort.Slice(monitors, func(i, j int) bool { return monitors[i].ClientID < monitors[j].ClientID })
+	return monitors
 }
 
 func (a *API) SetClientToken(token string) {
@@ -115,6 +161,7 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	monitor := a.monitor.record(heartbeat, receivedAt)
+	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"monitor": monitor, "resources": nodes, "warnings": a.resourceWarnings(request.Context(), nodes),
 	})
@@ -219,5 +266,5 @@ func (a *API) handleNodeMonitor(writer http.ResponseWriter, request *http.Reques
 		a.handleError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"monitor": a.monitor.snapshot(node.HostID, time.Now())})
+	writeJSON(writer, http.StatusOK, map[string]any{"monitor": a.monitor.snapshot(node.ClientID, time.Now())})
 }

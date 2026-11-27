@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,7 +26,10 @@ import (
 	"mahoujin/client/internal/transport"
 )
 
-const defaultConfigName = "mahoujin-client.json"
+const (
+	defaultConfigName = "mahoujin-client.toml"
+	legacyConfigName  = "mahoujin-client.json"
+)
 
 type clientConfig struct {
 	ServerURL    string
@@ -87,7 +91,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	defaultAdvertise := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_ADVERTISE_URL"), file.AdvertiseURL)
 
 	flags := flag.NewFlagSet("mahoujin-client", flag.ContinueOnError)
-	flags.String("config", "", "客户端 JSON 配置文件路径（默认读取当前目录的 "+defaultConfigName+"）")
+	flags.String("config", "", "客户端 TOML 配置文件路径（默认读取当前目录或程序目录的 "+defaultConfigName+"）")
 	server := flags.String("server", defaultServer, "Mahoujin Server HTTP(S) 地址")
 	clientID := flags.String("client-id", defaultClientID, "客户端唯一标识")
 	hostID := flags.String("host-id", defaultHostID, "物理主机 hostId")
@@ -172,10 +176,38 @@ func configPath(arguments []string) string {
 	if environment := strings.TrimSpace(os.Getenv("MAHOUJIN_CLIENT_CONFIG")); environment != "" {
 		return "required:" + environment
 	}
-	if info, err := os.Stat(defaultConfigName); err == nil && info.Mode().IsRegular() {
-		return defaultConfigName
+	executable, _ := os.Executable()
+	executableDir := ""
+	if executable != "" {
+		executableDir = filepath.Dir(executable)
+	}
+	// Prefer TOML in either location over the legacy JSON name, so a stale
+	// JSON file cannot shadow the new config.
+	for _, name := range []string{defaultConfigName, legacyConfigName} {
+		if path, ok := findConfigFile("", name); ok {
+			return path
+		}
+		// 双击启动或从其他目录调用时，配置文件通常和可执行文件放在一起。
+		if path, ok := findConfigFile(executableDir, name); ok {
+			return path
+		}
 	}
 	return ""
+}
+
+// findConfigFile returns a regular file in directory, or in the current
+// directory when directory is empty. A legacy JSON match is returned so the
+// loader can show a migration error instead of silently starting without a
+// configuration.
+func findConfigFile(directory, name string) (string, bool) {
+	candidate := name
+	if directory != "" {
+		candidate = filepath.Join(directory, name)
+	}
+	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+		return candidate, true
+	}
+	return "", false
 }
 
 func loadConfigFile(path string) (config.File, error) {
@@ -183,6 +215,9 @@ func loadConfigFile(path string) (config.File, error) {
 	path = strings.TrimPrefix(path, "required:")
 	if path == "" {
 		return config.File{}, nil
+	}
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		return config.File{}, fmt.Errorf("客户端配置已改为 TOML 格式：%s 是旧版 JSON 文件，请参考 %s 改写", path, defaultConfigName)
 	}
 	file, err := config.Load(path)
 	if os.IsNotExist(err) && !required {
@@ -263,7 +298,22 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		warnUnreachableAdvertise(logger, options)
 	}
 	logger.Info("mahoujin-client 已启动", "server", options.ServerURL, "client_id", options.ClientID,
-		"host_id", options.HostID, "interval", options.Interval)
+		"host_id", options.HostID, "interval", options.Interval, "resources", len(options.Resources))
+	for _, resource := range options.Resources {
+		pipelines := strings.Join(resource.Pipelines, ", ")
+		if pipelines == "" {
+			pipelines = "未声明"
+		}
+		logger.Info("已声明资源", "id", resource.ID, "provider", resource.Provider,
+			"base_url", resource.BaseURL, "pipelines", pipelines, "auto_pipelines", resource.AutoPipelines,
+			"enabled", resource.Enabled)
+		if resource.Enabled && !resource.AutoPipelines && len(resource.Pipelines) == 0 {
+			logger.Warn("资源未声明管线且未启用自动发现，Server 不会把任务分配给它", "id", resource.ID)
+		}
+		if resource.AutoPipelines && resource.Provider != "comfyui" {
+			logger.Warn("当前仅 ComfyUI 支持自动发现管线", "id", resource.ID, "provider", resource.Provider)
+		}
+	}
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	ticker := time.NewTicker(options.Interval)
 	defer ticker.Stop()

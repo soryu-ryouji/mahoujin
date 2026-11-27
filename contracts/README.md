@@ -10,6 +10,7 @@
 - 本次心跳没有出现的资源会被 server 删除；如果该资源仍有运行中任务，则先停用并标记离线，任务结束后再删除。
 - `clientId` 超过 30 秒没有心跳时，其全部资源按同样规则移除。
 - `agentUrl` 是 server 访问 client 的地址；资源 `baseUrl` 是 client 本机访问地址，仅用于展示。
+- `pipelines` 是手动声明的管线，可以为空。`autoPipelines` 为 `true` 时，server 通过 agent 读取 ComfyUI 的已保存 workflow，把可执行的 API Format workflow 导入为管线并自动关联到该资源；手动与自动管线取并集。自动发现不增加心跳字段之外的协议，发现结果只存在于 server。
 
 ## Client Agent 协议
 
@@ -30,6 +31,7 @@ server 的 Provider 仍使用节点 `baseUrl`，该值形如 `<agentUrl>/agent/v
 ## 兼容规则
 
 - v1 请求字段、类型、鉴权头和 URL 不允许进行不兼容修改。
+- `autoPipelines` 是 v1 的可选新增字段；不发送时 server 按手动模式处理，旧 client 不受影响。
 - 新增加字段时，接收方必须能继续处理旧请求；否则升级到新的协议版本和 URL。
 - client 不导入 server 的 Go module 或 `server/internal` 类型。
 - server 与 client 各自维护自己的 DTO，通过契约样例测试防止字段漂移。

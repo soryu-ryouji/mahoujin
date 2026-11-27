@@ -35,11 +35,14 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 节点（生成资源）不再由 server 手工注册：
 
-1. 每台机器的 `mahoujin-client` 在配置文件中声明 `resources`。
-2. client 每次心跳把完整资源列表连同 `agentUrl` 上报给 server。
+1. 每台机器的 `mahoujin-client` 在配置文件中声明 `resources`；ComfyUI 资源只需要 `provider` 和 `baseUrl`。
+2. client 每次心跳把完整资源列表连同 `agentUrl`、`autoPipelines` 上报给 server。
 3. server 用 `clientId + resourceId` 派生稳定节点 ID，节点 `baseUrl` 指向 client 的 agent 转发地址。
-4. 健康检查、workflow 发现、提交、轮询、取消、产物下载都由 server 通过 agent 调用资源完成。
-5. 资源从心跳中消失时立即移除；client 超过 30 秒无心跳时移除其全部资源。仍有运行中任务的资源先停用并标记离线，任务结束后清理。
+4. 资源首次上线时，server 通过 agent 读取 ComfyUI 已保存的 workflow，把可执行的 **API Format** workflow 导入为管线并自动关联到该资源；之后每 5 分钟同步一次，也可手动触发 `POST /api/v1/nodes/{id}/discover`。
+5. `pipelines` 仍然可用：显式列表默认关闭自动发现（保持旧行为），显式设置 `autoPipelines: true` 时手动与自动管线取并集。
+6. 健康检查、workflow 发现、提交、轮询、取消、产物下载都由 server 通过 agent 调用资源完成。
+7. 资源从心跳中消失时立即移除；client 超过 30 秒无心跳时移除其全部资源。仍有运行中任务的资源先停用并标记离线，任务结束后清理。
+8. Server 按 `clientId` 在内存中保留最近一次心跳快照。Web 的“客户端”页据此展示在线数、每个客户端的资源/管线数量和 GPU 占用；心跳过期后标记离线，停止超过 5 分钟的记录自动移除。没有声明资源的 client 也会显示。
 
 旧版本通过 `POST /api/v1/nodes` 手工注册的节点会在启动迁移时停用；没有运行中任务的直接删除。该 API 已移除。
 
@@ -66,48 +69,51 @@ curl.exe -X POST 'http://127.0.0.1:8080/api/v1/pipelines' `
 
 ### 2. 在目标机器配置 client 资源
 
-把 `mahoujin-client` 和一份 `mahoujin-client.json` 复制到生成机器。完整字段见 [client/README.md](../client/README.md)，最小示例：
+把 `mahoujin-client` 和一份 `mahoujin-client.toml` 复制到生成机器。完整字段见 [client/README.md](../client/README.md)，最小示例：
 
-```json
-{
-  "serverUrl": "http://192.168.0.10:8080",
-  "clientId": "gpu-pc-01",
-  "hostId": "gpu-pc-01",
-  "token": "节点 token",
-  "listen": "0.0.0.0:9100",
-  "advertiseUrl": "http://192.168.1.11:9100",
-  "resources": [
-    {
-      "id": "comfyui-main",
-      "name": "GPU PC 01 / ComfyUI",
-      "provider": "comfyui",
-      "baseUrl": "http://127.0.0.1:8188",
-      "pipelines": ["character-image"],
-      "enabled": true
-    }
-  ]
-}
+```toml
+server_url = "http://192.168.0.10:8080"
+token = "节点 token"
+
+[[resources]]
+id = "comfyui-main"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
 ```
 
 ```powershell
-./mahoujin-client.exe --config ./mahoujin-client.json
+./mahoujin-client.exe --config ./mahoujin-client.toml
 ```
 
-`hostId` 是物理主机身份，不是 IP 或端口。同一电脑上的所有 GPU 重任务服务必须共用同一个 `hostId`，不同电脑必须使用不同值。`pipelines` 必须引用 server 上已创建、且 provider 匹配的管线；未声明的资源不会被分配任务，server 会在心跳响应里返回 warning，client 记录到日志。
+推荐每台机器只运行一个 client，用 `[[resources]]` 声明该机的多个生成服务。同一台机器上起多个 client 只用于独立进程生命周期的特殊场景，必须让它们共用 `host_id`；不要用多个 client 来增加 GPU 并行度，调度器仍按 `host_id` 串行。
 
-`agentUrl` 必须能被 server 访问。client 默认监听 `0.0.0.0:9100`，留空 `advertiseUrl` 时会根据 `listen` 与 server 地址推断本机出口 IP；跨网段或 NAT 环境请显式填写。防火墙需要放行该端口。
+`client_id`、`host_id`、`listen`、`advertise_url`、`nvidia_smi`、`interval` 都可以省略。`client_id` 是 client 进程标识，用于派生节点 ID；`host_id` 是物理主机身份，用于 GPU 互斥，默认都是主机名，不是 IP 或端口。同一电脑上的所有 GPU 重任务服务必须共用同一个 `host_id`，不同电脑必须使用不同值；只跑一个 client 时两者可以都省略。
 
-### 3. 确认资源上线
+ComfyUI 资源的 `pipelines` 可以省略：server 会在资源首次上线时自动发现并关联可执行 workflow。需要手动控制时再写 `pipelines`，显式列表默认关闭自动发现；显式 `auto_pipelines = true` 可与自动发现共存。只有 API Format workflow 能被导入，UI Format 需要在 ComfyUI 页面重新导出。发现失败会记录到资源的 `discoveryError`，不删除上一次成功发现的管线；每 5 分钟重试。
+
+`agentUrl` 必须能被 server 访问。client 默认监听 `0.0.0.0:9100`，留空 `advertise_url` 时会根据 `listen` 与 server 地址推断本机出口 IP；跨网段或 NAT 环境请显式填写。防火墙需要放行该端口。
+
+### 3. 确认客户端与资源上线
 
 ```powershell
+curl.exe 'http://127.0.0.1:8080/api/v1/clients' -H 'Authorization: Bearer 你的token'
 curl.exe 'http://127.0.0.1:8080/api/v1/nodes' -H 'Authorization: Bearer 你的token'
 ```
 
+Web 控制台的“客户端”页按 `clientId` 显示在线数、资源数、管线数和 GPU 利用率/显存占用；即使一个资源都没声明，只要心跳正常也会出现在这里。`GET /api/v1/clients` 返回同样的数据。
+
 client 启动后资源最多一个探测周期（10 秒）内变为 `online`。`localUrl` 是 client 本机地址，`agentUrl` 是 server 转发地址；`lastHeartbeatAt` 用于判断上报是否新鲜。停止 client 后资源会自动消失，无需手工删除。
 
-### 4. 发现模型并同步 workflow（可选）
+`GET /api/v1/nodes` 中与自动发现相关的字段：
 
-对 ComfyUI 资源触发发现：
+- `autoPipelines`：该资源是否启用自动发现。
+- `pipelines`：当前可调度的并集（手动 + 自动）。
+- `manualPipelines`、`discoveredPipelines`：手动声明和自动发现的两部分。
+- `lastDiscoveryAttemptAt`、`lastDiscoveredAt`、`discoveryError`：最近一次发现尝试、最近一次成功和错误信息。
+
+### 4. 发现模型并同步 workflow（自动或手动）
+
+启用自动发现的 ComfyUI 资源会在首次心跳和之后每 5 分钟自动执行一次；也可以对单个资源手动触发：
 
 ```powershell
 curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/discover' `
@@ -119,11 +125,15 @@ curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/discover' `
 - `models`：按 `kind` 分类的模型名称，以及对应的 `nodeTypes`、`inputNames`，便于确定 checkpoint、LoRA、VAE 等参数值。
 - `workflows`：远端路径、格式、是否可执行、导入状态和对应的 Mahoujin 管线名称。
 - `imported`、`updated`、`existing`：本次新建、更新和未变化的管线数量。
-- `warnings`：旧版 ComfyUI 没有 workflow 管理接口、个别文件读取失败，以及“管线已导入但资源未声明”等非致命问题。
+- `warnings`：旧版 ComfyUI 没有 workflow 管理接口、个别文件读取失败，以及自动发现未启用时“管线已导入但未参与调度”等非致命问题。
 
 只有 **API Format** workflow 会自动导入。页面保存的 UI Format 会标记为 `unsupported`，需要在 ComfyUI 页面通过“导出 API Format”获得可执行 JSON。导入配置记录来源节点和路径；再次发现会更新同一来源的管线，不覆盖手工管线，也不会因远端文件消失而删除管线。
 
-发现不会自动修改资源的管线声明。导入成功后，把返回的管线名加入 client 配置的 `resources[].pipelines`，下一次心跳后即可调度。
+自动导入的管线沿用现有模板规则：workflow 中的 `{{name}}` 字符串会从任务 input 的同名字段取值；没有占位符的 workflow 可以用空 input 直接运行。自动发现负责“有哪些管线”，具体输入契约仍由 workflow 里的占位符决定，也可以在管线页编辑 config 补充。
+
+发现成功后，server 会把本次可执行的管线写入该资源的 `discoveredPipelines` 并自动参与调度，不需要再改 client 配置。自动发现未启用时仍保持旧行为：只导入管线，`discoveredPipelines` 不参与调度，需要在 `pipelines` 中显式声明或设置 `autoPipelines: true`。
+
+自动发现的管线按资源来源关联：同一个 workflow 在不同机器上会各自导入，名称冲突时带哈希后缀。如果希望多台机器共用同一个管线名称并都能被调度，在这些机器的 client 配置里把同一个管线名写进 `pipelines` 即可；这不影响自动发现的其他管线。
 
 ### 5. 提交任务
 
@@ -151,12 +161,13 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 
 | 方法与路径 | 用途 |
 |---|---|
-| `GET /api/v1/summary` | 节点、主机和任务统计 |
+| `GET /api/v1/summary` | 客户端、节点、主机和任务统计 |
+| `GET /api/v1/clients` | 客户端列表：在线状态、资源/管线数量、GPU 占用、资源明细 |
 | `GET /api/v1/nodes` | 资源列表 |
 | `POST /api/v1/nodes/{id}/check` | 立即通过 client agent 健康检查并返回最新资源 |
-| `POST /api/v1/nodes/{id}/discover` | 通过 client agent 发现 ComfyUI 模型、硬件与 workflow，导入可执行管线 |
-| `GET /api/v1/nodes/{id}/monitor` | 获取该 hostId 最近一次 client GPU 监控快照 |
-| `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token |
+| `POST /api/v1/nodes/{id}/discover` | 立即通过 client agent 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
+| `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
+| `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
 | `GET /api/v1/pipelines` | 管线列表 |
 | `POST /api/v1/pipelines` | 创建管线 |
@@ -230,4 +241,4 @@ go test -race ./...
 
 Windows 下 `-race` 需要启用 CGO 并安装 C 编译器（例如 GCC/MinGW）；纯 Go SQLite 驱动本身不需要 CGO，正常构建和测试不受影响。
 
-测试包含同机串行、多机并行、重复恢复、提交不确定隔离、取消失败隔离、ComfyUI 协议、历史错误、模板大整数、API 幂等、心跳资源注册/移除、client 失联清理，以及经 client agent 的任务全链路（含鉴权与产物回传）。
+测试包含同机串行、多机并行、重复恢复、提交不确定隔离、取消失败隔离、ComfyUI 协议、历史错误、模板大整数、API 幂等、心跳资源注册/移除、client 失联清理、自动发现管线关联与心跳触发，以及经 client agent 的任务全链路（含鉴权与产物回传）。

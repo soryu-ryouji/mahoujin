@@ -2,7 +2,7 @@
 package config
 
 import (
-	"encoding/json"
+	"bytes"
 	"fmt"
 	"io"
 	"net/url"
@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"mahoujin/client/internal/resource"
 )
@@ -29,44 +31,56 @@ var (
 // File is the on-disk client configuration. Command-line flags override these
 // values; environment variables override them except when a flag is given.
 type File struct {
-	ServerURL    string     `json:"serverUrl"`
-	ClientID     string     `json:"clientId"`
-	HostID       string     `json:"hostId"`
-	Token        string     `json:"token"`
-	Listen       string     `json:"listen"`
-	AdvertiseURL string     `json:"advertiseUrl"`
-	NvidiaSMI    string     `json:"nvidiaSmi"`
-	Interval     string     `json:"interval"`
-	Resources    []Resource `json:"resources"`
+	ServerURL    string     `toml:"server_url"`
+	ClientID     string     `toml:"client_id"`
+	HostID       string     `toml:"host_id"`
+	Token        string     `toml:"token"`
+	Listen       string     `toml:"listen"`
+	AdvertiseURL string     `toml:"advertise_url"`
+	NvidiaSMI    string     `toml:"nvidia_smi"`
+	Interval     string     `toml:"interval"`
+	Resources    []Resource `toml:"resources"`
 }
 
 // Resource mirrors the configuration entry before defaults and validation.
+// Pipelines is a pointer so an explicit `pipelines = []` can be distinguished
+// from an omitted key.
 type Resource struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Provider  string   `json:"provider"`
-	BaseURL   string   `json:"baseUrl"`
-	Pipelines []string `json:"pipelines"`
-	Enabled   *bool    `json:"enabled"`
+	ID            string    `toml:"id"`
+	Name          string    `toml:"name"`
+	Provider      string    `toml:"provider"`
+	BaseURL       string    `toml:"base_url"`
+	Pipelines     *[]string `toml:"pipelines"`
+	AutoPipelines *bool     `toml:"auto_pipelines"`
+	Enabled       *bool     `toml:"enabled"`
 }
 
-// Load reads and validates a configuration file. Unknown fields are rejected
-// so a typo cannot silently change scheduling behaviour.
+// Load reads and validates a TOML configuration file. Unknown fields are
+// rejected so a typo cannot silently change scheduling behaviour.
 func Load(path string) (File, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return File{}, err
 	}
 	defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, maxConfigFileBytes))
-	decoder.DisallowUnknownFields()
+	data, err := io.ReadAll(io.LimitReader(file, maxConfigFileBytes+1))
+	if err != nil {
+		return File{}, err
+	}
+	if len(data) > maxConfigFileBytes {
+		return File{}, fmt.Errorf("客户端配置 %s 超过 %d 字节", path, maxConfigFileBytes)
+	}
 	var loaded File
-	if err := decoder.Decode(&loaded); err != nil {
+	metadata, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&loaded)
+	if err != nil {
 		return File{}, fmt.Errorf("解析客户端配置 %s: %w", path, err)
 	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return File{}, fmt.Errorf("客户端配置 %s 只能包含一个 JSON 对象", path)
+	if undecoded := metadata.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, 0, len(undecoded))
+		for _, key := range undecoded {
+			keys = append(keys, key.String())
+		}
+		return File{}, fmt.Errorf("客户端配置 %s 包含未知字段：%s", path, strings.Join(keys, ", "))
 	}
 	return loaded, nil
 }
@@ -115,14 +129,18 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		}
 		baseURL, err := normalizeURL(item.BaseURL)
 		if err != nil {
-			return nil, fmt.Errorf("资源 %s 的 baseUrl 无效：%w", id, err)
+			return nil, fmt.Errorf("资源 %s 的 base_url 无效：%w", id, err)
 		}
-		if len(item.Pipelines) > MaxPipelines {
+		declared := []string{}
+		if item.Pipelines != nil {
+			declared = *item.Pipelines
+		}
+		if len(declared) > MaxPipelines {
 			return nil, fmt.Errorf("资源 %s 的 pipelines 不能超过 %d 个", id, MaxPipelines)
 		}
-		pipelines := make([]string, 0, len(item.Pipelines))
-		seenPipelines := make(map[string]bool, len(item.Pipelines))
-		for _, pipeline := range item.Pipelines {
+		pipelines := make([]string, 0, len(declared))
+		seenPipelines := make(map[string]bool, len(declared))
+		for _, pipeline := range declared {
 			pipeline = strings.TrimSpace(pipeline)
 			if !namePattern.MatchString(pipeline) {
 				return nil, fmt.Errorf("资源 %s 的管线名称无效：%q", id, pipeline)
@@ -133,12 +151,20 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			seenPipelines[pipeline] = true
 			pipelines = append(pipelines, pipeline)
 		}
+		// Omitting pipelines opts a ComfyUI resource into server-side discovery.
+		// An explicit list keeps the manual mode; autoPipelines can force
+		// discovery on or off.
+		autoPipelines := provider == "comfyui" && item.Pipelines == nil
+		if item.AutoPipelines != nil {
+			autoPipelines = *item.AutoPipelines
+		}
 		enabled := true
 		if item.Enabled != nil {
 			enabled = *item.Enabled
 		}
 		result = append(result, resource.Resource{
-			ID: id, Name: name, Provider: provider, BaseURL: baseURL, Pipelines: pipelines, Enabled: enabled,
+			ID: id, Name: name, Provider: provider, BaseURL: baseURL, Pipelines: pipelines,
+			AutoPipelines: autoPipelines, Enabled: enabled,
 		})
 	}
 	return result, nil

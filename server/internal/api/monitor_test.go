@@ -60,13 +60,30 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 	response = performRequest(application, http.MethodGet, "/api/v1/nodes/"+node.ID+"/monitor", "", "admin-secret")
 	assertStatus(t, response, http.StatusOK)
 	var result struct {
-		Monitor *model.HostMonitor `json:"monitor"`
+		Monitor *model.ClientMonitor `json:"monitor"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.Monitor == nil || result.Monitor.Stale || len(result.Monitor.GPUs) != 1 || *result.Monitor.GPUs[0].Utilization != 42 {
 		t.Fatalf("monitor = %#v", result.Monitor)
+	}
+	if result.Monitor.ClientID != "client-a" || len(result.Monitor.Resources) != 1 || result.Monitor.Resources[0].ID != "comfyui-main" {
+		t.Fatalf("client monitor content = %#v", result.Monitor)
+	}
+
+	var clients struct {
+		Items []model.ClientView `json:"items"`
+	}
+	if err := json.Unmarshal(performRequest(application, http.MethodGet, "/api/v1/clients", "", "admin-secret").Body.Bytes(), &clients); err != nil {
+		t.Fatal(err)
+	}
+	if len(clients.Items) != 1 {
+		t.Fatalf("clients = %#v", clients.Items)
+	}
+	if client := clients.Items[0]; !client.Online || client.ResourceCount != 1 || client.PipelineCount != 1 ||
+		len(client.Resources) != 1 || client.Resources[0].ID != "comfyui-main" || len(client.GPUs) != 1 {
+		t.Fatalf("client view = %#v", client)
 	}
 
 	// A client that reports no resources removes every resource it used to own.
@@ -82,6 +99,14 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 	}
 	if len(remaining.Items) != 0 {
 		t.Fatalf("resource was not removed: %#v", remaining.Items)
+	}
+
+	// A client with zero resources still counts as an online client.
+	if err := json.Unmarshal(performRequest(application, http.MethodGet, "/api/v1/clients", "", "admin-secret").Body.Bytes(), &clients); err != nil {
+		t.Fatal(err)
+	}
+	if len(clients.Items) != 1 || !clients.Items[0].Online || clients.Items[0].ResourceCount != 0 || clients.Items[0].PipelineCount != 0 {
+		t.Fatalf("client without resources = %#v", clients.Items)
 	}
 }
 
@@ -121,8 +146,89 @@ func TestClientHeartbeatDisabled(t *testing.T) {
 func TestClientMonitorMarksStaleSnapshots(t *testing.T) {
 	monitor := newClientMonitor()
 	monitor.record(model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", GPUs: []model.GPUMetrics{}}, time.Now().Add(-time.Minute))
-	snapshot := monitor.snapshot("host-a", time.Now())
+	snapshot := monitor.snapshot("client-a", time.Now())
 	if snapshot == nil || !snapshot.Stale {
 		t.Fatalf("snapshot = %#v", snapshot)
+	}
+	if monitor.snapshot("host-a", time.Now()) != nil {
+		t.Fatal("hostId must not be used as the monitor key")
+	}
+}
+
+func TestClientsAreKeyedByClientIDAndReportPipelineCounts(t *testing.T) {
+	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application.SetClientToken("client-secret")
+	first := `{"clientId":"client-a","hostId":"host-shared","agentUrl":"http://127.0.0.1:9100","gpus":[{"index":0,"name":"GPU 0","utilization":10,"memoryTotal":100,"memoryUsed":10,"memoryFree":90,"temperature":40}],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["image"],"enabled":true}]}`
+	second := `{"clientId":"client-b","hostId":"host-shared","agentUrl":"http://127.0.0.1:9101","gpus":[{"index":0,"name":"GPU 0","utilization":20,"memoryTotal":100,"memoryUsed":20,"memoryFree":80,"temperature":41}],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["image","audio"],"enabled":true},{"id":"yue2","provider":"yue2","baseUrl":"http://127.0.0.1:8000","pipelines":[],"enabled":false}]}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", first, "client-secret"), http.StatusOK)
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", second, "client-secret"), http.StatusOK)
+
+	var clients struct {
+		Items []model.ClientView `json:"items"`
+	}
+	if err := json.Unmarshal(performRequest(application, http.MethodGet, "/api/v1/clients", "", "admin-secret").Body.Bytes(), &clients); err != nil {
+		t.Fatal(err)
+	}
+	if len(clients.Items) != 2 {
+		t.Fatalf("clients = %#v", clients.Items)
+	}
+	byID := make(map[string]model.ClientView, len(clients.Items))
+	for _, client := range clients.Items {
+		byID[client.ClientID] = client
+	}
+	if client := byID["client-a"]; !client.Online || client.ResourceCount != 1 || client.PipelineCount != 1 || *client.GPUs[0].Utilization != 10 {
+		t.Fatalf("client-a = %#v", client)
+	}
+	if client := byID["client-b"]; !client.Online || client.ResourceCount != 2 || client.PipelineCount != 2 || *client.GPUs[0].Utilization != 20 {
+		t.Fatalf("client-b = %#v", client)
+	}
+	if monitor := application.monitor.snapshot("client-a", time.Now()); monitor == nil || *monitor.GPUs[0].Utilization != 10 {
+		t.Fatalf("client-a monitor was overwritten: %#v", monitor)
+	}
+}
+
+func TestSummaryCountsClientsOnlineAndRecentlyDisconnected(t *testing.T) {
+	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application.monitor.record(model.ClientHeartbeat{ClientID: "client-online", HostID: "host-a"}, time.Now())
+	application.monitor.record(model.ClientHeartbeat{
+		ClientID: "client-stale", HostID: "host-b",
+		Resources: []model.ClientResource{{ID: "comfyui", Provider: model.ProviderComfyUI, BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true}},
+	}, time.Now().Add(-time.Minute))
+
+	var clients struct {
+		Items []model.ClientView `json:"items"`
+	}
+	if err := json.Unmarshal(performRequest(application, http.MethodGet, "/api/v1/clients", "", "admin-secret").Body.Bytes(), &clients); err != nil {
+		t.Fatal(err)
+	}
+	var stale *model.ClientView
+	for index := range clients.Items {
+		if clients.Items[index].ClientID == "client-stale" {
+			stale = &clients.Items[index]
+		}
+	}
+	if len(clients.Items) != 2 || stale == nil || stale.Online || len(stale.Resources) != 1 ||
+		stale.Resources[0].Health != model.HealthOffline || stale.ResourceCount != 1 || stale.PipelineCount != 1 {
+		t.Fatalf("stale client view = %#v", clients.Items)
+	}
+
+	var summary model.Summary
+	response := performRequest(application, http.MethodGet, "/api/v1/summary", "", "admin-secret")
+	assertStatus(t, response, http.StatusOK)
+	if err := json.Unmarshal(response.Body.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Clients.Total != 2 || summary.Clients.Online != 1 {
+		t.Fatalf("summary clients = %#v", summary.Clients)
 	}
 }
