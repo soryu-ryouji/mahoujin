@@ -59,6 +59,20 @@ func TestConvertUIRejectsMuteAndBypass(t *testing.T) {
 	}
 }
 
+func TestConvertUIRejectsOldUIWithoutNamedWidgets(t *testing.T) {
+	data := []byte(`{"nodes":[{"id":1,"type":"KSampler","mode":0,"inputs":[],"widgets_values":[0]}],"links":[]}`)
+	info := map[string]ObjectInfo{}
+	var parsed ObjectInfo
+	if err := json.Unmarshal([]byte(`{"input":{"required":{"seed":["INT"]}}}`), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	info["KSampler"] = parsed
+	_, err := ConvertUI(data, info)
+	if err == nil || !strings.Contains(err.Error(), "widgets_values_named") {
+		t.Fatalf("ConvertUI() error = %v", err)
+	}
+}
+
 func TestConvertUIWithoutObjectInfoWarns(t *testing.T) {
 	result, err := ConvertUI(loadFixture(t, "ui.json"), nil)
 	if err != nil {

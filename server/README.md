@@ -158,7 +158,7 @@ go run ./cmd/workflow-convert `
   --output .\api-workflow.json
 ```
 
-- 工具读取 ComfyUI 的 `/object_info` 过滤前端专用字段，支持 `widgets_values_named`、`Reroute` 和 `PrimitiveNode`。
+- 工具读取 ComfyUI 的 `/object_info` 过滤前端专用字段，支持新版 UI 的 `widgets_values_named`、`Reroute` 和 `PrimitiveNode`；旧版 UI 缺少 `widgets_values_named` 时会报错，请直接导出 API Format。
 - `mute`/`bypass` 节点会直接报错，不会生成可能错误的执行图。
 - `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
 - 转换结果确认无误后，保存到 ComfyUI 的 `user/default/workflows/`，下次发现会作为 API Format 自动导入。

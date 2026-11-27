@@ -138,6 +138,9 @@ func (c *converter) nodeInputs(node uiNode) (map[string]any, []string, error) {
 	inputs := make(map[string]any, len(node.WidgetsValuesNamed)+len(node.Inputs))
 	warnings := []string{}
 	allowed, known := c.allowedInputs(node.Type)
+	if known && len(node.WidgetsValuesNamed) == 0 && len(node.WidgetsValues) > 0 {
+		return nil, nil, fmt.Errorf("节点 %d %s 缺少 widgets_values_named（旧版 UI Format）；请从 ComfyUI 导出 API Format", node.ID, node.Type)
+	}
 	keys := make([]string, 0, len(node.WidgetsValuesNamed))
 	for key := range node.WidgetsValuesNamed {
 		keys = append(keys, key)
