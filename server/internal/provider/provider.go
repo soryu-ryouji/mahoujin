@@ -9,8 +9,6 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-var ErrYuE2NotConfigured = errors.New("YuE2 HTTP API 适配信息尚未配置，请提供实际请求与响应格式")
-
 // SafeError means the provider definitely did not accept any remote work.
 type SafeError struct{ Err error }
 
@@ -106,26 +104,4 @@ func (r *Registry) Get(provider model.Provider) (Provider, error) {
 		return nil, fmt.Errorf("不支持的 Provider: %s", provider)
 	}
 	return implementation, nil
-}
-
-type YuE2 struct{}
-
-func (YuE2) Check(context.Context, model.Node) error {
-	return ErrYuE2NotConfigured
-}
-
-func (YuE2) Submit(context.Context, model.Node, model.Pipeline, []byte, string) (string, error) {
-	return "", ErrYuE2NotConfigured
-}
-
-func (YuE2) Wait(context.Context, model.Node, string) ([]RemoteArtifact, error) {
-	return nil, ErrYuE2NotConfigured
-}
-
-func (YuE2) Download(context.Context, model.Node, RemoteArtifact, io.Writer) error {
-	return ErrYuE2NotConfigured
-}
-
-func (YuE2) Cancel(context.Context, model.Node, string) error {
-	return nil
 }
