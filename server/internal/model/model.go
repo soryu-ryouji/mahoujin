@@ -155,6 +155,15 @@ type GPUMetrics struct {
 	Temperature *float64 `json:"temperature"`
 }
 
+// SystemMetrics is the host-level load a client reports alongside its GPUs.
+// CPUUtilization is nil when the client cannot sample or has no previous
+// sample yet.
+type SystemMetrics struct {
+	CPUUtilization *float64 `json:"cpuUtilization"`
+	MemoryTotal    int64    `json:"memoryTotal"`
+	MemoryUsed     int64    `json:"memoryUsed"`
+}
+
 // ClientResource is declared by the client configuration. The server turns
 // each entry into a schedulable Node and routes requests through AgentURL.
 type ClientResource struct {
@@ -171,6 +180,7 @@ type ClientHeartbeat struct {
 	ClientID  string           `json:"clientId"`
 	HostID    string           `json:"hostId"`
 	AgentURL  string           `json:"agentUrl"`
+	System    *SystemMetrics   `json:"system"`
 	GPUs      []GPUMetrics     `json:"gpus"`
 	Resources []ClientResource `json:"resources"`
 }
@@ -183,6 +193,7 @@ type ClientMonitor struct {
 	AgentURL   string           `json:"agentUrl"`
 	ReceivedAt time.Time        `json:"receivedAt"`
 	Stale      bool             `json:"stale"`
+	System     *SystemMetrics   `json:"system"`
 	GPUs       []GPUMetrics     `json:"gpus"`
 	Resources  []ClientResource `json:"resources"`
 }
@@ -212,6 +223,7 @@ type ClientView struct {
 	Online        bool                   `json:"online"`
 	Stale         bool                   `json:"stale"`
 	LastHeartbeat *time.Time             `json:"lastHeartbeat"`
+	System        *SystemMetrics         `json:"system"`
 	GPUs          []GPUMetrics           `json:"gpus"`
 	Resources     []ClientResourceStatus `json:"resources"`
 	ResourceCount int                    `json:"resourceCount"`

@@ -275,7 +275,7 @@ func detectAdvertiseURL(serverURL, listen string) (string, error) {
 
 func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
 	if len(options.Resources) == 0 {
-		logger.Warn("未配置 resources，只上报 GPU 监控；Server 不会获得可调度的生成资源")
+		logger.Warn("未配置 resources，只上报 GPU 与主机监控；Server 不会获得可调度的生成资源")
 	} else {
 		handler, err := agent.New(options.ClientID, options.HostID, options.Token, options.Resources)
 		if err != nil {
@@ -318,10 +318,15 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 	}
 	httpClient := &http.Client{Timeout: 10 * time.Second}
+	// 先取一次基线，下一次心跳就能算出 CPU 使用率。
+	if _, err := metrics.CollectSystem(); err != nil {
+		logger.Warn("CPU/内存采集不可用，心跳只上报 GPU", "error", err)
+	}
 	ticker := time.NewTicker(options.Interval)
 	defer ticker.Stop()
 	lastWarnings := ""
 	lastGPUError := ""
+	lastSystemError := ""
 	lastHeartbeatError := ""
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
@@ -338,9 +343,19 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		} else {
 			lastGPUError = ""
 		}
+		var systemMetrics *heartbeat.SystemMetrics
+		if collected, systemErr := metrics.CollectSystem(); systemErr != nil {
+			if systemErr.Error() != lastSystemError {
+				logger.Warn("CPU/内存采集失败，本次心跳不上报系统指标（持续失败只提示一次）", "error", systemErr)
+				lastSystemError = systemErr.Error()
+			}
+		} else {
+			lastSystemError = ""
+			systemMetrics = &collected
+		}
 		payload := heartbeat.Payload{
 			ClientID: options.ClientID, HostID: options.HostID, AgentURL: options.AdvertiseURL,
-			GPUs: gpus, Resources: options.Resources,
+			System: systemMetrics, GPUs: gpus, Resources: options.Resources,
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		now := time.Now()
@@ -354,12 +369,14 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			lastStatusLog = time.Time{}
 		} else {
 			if lastHeartbeatError != "" {
-				logger.Info("心跳恢复", "server", options.ServerURL, "gpu", formatGPUStatus(gpus), "resources", len(options.Resources))
+				logger.Info("心跳恢复", "server", options.ServerURL, "gpu", formatGPUStatus(gpus),
+					"system", formatSystemStatus(systemMetrics), "resources", len(options.Resources))
 				lastHeartbeatError = ""
 				lastFailureLog = time.Time{}
 				lastStatusLog = now
 			} else if lastStatusLog.IsZero() || now.Sub(lastStatusLog) >= heartbeatStatusInterval {
-				logger.Info("心跳正常", "gpu", formatGPUStatus(gpus), "resources", len(options.Resources))
+				logger.Info("心跳正常", "gpu", formatGPUStatus(gpus),
+					"system", formatSystemStatus(systemMetrics), "resources", len(options.Resources))
 				lastStatusLog = now
 			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
@@ -407,6 +424,17 @@ func formatGPUStatus(gpus []heartbeat.GPUMetrics) string {
 			formatBytes(gpu.MemoryUsed), formatBytes(gpu.MemoryTotal), temperature))
 	}
 	return strings.Join(parts, " · ")
+}
+
+func formatSystemStatus(system *heartbeat.SystemMetrics) string {
+	if system == nil || system.MemoryTotal == 0 {
+		return "未采集到 CPU/内存"
+	}
+	cpu := "—"
+	if system.CPUUtilization != nil {
+		cpu = fmt.Sprintf("%.0f%%", *system.CPUUtilization)
+	}
+	return fmt.Sprintf("CPU %s · 内存 %s/%s", cpu, formatBytes(system.MemoryUsed), formatBytes(system.MemoryTotal))
 }
 
 func formatBytes(value int64) string {

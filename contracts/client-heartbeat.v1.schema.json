@@ -20,6 +20,23 @@
       "pattern": "^https?://",
       "description": "Client agent base URL reachable from the server. Required when resources is non-empty."
     },
+    "system": {
+      "type": "object",
+      "description": "Client 主机自身的 CPU 与内存占用。旧 client 不发送时 server 按未知处理。",
+      "additionalProperties": false,
+      "required": ["cpuUtilization", "memoryTotal", "memoryUsed"],
+      "properties": {
+        "cpuUtilization": {
+          "oneOf": [
+            { "type": "number", "minimum": 0, "maximum": 100 },
+            { "type": "null" }
+          ],
+          "description": "整机 CPU 使用率百分比；采集器首次启动还没有上一次采样时为 null。"
+        },
+        "memoryTotal": { "type": "integer", "minimum": 0 },
+        "memoryUsed": { "type": "integer", "minimum": 0 }
+      }
+    },
     "gpus": {
       "type": "array",
       "maxItems": 128,

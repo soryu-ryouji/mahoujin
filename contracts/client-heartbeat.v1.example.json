@@ -2,6 +2,11 @@
   "clientId": "client-a",
   "hostId": "host-a",
   "agentUrl": "http://192.168.1.11:9100",
+  "system": {
+    "cpuUtilization": 37.5,
+    "memoryTotal": 34359738368,
+    "memoryUsed": 21474836480
+  },
   "gpus": [
     {
       "index": 0,

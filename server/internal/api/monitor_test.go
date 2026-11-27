@@ -71,6 +71,10 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 	if result.Monitor.ClientID != "client-a" || len(result.Monitor.Resources) != 1 || result.Monitor.Resources[0].ID != "comfyui-main" {
 		t.Fatalf("client monitor content = %#v", result.Monitor)
 	}
+	if system := result.Monitor.System; system == nil || system.CPUUtilization == nil || *system.CPUUtilization != 37.5 ||
+		system.MemoryTotal != 34359738368 || system.MemoryUsed != 21474836480 {
+		t.Fatalf("system metrics = %#v", system)
+	}
 
 	var clients struct {
 		Items []model.ClientView `json:"items"`
@@ -82,7 +86,8 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 		t.Fatalf("clients = %#v", clients.Items)
 	}
 	if client := clients.Items[0]; !client.Online || client.ResourceCount != 1 || client.PipelineCount != 1 ||
-		len(client.Resources) != 1 || client.Resources[0].ID != "comfyui-main" || len(client.GPUs) != 1 {
+		len(client.Resources) != 1 || client.Resources[0].ID != "comfyui-main" || len(client.GPUs) != 1 ||
+		client.System == nil || *client.System.CPUUtilization != 37.5 {
 		t.Fatalf("client view = %#v", client)
 	}
 
@@ -130,6 +135,28 @@ func TestClientHeartbeatWarnsAboutUnknownPipeline(t *testing.T) {
 	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "missing") {
 		t.Fatalf("warnings = %#v", result.Warnings)
 	}
+}
+
+func TestClientHeartbeatValidatesSystemMetrics(t *testing.T) {
+	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application.SetClientToken("client-secret")
+
+	invalid := []string{
+		`{"clientId":"client-a","hostId":"host-a","gpus":[],"system":{"cpuUtilization":120,"memoryTotal":100,"memoryUsed":10}}`,
+		`{"clientId":"client-a","hostId":"host-a","gpus":[],"system":{"cpuUtilization":10,"memoryTotal":100,"memoryUsed":120}}`,
+		`{"clientId":"client-a","hostId":"host-a","gpus":[],"system":{"cpuUtilization":10,"memoryTotal":100,"memoryUsed":-1}}`,
+	}
+	for _, body := range invalid {
+		assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", body, "client-secret"), http.StatusBadRequest)
+	}
+
+	valid := `{"clientId":"client-a","hostId":"host-a","gpus":[],"system":{"cpuUtilization":null,"memoryTotal":100,"memoryUsed":40}}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", valid, "client-secret"), http.StatusOK)
 }
 
 func TestClientHeartbeatDisabled(t *testing.T) {

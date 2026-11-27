@@ -64,6 +64,7 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 		if group.monitor != nil {
 			view.HostID = group.monitor.HostID
 			view.AgentURL = group.monitor.AgentURL
+			view.System = cloneSystem(group.monitor.System)
 			view.GPUs = append(view.GPUs, group.monitor.GPUs...)
 		}
 		if view.HostID == "" || view.AgentURL == "" {

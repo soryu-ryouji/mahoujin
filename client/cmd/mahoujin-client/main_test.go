@@ -214,6 +214,22 @@ func TestFormatGPUStatus(t *testing.T) {
 	}
 }
 
+func TestFormatSystemStatus(t *testing.T) {
+	cpu := 37.5
+	got := formatSystemStatus(&heartbeat.SystemMetrics{
+		CPUUtilization: &cpu, MemoryUsed: 2 * 1024 * 1024 * 1024, MemoryTotal: 16 * 1024 * 1024 * 1024,
+	})
+	if got != "CPU 38% · 内存 2.0 GB/16.0 GB" {
+		t.Fatalf("formatSystemStatus() = %q", got)
+	}
+	if got := formatSystemStatus(&heartbeat.SystemMetrics{MemoryTotal: 16 * 1024 * 1024 * 1024}); got != "CPU — · 内存 0 B/16.0 GB" {
+		t.Fatalf("formatSystemStatus() without CPU = %q", got)
+	}
+	if got := formatSystemStatus(nil); got != "未采集到 CPU/内存" {
+		t.Fatalf("empty formatSystemStatus() = %q", got)
+	}
+}
+
 func TestExampleTOMLParses(t *testing.T) {
 	file, err := config.Load(filepath.Join("..", "..", "mahoujin-client.example.toml"))
 	if err != nil {

@@ -50,10 +50,22 @@ func cloneGPUs(gpus []model.GPUMetrics) []model.GPUMetrics {
 	return copied
 }
 
+func cloneSystem(system *model.SystemMetrics) *model.SystemMetrics {
+	if system == nil {
+		return nil
+	}
+	copied := *system
+	if system.CPUUtilization != nil {
+		utilization := *system.CPUUtilization
+		copied.CPUUtilization = &utilization
+	}
+	return &copied
+}
+
 func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time) model.ClientMonitor {
 	monitor := model.ClientMonitor{
 		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, AgentURL: heartbeat.AgentURL,
-		ReceivedAt: receivedAt.UTC(), GPUs: cloneGPUs(heartbeat.GPUs),
+		ReceivedAt: receivedAt.UTC(), System: cloneSystem(heartbeat.System), GPUs: cloneGPUs(heartbeat.GPUs),
 		Resources: cloneResources(heartbeat.Resources),
 	}
 	m.mu.Lock()
@@ -64,6 +76,7 @@ func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.
 
 func snapshotMonitor(monitor model.ClientMonitor, now time.Time) model.ClientMonitor {
 	monitor.Stale = now.Sub(monitor.ReceivedAt) > monitorStaleAfter
+	monitor.System = cloneSystem(monitor.System)
 	monitor.GPUs = cloneGPUs(monitor.GPUs)
 	monitor.Resources = cloneResources(monitor.Resources)
 	return monitor
@@ -124,6 +137,13 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	if !namePattern.MatchString(heartbeat.ClientID) || !namePattern.MatchString(heartbeat.HostID) {
 		writeError(writer, http.StatusBadRequest, "validation", "clientId 和 hostId 需为 1-64 位字母、数字、点、下划线或连字符")
 		return
+	}
+	if system := heartbeat.System; system != nil {
+		if system.MemoryTotal < 0 || system.MemoryUsed < 0 || system.MemoryUsed > system.MemoryTotal ||
+			(system.CPUUtilization != nil && (*system.CPUUtilization < 0 || *system.CPUUtilization > 100)) {
+			writeError(writer, http.StatusBadRequest, "validation", "system 指标超出有效范围")
+			return
+		}
 	}
 	if len(heartbeat.GPUs) > 128 {
 		writeError(writer, http.StatusBadRequest, "validation", "单个主机 GPU 数量不能超过 128")
