@@ -319,6 +319,25 @@ func (s *Scheduler) DiscoverNode(ctx context.Context, id string) (model.NodeDisc
 	return discoverer.Discover(ctx, node)
 }
 
+func (s *Scheduler) SaveWorkflow(ctx context.Context, id, fileName string, body []byte, overwrite bool) (model.Node, error) {
+	node, err := s.store.GetNode(ctx, id)
+	if err != nil {
+		return model.Node{}, err
+	}
+	implementation, err := s.providers.Get(node.Provider)
+	if err != nil {
+		return node, err
+	}
+	writer, ok := implementation.(provider.WorkflowWriter)
+	if !ok {
+		return node, fmt.Errorf("Provider %s 不支持写入 workflow", node.Provider)
+	}
+	if err := writer.SaveWorkflow(ctx, node, fileName, body, overwrite); err != nil {
+		return node, err
+	}
+	return node, nil
+}
+
 func (s *Scheduler) Cancel(ctx context.Context, id string) error {
 	job, err := s.store.GetJob(ctx, id)
 	if err != nil {

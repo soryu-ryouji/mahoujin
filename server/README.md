@@ -163,6 +163,41 @@ go run ./cmd/workflow-convert `
 - `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
 - 转换结果确认无误后，保存到 ComfyUI 的 `user/default/workflows/`，下次发现会作为 API Format 自动导入。
 
+### AI/脚本写入 workflow
+
+AI 可以通过 Server 把 API Format workflow 写进 Client 的 ComfyUI workflows 目录，不需要直接访问 Client 文件系统：
+
+```powershell
+curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/workflows' `
+  -H 'Authorization: Bearer 你的token' `
+  -H 'Content-Type: application/json' `
+  --data-binary '@ai-workflow.json'
+```
+
+请求体：
+
+```json
+{
+  "name": "ai-qwen-v1",
+  "overwrite": false,
+  "discover": true,
+  "workflow": {
+    "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": { "ckpt_name": "model.safetensors" }
+    }
+  }
+}
+```
+
+- `name` 只能包含字母、数字、点、下划线和连字符，会自动补 `.json`。
+- `overwrite` 默认 `false`；同名文件已存在返回 `409`，确认覆盖时传 `true`。
+- `discover` 默认 `true`：写入后立即执行发现，成功时响应里的 `workflow.pipeline` 就是新管线名；传 `false` 时只写文件，等待下一次自动发现。
+- Server 通过 client agent 写入，限制 4 MiB，只允许 ComfyUI 资源。
+- workflow 可以用 `{{prompt}}`、`{{seed}}` 等占位符，导入后 AI 就能通过 `POST /api/v1/jobs` 传参。
+
+注意：workflow 会执行 ComfyUI 的节点图，自定义节点可能读写文件或访问网络。这个接口只应开放给可信的 AI/脚本，并使用管理 token；不要把它当成无副作用的 JSON 上传。
+
 自动导入的管线沿用现有模板规则：workflow 中的 `{{name}}` 字符串会从任务 input 的同名字段取值；没有占位符的 workflow 可以用空 input 直接运行。自动发现负责“有哪些管线”，具体输入契约仍由 workflow 里的占位符决定，也可以在管线页编辑 config 补充。
 
 发现成功后，server 会把本次可执行的管线写入该资源的 `discoveredPipelines` 并自动参与调度，不需要再改 client 配置。自动发现未启用时仍保持旧行为：只导入管线，`discoveredPipelines` 不参与调度，需要在 `pipelines` 中显式声明或设置 `autoPipelines: true`。
@@ -200,6 +235,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `GET /api/v1/nodes` | 资源列表 |
 | `POST /api/v1/nodes/{id}/check` | 立即通过 client agent 健康检查并返回最新资源 |
 | `POST /api/v1/nodes/{id}/discover` | 立即通过 client agent 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
+| `POST /api/v1/nodes/{id}/workflows` | 通过 agent 把 API Format workflow 写入 Client 的 ComfyUI workflows 目录，可选立即发现导入 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |

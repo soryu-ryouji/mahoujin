@@ -51,6 +51,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
+	mux.HandleFunc("POST /api/v1/nodes/{id}/workflows", a.handleUploadNodeWorkflow)
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
 	mux.HandleFunc("POST /api/v1/client/heartbeat", a.handleClientHeartbeat)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)

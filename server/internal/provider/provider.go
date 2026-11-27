@@ -83,6 +83,12 @@ type Discoverer interface {
 	Discover(ctx context.Context, node model.Node) (model.NodeDiscovery, error)
 }
 
+// WorkflowWriter is implemented by providers that can persist workflows back
+// to the resource machine.
+type WorkflowWriter interface {
+	SaveWorkflow(ctx context.Context, node model.Node, fileName string, body []byte, overwrite bool) error
+}
+
 type Registry struct {
 	providers map[model.Provider]Provider
 }
