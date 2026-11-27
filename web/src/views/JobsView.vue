@@ -24,6 +24,7 @@ import {
 } from 'lucide-vue-next'
 import AppModal from '../components/AppModal.vue'
 import ArtifactItem from '../components/ArtifactItem.vue'
+import AudioProgress from '../components/AudioProgress.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import JobGridCard from '../components/JobGridCard.vue'
@@ -63,6 +64,9 @@ const viewerArtifact = ref<Artifact | null>(null)
 const audioJobId = ref('')
 const audioLoadingId = ref('')
 const audioPlaying = ref(false)
+const audioJob = ref<Job | null>(null)
+const audioCurrent = ref(0)
+const audioDuration = ref(0)
 const selectedTitle = computed(() => (jobs.selected ? jobTitle(jobs.selected) : ''))
 const viewerTitle = computed(() => (viewerJob.value ? jobTitle(viewerJob.value) : undefined))
 let pollTimer: number | undefined
@@ -129,38 +133,73 @@ function audioArtifactOf(job: Job): Artifact | undefined {
   return job.artifacts.find((artifact) => artifact.mediaType.startsWith('audio/'))
 }
 
-function pauseAudio() {
+function ensureAudioEl(): HTMLAudioElement {
+  if (audioEl) return audioEl
+  const element = new Audio()
+  element.preload = 'metadata'
+  element.addEventListener('timeupdate', () => { audioCurrent.value = element.currentTime })
+  const syncDuration = () => {
+    audioDuration.value = Number.isFinite(element.duration) ? element.duration : 0
+  }
+  element.addEventListener('loadedmetadata', syncDuration)
+  element.addEventListener('durationchange', syncDuration)
+  element.addEventListener('ended', () => {
+    audioPlaying.value = false
+    audioCurrent.value = audioDuration.value
+  })
+  audioEl = element
+  return element
+}
+
+function stopAudio() {
   audioRequest += 1
   audioPlaying.value = false
   audioLoadingId.value = ''
+  audioJob.value = null
+  audioCurrent.value = 0
   if (audioEl) {
     audioEl.pause()
     audioEl.currentTime = 0
   }
 }
 
+function closeAudio() {
+  stopAudio()
+  audioJobId.value = ''
+  audioDuration.value = 0
+  if (audioEl) {
+    audioEl.removeAttribute('src')
+    audioEl.load()
+  }
+  if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl)
+  audioObjectUrl = ''
+}
+
 async function playAudio(job: Job, artifact: Artifact) {
   const request = ++audioRequest
   audioLoadingId.value = job.id
+  const element = ensureAudioEl()
   try {
-    if (!(audioEl && audioObjectUrl && audioJobId.value === job.id)) {
+    if (!(audioObjectUrl && audioJobId.value === job.id)) {
       const blob = await fetchArtifact(artifact.url)
       if (request !== audioRequest) return
       if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl)
       audioObjectUrl = URL.createObjectURL(blob)
-      audioEl ??= new Audio()
-      audioEl.src = audioObjectUrl
-      audioEl.onended = () => { audioPlaying.value = false }
+      element.src = audioObjectUrl
       audioJobId.value = job.id
+      audioDuration.value = 0
     }
     if (request !== audioRequest) return
-    audioEl!.currentTime = 0
-    await audioEl!.play()
+    element.currentTime = 0
+    audioCurrent.value = 0
+    await element.play()
     if (request !== audioRequest) return
+    audioJob.value = job
     audioPlaying.value = true
+    audioDuration.value = Number.isFinite(element.duration) ? element.duration : audioDuration.value
   } catch (error) {
     if (request === audioRequest) {
-      pauseAudio()
+      stopAudio()
       toasts.push(
         error instanceof DOMException && error.name === 'NotAllowedError'
           ? '浏览器拦截了音频播放，请再点一次播放按钮。'
@@ -173,18 +212,22 @@ async function playAudio(job: Job, artifact: Artifact) {
   }
 }
 
+function seekAudio(seconds: number) {
+  const element = audioEl
+  if (!element || !Number.isFinite(seconds)) return
+  const value = Math.max(0, audioDuration.value > 0 ? Math.min(seconds, audioDuration.value) : seconds)
+  element.currentTime = value
+  audioCurrent.value = value
+}
+
 async function toggleAudio(job: Job) {
   const artifact = audioArtifactOf(job)
   if (!artifact) return
   if (audioPlaying.value && audioJobId.value === job.id) {
-    pauseAudio()
+    stopAudio()
     return
   }
-  if (audioEl) {
-    audioEl.pause()
-    audioEl.currentTime = 0
-  }
-  audioPlaying.value = false
+  stopAudio()
   await playAudio(job, artifact)
 }
 
@@ -226,8 +269,12 @@ function downloadFirst(job: Job) {
   if (artifact) void downloadArtifact(artifact)
 }
 
+function hasAudioArtifact(job: Job): boolean {
+  return job.artifacts.some((artifact) => artifact.mediaType.startsWith('audio/'))
+}
+
 watch(statusFilter, () => {
-  pauseAudio()
+  stopAudio()
   closePreview()
   refresh()
 })
@@ -248,15 +295,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.clearInterval(pollTimer)
-  audioRequest += 1
-  if (audioEl) {
-    audioEl.pause()
-    audioEl.onended = null
-    audioEl.removeAttribute('src')
-    audioEl.load()
-  }
-  if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl)
-  audioObjectUrl = ''
+  closeAudio()
 })
 </script>
 
@@ -288,6 +327,9 @@ onBeforeUnmount(() => {
                   <div class="job-cell__text">
                     <button class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
                     <span><template v-if="jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                    <div v-if="hasAudioArtifact(job)" class="job-cell__progress-slot">
+                      <AudioProgress v-if="audioJob?.id === job.id" :current="audioCurrent" :duration="audioDuration" @seek="seekAudio" />
+                    </div>
                   </div>
                 </div>
               </td>
@@ -301,7 +343,7 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <div v-else class="job-grid">
-          <JobGridCard v-for="job in jobs.items" :key="job.id" :job="job" :audio-playing="audioPlaying && audioJobId === job.id" :audio-loading="audioLoadingId === job.id" @open="openJob" @preview="openPreview" @toggle-audio="toggleAudio" />
+          <JobGridCard v-for="job in jobs.items" :key="job.id" :job="job" :audio-playing="audioPlaying && audioJobId === job.id" :audio-loading="audioLoadingId === job.id" :audio-active="audioJob?.id === job.id" :audio-current="audioJob?.id === job.id ? audioCurrent : 0" :audio-duration="audioJob?.id === job.id ? audioDuration : 0" @open="openJob" @preview="openPreview" @toggle-audio="toggleAudio" @seek-audio="seekAudio" />
         </div>
       </template>
       <EmptyState v-else-if="!jobs.error && statusFilter" title="当前筛选下没有任务" description="任务状态可能已变化，也可以切换到其他状态查看。" :icon="ListFilter"><button class="button button--secondary button--small" @click="statusFilter = ''">查看全部任务</button></EmptyState>

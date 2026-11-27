@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Job } from '../types'
-import { jobTitle } from '../utils/format'
+import { formatDuration, jobTitle } from '../utils/format'
 
 function job(
   kind: Job['kind'],
@@ -31,5 +31,22 @@ describe('jobTitle', () => {
 
   it('falls back to the pipeline when there is no title or prompt', () => {
     expect(jobTitle(job('image', {}, 'image-flux'))).toBe('image-flux')
+  })
+})
+
+describe('formatDuration', () => {
+  it('formats minutes and seconds', () => {
+    expect(formatDuration(0)).toBe('0:00')
+    expect(formatDuration(65.9)).toBe('1:05')
+  })
+
+  it('adds hours', () => {
+    expect(formatDuration(3661)).toBe('1:01:01')
+  })
+
+  it('handles unknown duration', () => {
+    expect(formatDuration(null)).toBe('--:--')
+    expect(formatDuration(Number.NaN)).toBe('--:--')
+    expect(formatDuration(-1)).toBe('--:--')
   })
 })

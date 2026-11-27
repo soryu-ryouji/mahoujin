@@ -216,6 +216,18 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .job-thumb__audio-overlay { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(17, 24, 39, .38); }
 .job-thumb__audio-overlay svg { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .4)); }
 .job-thumb--playing .job-thumb__audio-overlay { background: rgba(79, 70, 229, .55); }
+
+/* Task center audio progress */
+.audio-progress { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.audio-progress__range { flex: 1; min-width: 0; height: 3px; margin: 0; appearance: none; border-radius: 999px; background: linear-gradient(to right, var(--accent) var(--played, 0%), var(--surface-3) var(--played, 0%)); cursor: pointer; }
+.audio-progress__range::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); box-shadow: var(--shadow); }
+.audio-progress__range::-moz-range-track { height: 3px; border-radius: 999px; background: transparent; }
+.audio-progress__range::-moz-range-progress { height: 3px; border-radius: 999px; background: var(--accent); }
+.audio-progress__range::-moz-range-thumb { width: 6px; height: 6px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); }
+.audio-progress__range:disabled { opacity: .55; cursor: default; }
+.audio-progress__time { flex: 0 0 auto; color: var(--muted); font: 10px/1.2 "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.job-card__progress-slot { height: 16px; display: flex; align-items: center; }
+.job-cell__progress-slot { height: 16px; margin-top: 5px; display: flex; align-items: center; }
 .node-lock-icon { display: inline-flex; align-items: center; color: var(--amber); margin-left: 5px; vertical-align: -2px; }
 .row-blocked { background: #fffdf7; }
 .row-blocked:hover { background: #fffaf0; }

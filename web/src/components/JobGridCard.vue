@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { CircleAlert, Download, FileBox, FileImage, LoaderCircle, Maximize2, Pause, Play } from 'lucide-vue-next'
+import AudioProgress from './AudioProgress.vue'
 import StatusBadge from './StatusBadge.vue'
 import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useArtifactThumbnail } from '../composables/useArtifactThumbnail'
@@ -8,8 +9,8 @@ import type { Artifact, Job } from '../types'
 import { coverArt } from '../utils/coverArt'
 import { formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 
-const props = defineProps<{ job: Job; audioPlaying?: boolean; audioLoading?: boolean }>()
-const emit = defineEmits<{ open: [job: Job]; preview: [job: Job]; toggleAudio: [job: Job] }>()
+const props = defineProps<{ job: Job; audioPlaying?: boolean; audioLoading?: boolean; audioActive?: boolean; audioCurrent?: number; audioDuration?: number }>()
+const emit = defineEmits<{ open: [job: Job]; preview: [job: Job]; toggleAudio: [job: Job]; seekAudio: [seconds: number] }>()
 const { downloading, download } = useArtifactDownload()
 
 const mediaEl = ref<HTMLElement | null>(null)
@@ -26,6 +27,7 @@ const audioArtifact = computed<Artifact | undefined>(() =>
 const previewArtifact = computed(() => imageArtifact.value ?? videoArtifact.value)
 const audioOnly = computed(() => Boolean(audioArtifact.value) && !previewArtifact.value)
 const mediaInteractive = computed(() => Boolean(previewArtifact.value || audioOnly.value))
+const hasAudio = computed(() => Boolean(audioArtifact.value))
 const artifactCount = computed(() => props.job.artifacts.length)
 const extraCount = computed(() => Math.max(0, artifactCount.value - 1))
 const coverUrl = computed(() => (audioOnly.value ? coverArt(props.job.id, 512) : ''))
@@ -106,6 +108,9 @@ function downloadPrimary() {
       <span v-if="previewArtifact" class="job-card__zoom"><Maximize2 :size="13" /></span>
     </div>
     <div class="job-card__body">
+      <div v-if="hasAudio" class="job-card__progress-slot">
+        <AudioProgress v-if="audioActive" :current="audioCurrent ?? 0" :duration="audioDuration ?? 0" @seek="emit('seekAudio', $event)" />
+      </div>
       <div class="job-card__title">
         <button class="job-card__name" type="button" :title="`查看 ${displayTitle} 任务详情`" @click="emit('open', job)">{{ displayTitle }}</button>
         <span><template v-if="hasCustomTitle">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span>
