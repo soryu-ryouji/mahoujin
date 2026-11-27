@@ -16,4 +16,5 @@ web/node_modules/
 web/dist/
 web/coverage/
 *.log
+release/
 .DS_Store

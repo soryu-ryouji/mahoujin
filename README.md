@@ -21,7 +21,12 @@ server/     Go Server、调度器、Provider、SQLite、HTTP API
 client/     独立 Go module，目标机器资源配置、GPU 心跳与资源反向代理
 contracts/  server/client 跨语言心跳协议、agent 协议与契约测试样例
 web/        Vue 3 + TypeScript 响应式控制台
+skills/     可复制给其他 AI Agent 的 Mahoujin 调用技能、示例与脚本
 ```
+
+## AI Agent Skill
+
+[skills/mahoujin/](skills/mahoujin/SKILL.md) 面向不使用 MCP 的 AI Agent：通过中心 HTTP API 发现节点和管线、提交 ComfyUI / YuE2 任务、等待并下载产物。整个 `skills/mahoujin/` 目录可以单独复制，附带 Python 标准库调用脚本、示例和本地模拟 Server 测试。
 
 ## 构建部署产物
 

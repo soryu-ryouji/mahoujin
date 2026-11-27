@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Local contract tests for mahoujin.py; no real generation service is used."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("mahoujin.py")
+SPEC = importlib.util.spec_from_file_location("mahoujin_skill", SCRIPT)
+mahoujin = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(mahoujin)
+
+
+class MockState:
+    def __init__(self) -> None:
+        self.jobs: dict[str, dict] = {}
+        self.polls = 0
+        self.submissions = 0
+        self.last_key = ""
+
+
+class MockHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_args) -> None:
+        return
+
+    @property
+    def state(self) -> MockState:
+        return self.server.state
+
+    def send_json(self, value, status=200) -> None:
+        body = json.dumps(value).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authorized(self) -> bool:
+        if self.headers.get("Authorization") == "Bearer test-token":
+            return True
+        self.send_json({"error": {"code": "unauthorized", "message": "missing token"}}, 401)
+        return False
+
+    def do_GET(self) -> None:
+        if not self.authorized():
+            return
+        if self.path == "/api/v1/summary":
+            self.send_json({"nodes": {"total": 1}, "jobs": {"queued": 0}})
+            return
+        if self.path == "/api/v1/pipelines":
+            self.send_json({"items": [{"name": "yue2-song", "kind": "audio", "provider": "yue2"}]})
+            return
+        if self.path == "/api/v1/nodes":
+            self.send_json({"items": [{"id": "node-a", "pipelines": ["yue2-song"], "health": "online"}]})
+            return
+        if self.path == "/api/v1/artifacts/artifact-a/content":
+            body = b"mp3-data"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/api/v1/jobs/"):
+            job_id = self.path.rsplit("/", 1)[-1]
+            job = self.state.jobs.get(job_id)
+            if not job:
+                self.send_json({"error": {"code": "not_found", "message": "missing"}}, 404)
+                return
+            self.state.polls += 1
+            if job["input"].get("fail"):
+                job["status"] = "failed"
+                job["error"] = "mock failure"
+            elif self.state.polls >= 2:
+                job["status"] = "succeeded"
+                job["artifacts"] = [{
+                    "id": "artifact-a",
+                    "jobId": job_id,
+                    "name": "song.mp3",
+                    "mediaType": "audio/mpeg",
+                    "size": len(b"mp3-data"),
+                    "url": "/api/v1/artifacts/artifact-a/content",
+                }]
+            else:
+                job["status"] = "running"
+            self.send_json(job)
+            return
+        self.send_json({"error": {"code": "not_found", "message": self.path}}, 404)
+
+    def do_POST(self) -> None:
+        if not self.authorized():
+            return
+        if self.path == "/api/v1/jobs":
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length))
+            key = self.headers.get("Idempotency-Key", "")
+            self.state.last_key = key
+            for job in self.state.jobs.values():
+                if job["idempotencyKey"] == key:
+                    self.send_json(job)
+                    return
+            self.state.submissions += 1
+            job = {
+                "id": "job-test",
+                "idempotencyKey": key,
+                "pipeline": payload["pipeline"],
+                "input": payload["input"],
+                "status": "queued",
+                "maxAttempts": payload["maxAttempts"],
+                "artifacts": [],
+            }
+            self.state.jobs[job["id"]] = job
+            self.send_json(job, 202)
+            return
+        if self.path == "/api/v1/jobs/job-test/cancel":
+            job = self.state.jobs["job-test"]
+            job["status"] = "cancelled"
+            self.send_json(job)
+            return
+        self.send_json({"error": {"code": "not_found", "message": self.path}}, 404)
+
+
+class MahoujinCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
+        self.server.state = MockState()
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.old_token = os.environ.get("MAHOUJIN_API_TOKEN")
+        os.environ["MAHOUJIN_API_TOKEN"] = "test-token"
+        self.temp = tempfile.TemporaryDirectory(prefix=".test-", dir=Path(__file__).parent)
+        self.output = Path(self.temp.name) / "output"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.temp.cleanup()
+        if self.old_token is None:
+            os.environ.pop("MAHOUJIN_API_TOKEN", None)
+        else:
+            os.environ["MAHOUJIN_API_TOKEN"] = self.old_token
+
+    def run_cli(self, *arguments):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = mahoujin.main(["--server", self.url, *arguments])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_generate_waits_and_downloads(self) -> None:
+        code, stdout, _stderr = self.run_cli(
+            "generate", "--pipeline", "yue2-song", "--input-json", '{"style":"test","lyrics":"[Verse 1]\\n测试"}',
+            "--idempotency-key", "fixed-test-key", "--interval", "0.01", "--timeout", "2",
+            "--output-dir", str(self.output),
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(stdout)
+        self.assertEqual(result["job"]["status"], "succeeded")
+        self.assertEqual(self.server.state.last_key, "fixed-test-key")
+        self.assertEqual(self.server.state.submissions, 1)
+        self.assertEqual((self.output / "song.mp3").read_bytes(), b"mp3-data")
+        self.assertTrue(Path(result["files"][0]["path"]).is_file())
+
+    def test_failed_job_returns_nonzero_without_download(self) -> None:
+        code, stdout, _stderr = self.run_cli(
+            "generate", "--pipeline", "yue2-song", "--input-json", '{"fail":true}',
+            "--interval", "0.01", "--timeout", "2", "--output-dir", str(self.output),
+        )
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads(stdout)["job"]["status"], "failed")
+        self.assertFalse((self.output / "song.mp3").exists())
+
+    def test_download_does_not_overwrite_by_default(self) -> None:
+        self.test_generate_waits_and_downloads()
+        original = self.output / "song.mp3"
+        original.write_bytes(b"keep")
+        code, _stdout, stderr = self.run_cli("download", "job-test", "--output-dir", str(self.output))
+        self.assertEqual(code, 1)
+        self.assertIn("已存在", stderr)
+        self.assertEqual(original.read_bytes(), b"keep")
+
+    def test_external_artifact_url_is_rejected(self) -> None:
+        client = mahoujin.Mahoujin(self.url, "test-token")
+        with self.assertRaises(mahoujin.MahoujinError):
+            client.download_artifact(
+                {"name": "bad.mp3", "url": "https://example.com/steal-token"}, self.output / "bad.mp3"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

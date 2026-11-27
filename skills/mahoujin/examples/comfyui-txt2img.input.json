@@ -1,0 +1,8 @@
+{
+  "checkpoint": "替换为节点已安装的模型.safetensors",
+  "prompt": "a crystal clear magical circle, game concept art",
+  "negative": "low quality, blurry, watermark",
+  "width": 1024,
+  "height": 1024,
+  "seed": 9007199254740993
+}

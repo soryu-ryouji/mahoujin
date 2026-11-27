@@ -1,0 +1,14 @@
+{
+  "name": "yue2-song",
+  "kind": "audio",
+  "provider": "yue2",
+  "description": "YuE2 中文歌曲示例；需要 Server 已接入 YuE2 Provider 且节点支持此管线",
+  "config": {
+    "cot": "full",
+    "duration": 60,
+    "steps": 32,
+    "lm_batch_size": 1,
+    "synth_batch_size": 1,
+    "output_format": "mp3"
+  }
+}
