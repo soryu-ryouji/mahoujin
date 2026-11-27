@@ -27,8 +27,10 @@ import (
 )
 
 const (
-	defaultConfigName = "mahoujin-client.toml"
-	legacyConfigName  = "mahoujin-client.json"
+	defaultConfigName        = "mahoujin-client.toml"
+	legacyConfigName         = "mahoujin-client.json"
+	heartbeatStatusInterval  = 5 * time.Minute
+	heartbeatFailureReminder = 5 * time.Minute
 )
 
 type clientConfig struct {
@@ -299,6 +301,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	}
 	logger.Info("mahoujin-client 已启动", "server", options.ServerURL, "client_id", options.ClientID,
 		"host_id", options.HostID, "interval", options.Interval, "resources", len(options.Resources))
+	logger.Info("日志策略：心跳状态每 5 分钟汇总一次，异常只在变化或每 5 分钟提示")
 	for _, resource := range options.Resources {
 		pipelines := strings.Join(resource.Pipelines, ", ")
 		if pipelines == "" {
@@ -319,13 +322,16 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	defer ticker.Stop()
 	lastWarnings := ""
 	lastGPUError := ""
+	lastHeartbeatError := ""
+	var lastStatusLog time.Time
+	var lastFailureLog time.Time
 	for {
 		collectContext, cancel := context.WithTimeout(ctx, 5*time.Second)
 		gpus, gpuErr := metrics.CollectNVIDIA(collectContext, options.NvidiaSMI)
 		cancel()
 		if gpuErr != nil {
 			if gpuErr.Error() != lastGPUError {
-				logger.Warn("GPU 采集失败，本次心跳不上报 GPU", "error", gpuErr)
+				logger.Warn("GPU 采集失败，本次心跳不上报 GPU（持续失败只提示一次）", "error", gpuErr)
 				lastGPUError = gpuErr.Error()
 			}
 			gpus = []heartbeat.GPUMetrics{}
@@ -337,10 +343,25 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			GPUs: gpus, Resources: options.Resources,
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
+		now := time.Now()
 		if heartbeatErr != nil {
-			logger.Error("心跳上报失败", "error", heartbeatErr)
+			if heartbeatErr.Error() != lastHeartbeatError || now.Sub(lastFailureLog) >= heartbeatFailureReminder {
+				logger.Error("心跳上报失败（持续失败每 5 分钟提示一次）", "server", options.ServerURL,
+					"error", heartbeatErr, "retry", options.Interval)
+				lastHeartbeatError = heartbeatErr.Error()
+				lastFailureLog = now
+			}
+			lastStatusLog = time.Time{}
 		} else {
-			logger.Info("心跳上报成功", "gpus", len(gpus), "resources", len(options.Resources))
+			if lastHeartbeatError != "" {
+				logger.Info("心跳恢复", "server", options.ServerURL, "gpu", formatGPUStatus(gpus), "resources", len(options.Resources))
+				lastHeartbeatError = ""
+				lastFailureLog = time.Time{}
+				lastStatusLog = now
+			} else if lastStatusLog.IsZero() || now.Sub(lastStatusLog) >= heartbeatStatusInterval {
+				logger.Info("心跳正常", "gpu", formatGPUStatus(gpus), "resources", len(options.Resources))
+				lastStatusLog = now
+			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
 		}
 		if options.Once {
@@ -360,12 +381,49 @@ func logWarnings(logger *slog.Logger, warnings []string, previous string) string
 		return previous
 	}
 	for _, warning := range warnings {
-		logger.Warn("Server 资源提示", "warning", warning)
+		logger.Warn("Server 提示", "message", warning)
 	}
 	if len(warnings) == 0 && previous != "" {
-		logger.Info("Server 资源提示已清除")
+		logger.Info("Server 提示已清除")
 	}
 	return joined
+}
+
+func formatGPUStatus(gpus []heartbeat.GPUMetrics) string {
+	if len(gpus) == 0 {
+		return "未采集到 GPU"
+	}
+	parts := make([]string, 0, len(gpus))
+	for _, gpu := range gpus {
+		utilization := "—"
+		if gpu.Utilization != nil {
+			utilization = fmt.Sprintf("%.0f%%", *gpu.Utilization)
+		}
+		temperature := ""
+		if gpu.Temperature != nil {
+			temperature = fmt.Sprintf(" %.0f°C", *gpu.Temperature)
+		}
+		parts = append(parts, fmt.Sprintf("GPU %d %s %s/%s%s", gpu.Index, utilization,
+			formatBytes(gpu.MemoryUsed), formatBytes(gpu.MemoryTotal), temperature))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatBytes(value int64) string {
+	if value < 1024 {
+		return fmt.Sprintf("%d B", value)
+	}
+	units := []string{"KB", "MB", "GB", "TB"}
+	size := float64(value)
+	unit := "B"
+	for _, next := range units {
+		size /= 1024
+		unit = next
+		if size < 1024 {
+			break
+		}
+	}
+	return fmt.Sprintf("%.1f %s", size, unit)
 }
 
 func warnUnreachableAdvertise(logger *slog.Logger, options clientConfig) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mahoujin/client/internal/config"
+	"mahoujin/client/internal/heartbeat"
 )
 
 func TestParseClientConfig(t *testing.T) {
@@ -192,6 +193,24 @@ base_url = "http://127.0.0.1:8188"
 				t.Fatalf("legacy JSON error should mention TOML: %v", err)
 			}
 		})
+	}
+}
+
+func TestFormatGPUStatus(t *testing.T) {
+	utilization := 42.0
+	temperature := 60.0
+	got := formatGPUStatus([]heartbeat.GPUMetrics{{
+		Index: 0, Utilization: &utilization, MemoryUsed: 2 * 1024 * 1024 * 1024,
+		MemoryTotal: 8 * 1024 * 1024 * 1024, Temperature: &temperature,
+	}})
+	if got != "GPU 0 42% 2.0 GB/8.0 GB 60°C" {
+		t.Fatalf("formatGPUStatus() = %q", got)
+	}
+	if got := formatGPUStatus(nil); got != "未采集到 GPU" {
+		t.Fatalf("empty formatGPUStatus() = %q", got)
+	}
+	if got := formatBytes(1536); got != "1.5 KB" {
+		t.Fatalf("formatBytes(1536) = %q", got)
 	}
 }
 
