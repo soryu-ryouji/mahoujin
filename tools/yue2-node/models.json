@@ -28,7 +28,7 @@
       "role": "companion",
       "bytes": 140560592,
       "sha256": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e",
-      "url": "https://huggingface.co/Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4/resolve/e2e63d859f3af879baf1b4d49ef22d1eede9de5/nar_lora_joint_v9.safetensors"
+      "url": "https://huggingface.co/Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4/resolve/e2e63d859f3af879baf1b4d4e9f22d1eeda6fde5/nar_lora_joint_v9.safetensors"
     },
     {
       "name": "SheetSage2-Q8_0.gguf",

@@ -5,6 +5,16 @@ param(
 
     [string]$OutputDirectory,
 
+    # 已下载模型的缓存目录；缺省时只用 Studio 的 data\models\yue2-cpp，再下载。
+    [string]$ModelDirectory,
+
+    # 包含 cublas64_13.dll、cublasLt64_13.dll、cudart64_13.dll 的目录。
+    # Studio 本身不带这些 DLL；缺省时尝试 CUDA_PATH 与已安装的 CUDA 13 Toolkit。
+    [string]$CudaRuntimeDirectory,
+
+    # Hugging Face 镜像根地址，例如 https://hf-mirror.com；只影响缺失模型的下载。
+    [string]$HuggingFaceMirror,
+
     [switch]$NoZip
 )
 
@@ -47,11 +57,53 @@ function Receive-Model {
     }
     $partial = $Destination + '.part'
     Write-Host "下载 $(Split-Path -Leaf $Destination)"
-    & $curl.Source --fail --location --retry 3 --retry-delay 5 --continue-at - --output $partial $Url
+    & $curl.Source --fail --location --retry 5 --retry-delay 10 --retry-all-errors --continue-at - --output $partial $Url
     if ($LASTEXITCODE -ne 0) {
         throw "模型下载失败：$Url；已保留 $partial，可重新运行继续下载"
     }
     Move-Item -LiteralPath $partial -Destination $Destination
+}
+
+function Resolve-CudaRuntime {
+    param([string]$Hint)
+
+    $names = @('cublas64_13.dll', 'cublasLt64_13.dll', 'cudart64_13.dll')
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($Hint)) {
+        $candidates += (Resolve-AbsolutePath $Hint)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:CUDA_PATH)) {
+        $candidates += (Join-Path $env:CUDA_PATH 'bin')
+    }
+    $toolkitRoot = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA'
+    if (Test-Path -LiteralPath $toolkitRoot) {
+        Get-ChildItem -LiteralPath $toolkitRoot -Directory |
+            Sort-Object Name -Descending |
+            ForEach-Object { $candidates += (Join-Path $_.FullName 'bin') }
+    }
+    foreach ($candidate in $candidates) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Container)) {
+            continue
+        }
+        $missing = @($names | Where-Object { -not (Test-Path -LiteralPath (Join-Path $candidate $_) -PathType Leaf) })
+        if ($missing.Count -eq 0) {
+            return $candidate
+        }
+    }
+    throw "缺少 CUDA 13 运行库（$($names -join '、')）。请用 -CudaRuntimeDirectory 指定包含这些 DLL 的目录（例如 ComfyUI 的 python_embeded\Lib\site-packages\torch\lib），或安装 CUDA 13 Toolkit。"
+}
+
+function ConvertTo-MirrorUrl {
+    param([string]$Url, [string]$Mirror)
+
+    if ([string]::IsNullOrWhiteSpace($Mirror)) {
+        return $Url
+    }
+    $trimmed = $Mirror.TrimEnd('/')
+    if ($Url -notmatch '^https://huggingface\.co/(.+)$') {
+        return $Url
+    }
+    return $trimmed + '/' + $Matches[1]
 }
 
 if (-not [Environment]::Is64BitOperatingSystem -or $env:OS -ne 'Windows_NT') {
@@ -117,6 +169,17 @@ foreach ($file in $runtimeFiles) {
     Copy-Item -LiteralPath $file.FullName -Destination $destination
 }
 
+# Studio 的 resources\yue2-cpp 不含 cuBLAS/cudart；目标机也不要求安装 CUDA Toolkit。
+$cudaNames = @('cublas64_13.dll', 'cublasLt64_13.dll', 'cudart64_13.dll')
+$cudaMissing = @($cudaNames | Where-Object { -not (Test-Path -LiteralPath (Join-Path $runtimeDestination $_) -PathType Leaf) })
+if ($cudaMissing.Count -gt 0) {
+    $cudaSource = Resolve-CudaRuntime -Hint $CudaRuntimeDirectory
+    Write-Host "复制 CUDA 13 运行库：$cudaSource"
+    foreach ($name in $cudaNames) {
+        Copy-Item -LiteralPath (Join-Path $cudaSource $name) -Destination (Join-Path $runtimeDestination $name) -Force
+    }
+}
+
 $requiredRuntime = @(
     'yue-server.exe',
     'ggml.dll',
@@ -125,6 +188,7 @@ $requiredRuntime = @(
     'cuda13\ggml-cuda.dll',
     'cublas64_13.dll',
     'cublasLt64_13.dll',
+    'cudart64_13.dll',
     'msvcp140.dll',
     'vcruntime140.dll',
     'vcomp140.dll'
@@ -141,16 +205,29 @@ New-Item -ItemType Directory -Path (Join-Path $output 'adapters') -Force | Out-N
 New-Item -ItemType Directory -Path (Join-Path $output 'logs') -Force | Out-Null
 
 $modelHashes = @{}
+$modelSources = @()
+if (-not [string]::IsNullOrWhiteSpace($ModelDirectory)) {
+    $modelSources += (Resolve-AbsolutePath $ModelDirectory)
+}
+$modelSources += $modelSource
 foreach ($definition in $assets.models) {
-    $source = Join-Path $modelSource $definition.name
+    $source = $null
+    foreach ($directory in $modelSources) {
+        $candidate = Join-Path $directory $definition.name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $source = $candidate
+            break
+        }
+    }
     $destination = Join-Path $modelDestination $definition.name
-    if (Test-Path -LiteralPath $source -PathType Leaf) {
+    if ($source) {
         Write-Host "复用本机模型：$($definition.name)"
         Copy-Item -LiteralPath $source -Destination $destination
     }
     else {
         Write-Host "本机没有 $($definition.name)，将从固定来源下载"
-        Receive-Model -Url $definition.url -Destination $destination
+        $url = ConvertTo-MirrorUrl -Url $definition.url -Mirror $HuggingFaceMirror
+        Receive-Model -Url $url -Destination $destination
     }
     $modelHashes[$definition.name] = Assert-Model -Path $destination -Definition $definition
 }

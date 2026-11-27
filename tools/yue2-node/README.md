@@ -10,16 +10,38 @@
 - 包含 VAE、decoder companion、SheetSage2 和 MERT。
 - 不包含 Studio 桌面程序、曲库、用户数据或真实 token。
 
+## 首次获取运行库与模型
+
+发布页：<https://github.com/timoncool/YuE2-Studio/releases>。下载 `YuE2.Studio_5.0.0_x64-setup.exe` 或 portable ZIP。运行库在安装包的 `resources\yue2-cpp`，不安装 Studio 也可以直接用 7-Zip 提取：
+
+```powershell
+7z x 'C:\Users\ryouji\Downloads\YuE2.Studio_5.0.0_x64-setup.exe' `
+  '-oD:\Tools\YuE2 Studio' 'resources\yue2-cpp\*' -y
+Get-Content 'D:\Tools\YuE2 Studio\resources\yue2-cpp\runtime.json'
+```
+
+`runtime.json` 的 `commit` 必须与 `models.json` 的 `engine.commit` 一致。
+
+Studio 不自带 cuBLAS/cudart。打包脚本从 `-CudaRuntimeDirectory`、`CUDA_PATH\bin` 或已安装的 CUDA 13 Toolkit 中补齐这三个 DLL；只装了 ComfyUI 的机器可以指向 PyTorch 自带的 CUDA 库：
+
+```powershell
+'D:\Tools\ComfyUI\python_embeded\Lib\site-packages\torch\lib'
+```
+
+模型共五个，URL、字节数和 SHA-256 固定在 `models.json`。可以提前下载到缓存目录（支持 `.part` 续传），打包时用 `-ModelDirectory` 复用；缺文件时脚本按 `models.json` 下载，网络不通 Hugging Face 时加 `-HuggingFaceMirror 'https://hf-mirror.com'`。
+
 ## 制作
 
 在仓库根目录运行：
 
 ```powershell
 .\tools\yue2-node\package.ps1 `
-  -StudioRoot 'F:\Tools\YuE2 Studio'
+  -StudioRoot 'F:\Tools\YuE2 Studio' `
+  -ModelDirectory 'D:\Tools\yue2-models' `
+  -CudaRuntimeDirectory 'D:\Tools\ComfyUI\python_embeded\Lib\site-packages\torch\lib'
 ```
 
-默认输出：
+只使用 Studio 内置模型目录时省略 `-ModelDirectory`；CUDA 库在 `CUDA_PATH` 或 CUDA 13 Toolkit 里时省略 `-CudaRuntimeDirectory`。默认输出：
 
 ```text
 release/yue2-node-windows-x64-cuda13-full/
@@ -39,13 +61,14 @@ release/yue2-node-windows-x64-cuda13-full.zip.sha256
 
 ## 素材获取规则
 
-1. 优先从 `<StudioRoot>\data\models\yue2-cpp` 复制。
-2. 本机缺少某个模型时，从 `models.json` 固定的 Hugging Face URL 下载。
-3. 下载使用 curl，保留 `.part` 文件供重试续传。
-4. 每个模型都必须匹配清单中的字节数和 SHA-256，否则停止打包。
-5. 最终 `manifest.json` 还记录所有运行库、脚本和 client 的哈希。
+1. 优先从 `-ModelDirectory` 指定的缓存目录复制。
+2. 其次从 `<StudioRoot>\data\models\yue2-cpp` 复制。
+3. 本机缺少某个模型时，从 `models.json` 固定的 Hugging Face URL 下载；`-HuggingFaceMirror` 可以把域名换成镜像。
+4. 下载使用 curl，保留 `.part` 文件供重试续传。
+5. 每个模型都必须匹配清单中的字节数和 SHA-256，否则停止打包。
+6. 最终 `manifest.json` 还记录所有运行库、脚本和 client 的哈希。
 
-制作机需要 Go 和 curl；目标机不需要。首次制作至少准备约 12 GiB 磁盘余量，用于目录和 ZIP。模型体积较大，建议制作一次后通过局域网分发。
+制作机需要 Go 和 curl；从安装包提取运行库时需要 7-Zip，已安装 Studio 时不需要。目标机不需要任何构建工具。首次制作至少准备约 16 GiB 磁盘余量（模型缓存、目录和 ZIP），模型体积较大，建议制作一次后通过局域网分发。
 
 ## 验证与发布
 
