@@ -1,0 +1,29 @@
+{
+  "CheckpointLoaderSimple": {
+    "input": {
+      "required": {
+        "ckpt_name": [["model.safetensors"]]
+      }
+    }
+  },
+  "KSampler": {
+    "input": {
+      "required": {
+        "model": ["MODEL"],
+        "seed": ["INT"],
+        "steps": ["INT"],
+        "cfg": ["FLOAT"],
+        "sampler_name": [["euler"]],
+        "scheduler": [["normal"]],
+        "denoise": ["FLOAT"]
+      }
+    }
+  },
+  "TextNode": {
+    "input": {
+      "required": {
+        "text": ["STRING"]
+      }
+    }
+  }
+}

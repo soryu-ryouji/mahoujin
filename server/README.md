@@ -146,6 +146,23 @@ curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/discover' `
 
 只有 **API Format** workflow 会自动导入。页面保存的 UI Format 会标记为 `unsupported`，需要在 ComfyUI 页面通过“导出 API Format”获得可执行 JSON。导入配置记录来源节点和路径；再次发现会更新同一来源的管线，不覆盖手工管线，也不会因远端文件消失而删除管线。
 
+### UI Format 转换预览
+
+Server 不会在发现阶段自动把 UI Format 变成可调度管线，避免对复杂 workflow 误转换。需要转换时使用预览工具：
+
+```powershell
+cd server
+go run ./cmd/workflow-convert `
+  --input .\ui-workflow.json `
+  --comfy-url http://127.0.0.1:8188 `
+  --output .\api-workflow.json
+```
+
+- 工具读取 ComfyUI 的 `/object_info` 过滤前端专用字段，支持 `widgets_values_named`、`Reroute` 和 `PrimitiveNode`。
+- `mute`/`bypass` 节点会直接报错，不会生成可能错误的执行图。
+- `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
+- 转换结果确认无误后，保存到 ComfyUI 的 `user/default/workflows/`，下次发现会作为 API Format 自动导入。
+
 自动导入的管线沿用现有模板规则：workflow 中的 `{{name}}` 字符串会从任务 input 的同名字段取值；没有占位符的 workflow 可以用空 input 直接运行。自动发现负责“有哪些管线”，具体输入契约仍由 workflow 里的占位符决定，也可以在管线页编辑 config 补充。
 
 发现成功后，server 会把本次可执行的管线写入该资源的 `discoveredPipelines` 并自动参与调度，不需要再改 client 配置。自动发现未启用时仍保持旧行为：只导入管线，`discoveredPipelines` 不参与调度，需要在 `pipelines` 中显式声明或设置 `autoPipelines: true`。
