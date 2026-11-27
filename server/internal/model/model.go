@@ -193,6 +193,7 @@ type ClientMonitor struct {
 	ClientID   string           `json:"clientId"`
 	HostID     string           `json:"hostId"`
 	AgentURL   string           `json:"agentUrl"`
+	PeerIP     string           `json:"peerIp"`
 	ReceivedAt time.Time        `json:"receivedAt"`
 	Stale      bool             `json:"stale"`
 	System     *SystemMetrics   `json:"system"`
@@ -222,6 +223,7 @@ type ClientView struct {
 	ClientID      string                 `json:"clientId"`
 	HostID        string                 `json:"hostId"`
 	AgentURL      string                 `json:"agentUrl"`
+	PeerIP        string                 `json:"peerIp"`
 	Online        bool                   `json:"online"`
 	Stale         bool                   `json:"stale"`
 	LastHeartbeat *time.Time             `json:"lastHeartbeat"`

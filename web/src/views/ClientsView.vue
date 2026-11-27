@@ -91,6 +91,10 @@ function clientTitle(client: ClientInfo): string {
 }
 
 function clientAddress(client: ClientInfo): string {
+  const peer = (client.peerIp || '').trim()
+  if (peer) {
+    return peer
+  }
   const raw = (client.agentUrl || '').trim()
   if (!raw) {
     return 'IP 未上报'

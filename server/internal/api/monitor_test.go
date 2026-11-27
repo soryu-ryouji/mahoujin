@@ -172,7 +172,7 @@ func TestClientHeartbeatDisabled(t *testing.T) {
 
 func TestClientMonitorMarksStaleSnapshots(t *testing.T) {
 	monitor := newClientMonitor()
-	monitor.record(model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", GPUs: []model.GPUMetrics{}}, time.Now().Add(-time.Minute))
+	monitor.record(model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", GPUs: []model.GPUMetrics{}}, time.Now().Add(-time.Minute), "10.0.0.9")
 	snapshot := monitor.snapshot("client-a", time.Now())
 	if snapshot == nil || !snapshot.Stale {
 		t.Fatalf("snapshot = %#v", snapshot)
@@ -226,11 +226,11 @@ func TestSummaryCountsClientsOnlineAndRecentlyDisconnected(t *testing.T) {
 	}
 	defer storage.Close()
 	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
-	application.monitor.record(model.ClientHeartbeat{ClientID: "client-online", HostID: "host-a"}, time.Now())
+	application.monitor.record(model.ClientHeartbeat{ClientID: "client-online", HostID: "host-a"}, time.Now(), "10.0.0.8")
 	application.monitor.record(model.ClientHeartbeat{
 		ClientID: "client-stale", HostID: "host-b",
 		Resources: []model.ClientResource{{ID: "comfyui", Provider: model.ProviderComfyUI, BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true}},
-	}, time.Now().Add(-time.Minute))
+	}, time.Now().Add(-time.Minute), "10.0.0.9")
 
 	var clients struct {
 		Items []model.ClientView `json:"items"`
@@ -239,14 +239,21 @@ func TestSummaryCountsClientsOnlineAndRecentlyDisconnected(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stale *model.ClientView
+	onlinePeer := ""
 	for index := range clients.Items {
 		if clients.Items[index].ClientID == "client-stale" {
 			stale = &clients.Items[index]
+		}
+		if clients.Items[index].ClientID == "client-online" {
+			onlinePeer = clients.Items[index].PeerIP
 		}
 	}
 	if len(clients.Items) != 2 || stale == nil || stale.Online || len(stale.Resources) != 1 ||
 		stale.Resources[0].Health != model.HealthOffline || stale.ResourceCount != 1 || stale.PipelineCount != 1 {
 		t.Fatalf("stale client view = %#v", clients.Items)
+	}
+	if onlinePeer != "10.0.0.8" {
+		t.Fatalf("online client peerIp = %q", onlinePeer)
 	}
 
 	var summary model.Summary

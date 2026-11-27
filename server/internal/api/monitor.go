@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -62,9 +63,9 @@ func cloneSystem(system *model.SystemMetrics) *model.SystemMetrics {
 	return &copied
 }
 
-func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time) model.ClientMonitor {
+func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time, peerIP string) model.ClientMonitor {
 	monitor := model.ClientMonitor{
-		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, AgentURL: heartbeat.AgentURL,
+		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, AgentURL: heartbeat.AgentURL, PeerIP: peerIP,
 		ReceivedAt: receivedAt.UTC(), System: cloneSystem(heartbeat.System), GPUs: cloneGPUs(heartbeat.GPUs),
 		Resources: cloneResources(heartbeat.Resources),
 	}
@@ -72,6 +73,16 @@ func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.
 	m.clients[heartbeat.ClientID] = monitor
 	m.mu.Unlock()
 	return monitor
+}
+
+// peerAddress 是 TCP 对端的 IP。Server 直接监听时它就是 client 的真实来源地址；
+// 放在 Server 前面的反向代理会改变这个值，此时应看 client 上报的 agent 地址。
+func peerAddress(request *http.Request) string {
+	host, _, err := net.SplitHostPort(request.RemoteAddr)
+	if err != nil {
+		return request.RemoteAddr
+	}
+	return host
 }
 
 func snapshotMonitor(monitor model.ClientMonitor, now time.Time) model.ClientMonitor {
@@ -181,7 +192,7 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	nodes = a.ensureYuE2Pipelines(request.Context(), nodes)
-	monitor := a.monitor.record(heartbeat, receivedAt)
+	monitor := a.monitor.record(heartbeat, receivedAt, peerAddress(request))
 	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"monitor": monitor, "resources": nodes, "warnings": a.resourceWarnings(request.Context(), nodes),

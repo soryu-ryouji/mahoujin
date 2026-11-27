@@ -120,6 +120,7 @@ export interface ClientInfo {
   clientId: string
   hostId: string
   agentUrl: string
+  peerIp: string
   online: boolean
   stale: boolean
   lastHeartbeat: string | null
