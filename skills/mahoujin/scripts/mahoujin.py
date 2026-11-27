@@ -140,8 +140,11 @@ class Mahoujin:
         payload = {"pipeline": pipeline, "input": input_object, "maxAttempts": max_attempts}
         return self.request("POST", "/api/v1/jobs", payload, key)
 
-    def get_job(self, job_id: str) -> dict[str, Any]:
-        return self.request("GET", "/api/v1/jobs/" + quote(job_id, safe=""))
+    def get_job(self, job_id: str, wait_seconds: int = 0) -> dict[str, Any]:
+        path = "/api/v1/jobs/" + quote(job_id, safe="")
+        if wait_seconds > 0:
+            path += "?" + urlencode({"wait": int(wait_seconds)})
+        return self.request("GET", path)
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
         return self.request("POST", "/api/v1/jobs/" + quote(job_id, safe="") + "/cancel")
@@ -206,19 +209,30 @@ def wait_for_job(
 ) -> dict[str, Any]:
     started = time.monotonic()
     previous = None
+    wait_seconds = max(1, min(5, int(round(interval)))) if interval >= 1 else 1
     while True:
-        job = client.get_job(job_id)
+        remaining = timeout - (time.monotonic() - started)
+        if remaining <= 0:
+            raise MahoujinError(
+                f"等待任务 {job_id} 超时；这不代表远端失败或已取消。请稍后查询，不要重复提交"
+            )
+        call_started = time.monotonic()
+        job = client.get_job(job_id, wait_seconds=min(wait_seconds, max(1, int(remaining))))
         status = job.get("status", "")
         if status != previous:
             print(f"任务 {job_id}：{status}", file=sys.stderr)
             previous = status
         if status in TERMINAL_STATES:
             return job
-        if time.monotonic() - started >= timeout:
+        elapsed = time.monotonic() - started
+        if elapsed >= timeout:
             raise MahoujinError(
                 f"等待任务 {job_id} 超时；这不代表远端失败或已取消。请稍后查询，不要重复提交"
             )
-        time.sleep(min(interval, max(0.1, timeout - (time.monotonic() - started))))
+        # 服务端支持长轮询时这次请求已经等了 wait_seconds；旧服务端会立即返回，
+        # 这时退化为按 interval 轮询，避免空转。
+        if time.monotonic() - call_started < 0.5:
+            time.sleep(min(interval, max(0.1, timeout - elapsed)))
 
 
 def download_job(

@@ -39,6 +39,11 @@ const (
 	JobCancelled JobStatus = "cancelled"
 )
 
+// Terminal 表示任务已结束，状态不会再变化。
+func (s JobStatus) Terminal() bool {
+	return s == JobSucceeded || s == JobFailed || s == JobCancelled
+}
+
 // Node is a generation resource reported by a mahoujin-client. BaseURL points
 // at the client agent proxy; LocalURL is the address the client itself uses.
 type Node struct {

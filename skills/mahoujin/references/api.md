@@ -24,7 +24,7 @@ Authorization: Bearer <MAHOUJIN_API_TOKEN>
 | `DELETE /api/v1/pipelines/{name}` | 删除未被节点或历史任务引用的管线 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
 | `GET /api/v1/jobs?status=queued&limit=100` | 任务列表，limit 为 1～500 |
-| `GET /api/v1/jobs/{id}` | 任务详情和产物 |
+| `GET /api/v1/jobs/{id}` | 任务详情和产物；加 `?wait=<秒>` 可等待终态 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
 | `GET /api/v1/artifacts/{id}/content` | 下载已集中保存的产物，支持 Range |
 | `POST /api/v1/files` | 上传参考图等任务输入文件，返回 `file:<id>` |
@@ -92,9 +92,17 @@ curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
 
 ## 等待与下载
 
-每 3～5 秒或更低频率查询 `GET /api/v1/jobs/{id}`。终态为 `succeeded`、`failed`、`cancelled`。不要将持续很久当作失败，也不要在超时后重复提交。
+提交是异步的：`POST /api/v1/jobs` 立即返回 `202`，任务在中心队列里按主机排队，不会占用调用方连接。等待用长轮询：
 
-成功任务的 `artifacts[]` 包含：
+```bash
+# 阻塞到终态，或最多等 30 秒后返回当前状态；上限 60 秒
+curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
+  "$MAHOUJIN_URL/api/v1/jobs/$JOB_ID?wait=30"
+```
+
+返回仍是普通任务对象，`status` 为 `succeeded`、`failed`、`cancelled` 时说明已经结束；拿不到终态就再调一次，不要重复提交同一个任务。Skill 脚本的 `wait` / `generate` 已经封装这个循环，手写 HTTP 时才需要自己轮。
+
+终态之外不要当成失败，也不要因为等待超时就重新提交。成功任务的 `artifacts[]` 包含：
 
 ```json
 {

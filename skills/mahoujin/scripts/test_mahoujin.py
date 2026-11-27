@@ -27,6 +27,7 @@ class MockState:
         self.polls = 0
         self.submissions = 0
         self.last_key = ""
+        self.last_wait = ""
 
 
 class MockHandler(BaseHTTPRequestHandler):
@@ -54,16 +55,19 @@ class MockHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self.authorized():
             return
-        if self.path == "/api/v1/summary":
+        path = self.path.split("?", 1)[0]
+        if "wait=" in self.path:
+            self.state.last_wait = self.path.split("wait=", 1)[1]
+        if path == "/api/v1/summary":
             self.send_json({"nodes": {"total": 1}, "jobs": {"queued": 0}})
             return
-        if self.path == "/api/v1/pipelines":
+        if path == "/api/v1/pipelines":
             self.send_json({"items": [{"name": "yue2-song", "kind": "audio", "provider": "yue2"}]})
             return
-        if self.path == "/api/v1/nodes":
+        if path == "/api/v1/nodes":
             self.send_json({"items": [{"id": "node-a", "pipelines": ["yue2-song"], "health": "online"}]})
             return
-        if self.path == "/api/v1/artifacts/artifact-a/content":
+        if path == "/api/v1/artifacts/artifact-a/content":
             body = b"mp3-data"
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
@@ -71,8 +75,8 @@ class MockHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path.startswith("/api/v1/jobs/"):
-            job_id = self.path.rsplit("/", 1)[-1]
+        if path.startswith("/api/v1/jobs/"):
+            job_id = path.rsplit("/", 1)[-1]
             job = self.state.jobs.get(job_id)
             if not job:
                 self.send_json({"error": {"code": "not_found", "message": "missing"}}, 404)
@@ -95,7 +99,7 @@ class MockHandler(BaseHTTPRequestHandler):
                 job["status"] = "running"
             self.send_json(job)
             return
-        self.send_json({"error": {"code": "not_found", "message": self.path}}, 404)
+        self.send_json({"error": {"code": "not_found", "message": path}}, 404)
 
     def do_POST(self) -> None:
         if not self.authorized():
@@ -127,7 +131,7 @@ class MockHandler(BaseHTTPRequestHandler):
             job["status"] = "cancelled"
             self.send_json(job)
             return
-        self.send_json({"error": {"code": "not_found", "message": self.path}}, 404)
+        self.send_json({"error": {"code": "not_found", "message": path}}, 404)
 
 
 class MahoujinCliTest(unittest.TestCase):
@@ -172,6 +176,7 @@ class MahoujinCliTest(unittest.TestCase):
         self.assertEqual(self.server.state.submissions, 1)
         self.assertEqual((self.output / "song.mp3").read_bytes(), b"mp3-data")
         self.assertTrue(Path(result["files"][0]["path"]).is_file())
+        self.assertNotEqual(self.server.state.last_wait, "")
 
     def test_failed_job_returns_nonzero_without_download(self) -> None:
         code, stdout, _stderr = self.run_cli(

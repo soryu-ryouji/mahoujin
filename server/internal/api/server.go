@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -432,7 +434,56 @@ func (a *API) handleGetJob(writer http.ResponseWriter, request *http.Request) {
 		a.handleError(writer, err)
 		return
 	}
+	wait, err := parseJobWait(request.URL.Query().Get("wait"))
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "validation", err.Error())
+		return
+	}
+	if wait > 0 && !job.Status.Terminal() {
+		job = a.waitForJob(request.Context(), job, wait)
+	}
 	writeJSON(writer, http.StatusOK, job)
+}
+
+// maxJobWait 上限 60 秒，避免长连接被中间设备掐断或占满 goroutine。
+const maxJobWait = 60 * time.Second
+
+func parseJobWait(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, nil
+	}
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 0 {
+		return 0, fmt.Errorf("wait 必须是非负整数秒")
+	}
+	wait := time.Duration(seconds) * time.Second
+	if wait > maxJobWait {
+		wait = maxJobWait
+	}
+	return wait, nil
+}
+
+// waitForJob 长轮询：任务进入终态或等到 deadline 就返回，由调用方决定是否再问。
+func (a *API) waitForJob(ctx context.Context, job model.Job, wait time.Duration) model.Job {
+	deadline := time.Now().Add(wait)
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return job
+		case <-ticker.C:
+			current, err := a.store.GetJob(ctx, job.ID)
+			if err != nil {
+				return job
+			}
+			job = current
+			if job.Status.Terminal() || !time.Now().Before(deadline) {
+				return job
+			}
+		}
+	}
 }
 
 func (a *API) handleCancelJob(writer http.ResponseWriter, request *http.Request) {

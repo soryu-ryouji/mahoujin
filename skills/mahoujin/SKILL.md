@@ -73,7 +73,7 @@ python scripts/mahoujin.py generate \
 3. **选择已存在的管线**：不要编造管线名称。找不到时报告缺少的管线；只有用户明确要求管理管线时才创建或修改。
 4. **准备 input**：根据 [ComfyUI 输入规则](references/comfyui.md) 或 [YuE2 输入规则](references/yue2.md) 编写 JSON 对象。保留用户指定的语言、人声、风格、尺寸、seed 等限制。
 5. **提交一次**：默认 `maxAttempts = 1`。新任务使用新幂等键；网络重试必须沿用原键。
-6. **等待结果**：优先用脚本等待，不高频轮询。脚本超时只代表本地等待超时，不代表远端失败或已取消。
+6. **等待结果**：提交后用脚本的 `wait` 或 `generate` 阻塞等待，脚本内部走服务端长轮询（`GET /api/v1/jobs/{id}?wait=5`）。不要自己写循环反复调 `get`——那会逐条消耗上下文，而且没有服务端队列等待这回事。脚本超时只代表本地等待超时，不代表远端失败或已取消。
 7. **下载并汇报**：成功后保存所有产物，返回实际文件路径、任务 ID、节点和错误信息。失败时不要声称生成了文件。
 
 ## 分步操作
@@ -99,6 +99,8 @@ python scripts/mahoujin.py cancel <job-id>
 ```
 
 `submit` 可用 `--idempotency-key` 指定原键。网络结果不确定时，使用该键重试或先查询任务列表，不要创建新键重复生成。
+
+`wait` 会阻塞到终态或 `--timeout`（默认 1800 秒）；它自己轮询，不需要 AI 反复调 `get`。`generate` = `submit` + `wait` + `download`，一次调用拿到全部产物。手写 HTTP 时用 `GET /api/v1/jobs/{id}?wait=30` 让 Server 挂起等待（最长 60 秒）。
 
 ## 任务状态
 
