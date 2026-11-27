@@ -7,6 +7,7 @@ import ErrorState from '../components/ErrorState.vue'
 import HostUnblockControl from '../components/HostUnblockControl.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import UsageBar from '../components/UsageBar.vue'
 import { useClientsStore } from '../stores/clients'
 import { useJobsStore } from '../stores/jobs'
 import { useNodesStore } from '../stores/nodes'
@@ -194,7 +195,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
                 <span>{{ gpuMemory(client.gpus) }}</span>
                 <strong>{{ gpuUtilizationLabel(client.gpus) }}</strong>
               </div>
-              <div class="progress"><span class="progress__bar" :style="{ width: `${gpuUtilization(client.gpus) ?? 0}%` }" /></div>
+              <UsageBar :value="gpuUtilization(client.gpus)" :title="`GPU 平均利用率 ${gpuUtilizationLabel(client.gpus)}`" />
             </div>
             <StatusBadge :status="client.online ? 'online' : 'offline'" :label="client.online ? '在线' : '离线'" />
           </RouterLink>

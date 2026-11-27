@@ -24,6 +24,7 @@
   --red-soft: #fdf0f1;
   --amber: #a16207;
   --amber-soft: #fdf6e7;
+  --amber-strong: #d97706;
   --blue: #2563eb;
   --blue-soft: #eef3ff;
   --radius: 10px;
@@ -279,6 +280,10 @@ svg { flex: 0 0 auto; }
 .client-gpu__value { color: var(--text); font-size: 11px; font-weight: 600; }
 .client-gpu__memory { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; }
 .client-gpu .progress { margin-bottom: 0; }
+.client-meter-list { display: flex; flex-direction: column; gap: 10px; }
+.client-meter { display: flex; flex-direction: column; gap: 4px; }
+.client-meter__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; }
+.client-meter__head strong { color: var(--text); font-size: 11px; font-weight: 600; }
 .client-resource-list { display: flex; flex-direction: column; gap: 9px; }
 .client-resource { padding: 9px 10px; border: 1px solid var(--border-soft); border-radius: 7px; background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
 .client-resource__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -458,6 +463,13 @@ svg { flex: 0 0 auto; }
 .memory-line strong { color: var(--text-2); font-size: 10px; }
 .progress { height: 4px; margin-bottom: 6px; overflow: hidden; border-radius: 4px; background: var(--surface-3); }
 .progress__bar { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+/* 占用率进度条：正常为绿，超过 60% 转黄，超过 85% 转红。 */
+.usage-bar { height: 6px; margin-bottom: 0; background: var(--border); }
+.usage-bar .progress__bar { transition: width .25s ease, background-color .25s ease; }
+.usage-bar--ok .progress__bar { background: var(--green); }
+.usage-bar--warn .progress__bar { background: var(--amber-strong); }
+.usage-bar--hot .progress__bar { background: var(--red); }
+.usage-bar--unknown { background: repeating-linear-gradient(90deg, var(--surface-3) 0 4px, var(--surface-2) 4px 8px); }
 .environment-line { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--muted); font-size: 10px; }
 .detail-pipelines .tag { max-width: 100%; font-size: 10px; }
 .model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }

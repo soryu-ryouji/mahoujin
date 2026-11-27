@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Cpu, Layers, MonitorSmartphone, RefreshCw, Search, TriangleAlert } from 'lucide-vue-next'
+import { Cpu, Gauge, Layers, MonitorSmartphone, RefreshCw, Search, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import UsageBar from '../components/UsageBar.vue'
 import { useClientsStore } from '../stores/clients'
-import type { ClientInfo, ClientResourceStatus, GPUMetrics, NodeHealth, Provider } from '../types'
+import type { ClientInfo, ClientResourceStatus, GPUMetrics, NodeHealth, Provider, SystemMetrics } from '../types'
 import { formatBytes, formatDate, providerLabels } from '../utils/format'
 
 type ResourceBadge = 'busy' | 'disabled' | 'blocked' | NodeHealth
@@ -52,6 +53,19 @@ function averageUtilization(gpus: GPUMetrics[]): number | null {
 function utilizationLabel(gpus: GPUMetrics[]): string {
   const value = averageUtilization(gpus)
   return value === null ? '—' : `${Math.round(value)}%`
+}
+
+function percentLabel(value: number | null): string {
+  return value === null ? '—' : `${Math.round(value)}%`
+}
+
+function gpuMemoryPercent(gpu: GPUMetrics): number {
+  return usagePercent(gpu.memoryUsed, gpu.memoryTotal)
+}
+
+function systemMemoryPercent(system: SystemMetrics | null): number | null {
+  if (!system || system.memoryTotal <= 0) return null
+  return usagePercent(system.memoryUsed, system.memoryTotal)
 }
 
 function memoryLabel(gpus: GPUMetrics[]): string {
@@ -159,18 +173,44 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
                   <div class="client-gpu__head">
                     <strong>GPU {{ gpu.index }}</strong>
                     <span class="client-gpu__name" :title="gpu.name">{{ gpu.name }}</span>
-                    <span class="client-gpu__value">{{ gpu.utilization === null ? '—' : `${gpu.utilization}%` }}</span>
+                    <span class="client-gpu__value">{{ percentLabel(gpu.utilization) }}</span>
                   </div>
-                  <div class="progress" :title="`核心利用率 ${gpu.utilization ?? '未知'}`">
-                    <span class="progress__bar" :style="{ width: `${gpu.utilization ?? 0}%` }" />
-                  </div>
+                  <UsageBar :value="gpu.utilization" :title="`核心利用率 ${percentLabel(gpu.utilization)}`" />
                   <div class="client-gpu__memory">
                     <span>显存 {{ formatBytes(gpu.memoryUsed) }} / {{ formatBytes(gpu.memoryTotal) }}</span>
-                    <span>{{ usagePercent(gpu.memoryUsed, gpu.memoryTotal).toFixed(0) }}%<template v-if="gpu.temperature !== null"> · {{ gpu.temperature }}°C</template></span>
+                    <span>{{ gpuMemoryPercent(gpu).toFixed(0) }}%<template v-if="gpu.temperature !== null"> · {{ gpu.temperature }}°C</template></span>
                   </div>
+                  <UsageBar
+                    :value="gpuMemoryPercent(gpu)"
+                    :title="`显存占用 ${gpuMemoryPercent(gpu).toFixed(0)}%（${formatBytes(gpu.memoryUsed)} / ${formatBytes(gpu.memoryTotal)}）`"
+                  />
                 </div>
               </div>
               <p v-else class="client-block__empty"><TriangleAlert :size="13" />未收到 GPU 数据，client 未安装 nvidia-smi 或没有 NVIDIA GPU。</p>
+            </section>
+
+            <section class="client-block">
+              <div class="client-block__title">
+                <span><Gauge :size="13" />主机占用</span>
+                <span v-if="client.system">内存 {{ formatBytes(client.system.memoryUsed) }} / {{ formatBytes(client.system.memoryTotal) }}</span>
+              </div>
+              <div v-if="client.system" class="client-meter-list">
+                <div class="client-meter">
+                  <div class="client-meter__head">
+                    <span>CPU 使用率</span>
+                    <strong>{{ percentLabel(client.system.cpuUtilization) }}</strong>
+                  </div>
+                  <UsageBar :value="client.system.cpuUtilization" :title="`CPU 使用率 ${percentLabel(client.system.cpuUtilization)}`" />
+                </div>
+                <div class="client-meter">
+                  <div class="client-meter__head">
+                    <span>内存占用</span>
+                    <strong>{{ percentLabel(systemMemoryPercent(client.system)) }}</strong>
+                  </div>
+                  <UsageBar :value="systemMemoryPercent(client.system)" :title="`内存占用 ${percentLabel(systemMemoryPercent(client.system))}`" />
+                </div>
+              </div>
+              <p v-else class="client-block__empty"><TriangleAlert :size="13" />该 client 未上报 CPU / 内存：可能是旧版客户端，或当前平台不支持采集。</p>
             </section>
 
             <section class="client-block">
@@ -195,7 +235,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
                   <p v-if="resource.statusMessage" class="client-resource__message">{{ resource.statusMessage }}</p>
                 </div>
               </div>
-              <p v-else class="client-block__empty">该客户端没有声明资源，只上报心跳与 GPU 监控。</p>
+              <p v-else class="client-block__empty">该客户端没有声明资源，只上报心跳、GPU 与主机监控。</p>
             </section>
 
             <p class="client-card__agent" :title="client.agentUrl">agent {{ client.agentUrl || '未上报' }}</p>

@@ -85,12 +85,19 @@ export interface GPUMetrics {
   temperature: number | null
 }
 
+export interface SystemMetrics {
+  cpuUtilization: number | null
+  memoryTotal: number
+  memoryUsed: number
+}
+
 export interface ClientMonitor {
   clientId: string
   hostId: string
   agentUrl: string
   receivedAt: string
   stale: boolean
+  system: SystemMetrics | null
   gpus: GPUMetrics[]
   resources: ClientResourceStatus[]
 }
@@ -116,6 +123,7 @@ export interface ClientInfo {
   online: boolean
   stale: boolean
   lastHeartbeat: string | null
+  system: SystemMetrics | null
   gpus: GPUMetrics[]
   resources: ClientResourceStatus[]
   resourceCount: number
