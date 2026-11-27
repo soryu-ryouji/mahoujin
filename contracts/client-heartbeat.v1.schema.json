@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mahoujin.local/contracts/client-heartbeat.v1.schema.json",
   "title": "Mahoujin Client Heartbeat v1",
+  "description": "The client owns generation resources. Each heartbeat is authoritative: resources omitted from it are removed by the server.",
   "type": "object",
   "additionalProperties": false,
   "required": ["clientId", "hostId", "gpus"],
@@ -13,6 +14,11 @@
     "hostId": {
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+    },
+    "agentUrl": {
+      "type": "string",
+      "pattern": "^https?://",
+      "description": "Client agent base URL reachable from the server. Required when resources is non-empty."
     },
     "gpus": {
       "type": "array",
@@ -39,6 +45,44 @@
               { "type": "null" }
             ]
           }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "provider", "baseUrl", "pipelines", "enabled"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "baseUrl": {
+            "type": "string",
+            "pattern": "^https?://",
+            "description": "Resource address as seen from the client machine. The server only uses it for display; traffic goes through agentUrl."
+          },
+          "pipelines": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+            }
+          },
+          "enabled": { "type": "boolean" }
         }
       }
     }

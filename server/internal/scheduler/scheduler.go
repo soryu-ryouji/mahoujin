@@ -28,16 +28,17 @@ type activeJob struct {
 }
 
 type Scheduler struct {
-	store      *store.Store
-	providers  *provider.Registry
-	dataDir    string
-	logger     *slog.Logger
-	interval   time.Duration
-	probeEvery time.Duration
-	jobTimeout time.Duration
-	mu         sync.Mutex
-	active     map[string]activeJob
-	workers    sync.WaitGroup
+	store              *store.Store
+	providers          *provider.Registry
+	dataDir            string
+	logger             *slog.Logger
+	interval           time.Duration
+	probeEvery         time.Duration
+	clientOfflineAfter time.Duration
+	jobTimeout         time.Duration
+	mu                 sync.Mutex
+	active             map[string]activeJob
+	workers            sync.WaitGroup
 }
 
 func New(store *store.Store, providers *provider.Registry, dataDir string, logger *slog.Logger) *Scheduler {
@@ -46,8 +47,8 @@ func New(store *store.Store, providers *provider.Registry, dataDir string, logge
 	}
 	return &Scheduler{
 		store: store, providers: providers, dataDir: dataDir, logger: logger,
-		interval: 300 * time.Millisecond, probeEvery: 10 * time.Second, jobTimeout: 30 * time.Minute,
-		active: make(map[string]activeJob),
+		interval: 300 * time.Millisecond, probeEvery: 10 * time.Second, clientOfflineAfter: 30 * time.Second,
+		jobTimeout: 30 * time.Minute, active: make(map[string]activeJob),
 	}
 }
 
@@ -258,6 +259,11 @@ func chooseNode(nodes []model.Node, job model.Job, busyHosts, busyNodes map[stri
 }
 
 func (s *Scheduler) probeAll(ctx context.Context) {
+	if removed, err := s.store.RemoveStaleClientNodes(ctx, time.Now().Add(-s.clientOfflineAfter)); err != nil {
+		s.logger.Error("remove stale client resources", "error", err)
+	} else if removed > 0 {
+		s.logger.Info("removed resources of offline clients", "count", removed)
+	}
 	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
 		s.logger.Error("list nodes for probing", "error", err)

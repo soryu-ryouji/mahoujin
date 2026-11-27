@@ -6,28 +6,38 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"mahoujin/client/internal/agent"
+	"mahoujin/client/internal/config"
 	"mahoujin/client/internal/heartbeat"
 	"mahoujin/client/internal/metrics"
+	"mahoujin/client/internal/resource"
 	"mahoujin/client/internal/transport"
 )
 
+const defaultConfigName = "mahoujin-client.json"
+
 type clientConfig struct {
-	ServerURL string
-	ClientID  string
-	HostID    string
-	Token     string
-	NvidiaSMI string
-	Interval  time.Duration
-	Once      bool
+	ServerURL    string
+	ClientID     string
+	HostID       string
+	Token        string
+	NvidiaSMI    string
+	Listen       string
+	AdvertiseURL string
+	Interval     time.Duration
+	Once         bool
+	Resources    []resource.Resource
 }
 
 var clientNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
@@ -52,13 +62,40 @@ func main() {
 
 func parseClientConfig(arguments []string) (clientConfig, error) {
 	hostname, _ := os.Hostname()
+	file, err := loadConfigFile(configPath(arguments))
+	if err != nil {
+		return clientConfig{}, err
+	}
+	resources, err := file.NormalizeResources()
+	if err != nil {
+		return clientConfig{}, err
+	}
+	fileInterval, err := file.Duration()
+	if err != nil {
+		return clientConfig{}, err
+	}
+	defaultInterval := 5 * time.Second
+	if fileInterval > 0 {
+		defaultInterval = fileInterval
+	}
+	defaultServer := firstNonEmpty(os.Getenv("MAHOUJIN_SERVER_URL"), file.ServerURL)
+	defaultClientID := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_ID"), file.ClientID, hostname)
+	defaultHostID := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_HOST_ID"), file.HostID, hostname)
+	defaultToken := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_TOKEN"), file.Token)
+	defaultNvidiaSMI := firstNonEmpty(os.Getenv("MAHOUJIN_NVIDIA_SMI"), file.NvidiaSMI, "nvidia-smi")
+	defaultListen := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_LISTEN"), file.Listen, "0.0.0.0:9100")
+	defaultAdvertise := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_ADVERTISE_URL"), file.AdvertiseURL)
+
 	flags := flag.NewFlagSet("mahoujin-client", flag.ContinueOnError)
-	server := flags.String("server", clientEnvironment("MAHOUJIN_SERVER_URL", ""), "Mahoujin Server HTTP(S) 地址")
-	clientID := flags.String("client-id", clientEnvironment("MAHOUJIN_CLIENT_ID", hostname), "客户端唯一标识")
-	hostID := flags.String("host-id", clientEnvironment("MAHOUJIN_CLIENT_HOST_ID", hostname), "物理主机 hostId")
-	token := flags.String("token", "", "client 心跳 token（默认使用 MAHOUJIN_CLIENT_TOKEN）")
-	nvidiaSMI := flags.String("nvidia-smi", clientEnvironment("MAHOUJIN_NVIDIA_SMI", "nvidia-smi"), "nvidia-smi 可执行文件路径")
-	interval := flags.Duration("interval", 5*time.Second, "心跳间隔，范围 2s-10s")
+	flags.String("config", "", "客户端 JSON 配置文件路径（默认读取当前目录的 "+defaultConfigName+"）")
+	server := flags.String("server", defaultServer, "Mahoujin Server HTTP(S) 地址")
+	clientID := flags.String("client-id", defaultClientID, "客户端唯一标识")
+	hostID := flags.String("host-id", defaultHostID, "物理主机 hostId")
+	token := flags.String("token", defaultToken, "client token（server 与 agent 共用）")
+	nvidiaSMI := flags.String("nvidia-smi", defaultNvidiaSMI, "nvidia-smi 可执行文件路径")
+	listen := flags.String("listen", defaultListen, "agent 监听地址，例如 0.0.0.0:9100")
+	advertise := flags.String("advertise-url", defaultAdvertise, "Server 访问本 agent 的地址；留空时按 listen 与 Server 地址推断")
+	interval := flags.Duration("interval", defaultInterval, "心跳间隔，范围 2s-10s")
 	once := flags.Bool("once", false, "只采集并上报一次")
 	if err := flags.Parse(arguments); err != nil {
 		return clientConfig{}, err
@@ -66,12 +103,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	if flags.NArg() != 0 {
 		return clientConfig{}, fmt.Errorf("无法识别的位置参数：%s", strings.Join(flags.Args(), " "))
 	}
-	tokenValue := os.Getenv("MAHOUJIN_CLIENT_TOKEN")
-	flags.Visit(func(current *flag.Flag) {
-		if current.Name == "token" {
-			tokenValue = *token
-		}
-	})
+
 	parsedURL, err := url.Parse(strings.TrimSpace(*server))
 	if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.User != nil || parsedURL.RawQuery != "" || parsedURL.Fragment != "" {
 		return clientConfig{}, fmt.Errorf("--server 必须是有效的 HTTP(S) 地址")
@@ -79,8 +111,8 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	if !clientNamePattern.MatchString(*clientID) || !clientNamePattern.MatchString(*hostID) {
 		return clientConfig{}, fmt.Errorf("client-id 和 host-id 需为 1-64 位字母、数字、点、下划线或连字符")
 	}
-	if tokenValue == "" {
-		return clientConfig{}, fmt.Errorf("必须通过 --token 或 MAHOUJIN_CLIENT_TOKEN 配置 client token")
+	if strings.TrimSpace(*token) == "" {
+		return clientConfig{}, fmt.Errorf("必须通过 --token、MAHOUJIN_CLIENT_TOKEN 或配置文件配置 client token")
 	}
 	if *interval < 2*time.Second || *interval > 10*time.Second {
 		return clientConfig{}, fmt.Errorf("心跳间隔必须在 2s-10s 之间")
@@ -88,32 +120,181 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	if strings.TrimSpace(*nvidiaSMI) == "" {
 		return clientConfig{}, fmt.Errorf("nvidia-smi 路径不能为空")
 	}
+	listenValue, err := normalizeListen(*listen)
+	if err != nil {
+		return clientConfig{}, err
+	}
+	serverURL := strings.TrimRight(parsedURL.String(), "/")
+	advertiseValue := ""
+	if len(resources) > 0 {
+		advertiseValue = strings.TrimSpace(*advertise)
+		if advertiseValue == "" {
+			advertiseValue, err = detectAdvertiseURL(serverURL, listenValue)
+			if err != nil {
+				return clientConfig{}, err
+			}
+		}
+		advertiseValue, err = config.NormalizeURL(advertiseValue)
+		if err != nil {
+			return clientConfig{}, fmt.Errorf("--advertise-url 无效: %w", err)
+		}
+		parsedAdvertise, err := url.Parse(advertiseValue)
+		if err != nil || parsedAdvertise.Path != "" {
+			return clientConfig{}, fmt.Errorf("--advertise-url 必须是 agent 根地址，不能包含路径")
+		}
+	}
 	return clientConfig{
-		ServerURL: strings.TrimRight(parsedURL.String(), "/"), ClientID: *clientID, HostID: *hostID,
-		Token: tokenValue, NvidiaSMI: *nvidiaSMI, Interval: *interval, Once: *once,
+		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
+		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
+		Interval: *interval, Once: *once, Resources: resources,
 	}, nil
 }
 
-func runClient(ctx context.Context, logger *slog.Logger, config clientConfig) error {
+// configPath resolves the configuration file. An explicit --config or
+// MAHOUJIN_CLIENT_CONFIG must exist; the implicit default file is optional.
+func configPath(arguments []string) string {
+	explicit := ""
+	for index, argument := range arguments {
+		switch {
+		case argument == "--config" || argument == "-config":
+			if index+1 < len(arguments) {
+				explicit = arguments[index+1]
+			}
+		case strings.HasPrefix(argument, "--config="):
+			explicit = strings.TrimPrefix(argument, "--config=")
+		case strings.HasPrefix(argument, "-config="):
+			explicit = strings.TrimPrefix(argument, "-config=")
+		}
+	}
+	if strings.TrimSpace(explicit) != "" {
+		return "required:" + strings.TrimSpace(explicit)
+	}
+	if environment := strings.TrimSpace(os.Getenv("MAHOUJIN_CLIENT_CONFIG")); environment != "" {
+		return "required:" + environment
+	}
+	if info, err := os.Stat(defaultConfigName); err == nil && info.Mode().IsRegular() {
+		return defaultConfigName
+	}
+	return ""
+}
+
+func loadConfigFile(path string) (config.File, error) {
+	required := strings.HasPrefix(path, "required:")
+	path = strings.TrimPrefix(path, "required:")
+	if path == "" {
+		return config.File{}, nil
+	}
+	file, err := config.Load(path)
+	if os.IsNotExist(err) && !required {
+		return config.File{}, nil
+	}
+	return file, err
+}
+
+func normalizeListen(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	host, port, err := net.SplitHostPort(value)
+	if err != nil {
+		return "", fmt.Errorf("--listen 必须是 host:port：%w", err)
+	}
+	parsedPort, err := strconv.Atoi(port)
+	if err != nil || parsedPort < 1 || parsedPort > 65535 {
+		return "", fmt.Errorf("--listen 端口必须在 1-65535 之间")
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+func detectAdvertiseURL(serverURL, listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", err
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); host != "" && (ip == nil || !ip.IsUnspecified()) {
+		return "http://" + net.JoinHostPort(host, port), nil
+	}
+	server, err := url.Parse(serverURL)
+	if err != nil {
+		return "", err
+	}
+	serverAddress := server.Host
+	if server.Port() == "" {
+		if server.Scheme == "https" {
+			serverAddress = net.JoinHostPort(server.Hostname(), "443")
+		} else {
+			serverAddress = net.JoinHostPort(server.Hostname(), "80")
+		}
+	}
+	connection, err := net.DialTimeout("udp", serverAddress, 3*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("无法推断本机对外地址，请设置 --advertise-url：%w", err)
+	}
+	defer connection.Close()
+	address, ok := connection.LocalAddr().(*net.UDPAddr)
+	if !ok || address.IP == nil || address.IP.IsUnspecified() {
+		return "", fmt.Errorf("无法推断本机对外地址，请设置 --advertise-url")
+	}
+	return "http://" + net.JoinHostPort(address.IP.String(), port), nil
+}
+
+func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
+	if len(options.Resources) == 0 {
+		logger.Warn("未配置 resources，只上报 GPU 监控；Server 不会获得可调度的生成资源")
+	} else {
+		handler, err := agent.New(options.ClientID, options.HostID, options.Token, options.Resources)
+		if err != nil {
+			return err
+		}
+		listener, err := net.Listen("tcp", options.Listen)
+		if err != nil {
+			return fmt.Errorf("agent 监听 %s 失败：%w", options.Listen, err)
+		}
+		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+		go func() {
+			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("agent 服务异常停止", "error", err)
+			}
+		}()
+		defer func() {
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = server.Shutdown(shutdown)
+		}()
+		logger.Info("资源代理已启动", "listen", options.Listen, "advertise_url", options.AdvertiseURL, "resources", len(options.Resources))
+		warnUnreachableAdvertise(logger, options)
+	}
+	logger.Info("mahoujin-client 已启动", "server", options.ServerURL, "client_id", options.ClientID,
+		"host_id", options.HostID, "interval", options.Interval)
 	httpClient := &http.Client{Timeout: 10 * time.Second}
-	logger.Info("mahoujin-client 已启动", "server", config.ServerURL, "client_id", config.ClientID, "host_id", config.HostID, "interval", config.Interval)
-	ticker := time.NewTicker(config.Interval)
+	ticker := time.NewTicker(options.Interval)
 	defer ticker.Stop()
+	lastWarnings := ""
+	lastGPUError := ""
 	for {
 		collectContext, cancel := context.WithTimeout(ctx, 5*time.Second)
-		gpus, err := metrics.CollectNVIDIA(collectContext, config.NvidiaSMI)
+		gpus, gpuErr := metrics.CollectNVIDIA(collectContext, options.NvidiaSMI)
 		cancel()
-		if err == nil {
-			payload := heartbeat.Payload{ClientID: config.ClientID, HostID: config.HostID, GPUs: gpus}
-			err = transport.PostHeartbeat(ctx, httpClient, config.ServerURL, config.Token, payload)
-		}
-		if err != nil {
-			logger.Error("心跳上报失败", "error", err)
+		if gpuErr != nil {
+			if gpuErr.Error() != lastGPUError {
+				logger.Warn("GPU 采集失败，本次心跳不上报 GPU", "error", gpuErr)
+				lastGPUError = gpuErr.Error()
+			}
+			gpus = []heartbeat.GPUMetrics{}
 		} else {
-			logger.Info("心跳上报成功", "gpus", len(gpus))
+			lastGPUError = ""
 		}
-		if config.Once {
-			return err
+		payload := heartbeat.Payload{
+			ClientID: options.ClientID, HostID: options.HostID, AgentURL: options.AdvertiseURL,
+			GPUs: gpus, Resources: options.Resources,
+		}
+		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
+		if heartbeatErr != nil {
+			logger.Error("心跳上报失败", "error", heartbeatErr)
+		} else {
+			logger.Info("心跳上报成功", "gpus", len(gpus), "resources", len(options.Resources))
+			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
+		}
+		if options.Once {
+			return heartbeatErr
 		}
 		select {
 		case <-ctx.Done():
@@ -123,9 +304,53 @@ func runClient(ctx context.Context, logger *slog.Logger, config clientConfig) er
 	}
 }
 
-func clientEnvironment(key, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-		return value
+func logWarnings(logger *slog.Logger, warnings []string, previous string) string {
+	joined := strings.Join(warnings, "\n")
+	if joined == previous {
+		return previous
 	}
-	return fallback
+	for _, warning := range warnings {
+		logger.Warn("Server 资源提示", "warning", warning)
+	}
+	if len(warnings) == 0 && previous != "" {
+		logger.Info("Server 资源提示已清除")
+	}
+	return joined
+}
+
+func warnUnreachableAdvertise(logger *slog.Logger, options clientConfig) {
+	advertise, err := url.Parse(options.AdvertiseURL)
+	if err != nil {
+		return
+	}
+	advertiseIP := net.ParseIP(advertise.Hostname())
+	server, err := url.Parse(options.ServerURL)
+	if err != nil {
+		return
+	}
+	serverIP := net.ParseIP(server.Hostname())
+	serverLoopback := strings.EqualFold(server.Hostname(), "localhost") || (serverIP != nil && serverIP.IsLoopback())
+	if advertiseIP != nil && advertiseIP.IsLoopback() && !serverLoopback {
+		logger.Warn("agent 只监听回环地址，Server 可能无法访问；请设置 --advertise-url 或修改 --listen",
+			"advertise_url", options.AdvertiseURL)
+		return
+	}
+	bindHost, _, err := net.SplitHostPort(options.Listen)
+	if err != nil {
+		return
+	}
+	bindIP := net.ParseIP(strings.Trim(bindHost, "[]"))
+	if bindIP != nil && bindIP.IsLoopback() && advertiseIP != nil && !advertiseIP.IsLoopback() {
+		logger.Warn("agent 绑定在回环地址，Server 无法通过 advertise-url 访问；请修改 --listen",
+			"listen", options.Listen, "advertise_url", options.AdvertiseURL)
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }

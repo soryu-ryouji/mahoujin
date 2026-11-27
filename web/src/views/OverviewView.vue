@@ -172,8 +172,8 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
             <StatusBadge v-else :status="host.running.length ? 'busy' : 'idle'" />
           </article>
         </div>
-        <EmptyState v-else-if="!nodes.loading && !nodes.error" title="尚未发现物理主机" description="添加节点并设置 hostId 后，即可查看主机互斥状态。" :icon="HardDrive">
-          <RouterLink class="button button--secondary button--small" :to="{ name: 'nodes' }">添加节点</RouterLink>
+        <EmptyState v-else-if="!nodes.loading && !nodes.error" title="尚未发现物理主机" description="启动 mahoujin-client 并配置 resources 后，资源与主机互斥状态会自动出现。" :icon="HardDrive">
+          <RouterLink class="button button--secondary button--small" :to="{ name: 'nodes' }">查看资源</RouterLink>
         </EmptyState>
         <LoadingState v-else-if="nodes.loading" compact />
       </section>

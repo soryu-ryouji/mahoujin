@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Activity, Cpu, Database, FileJson, Info, Layers, RefreshCw, TriangleAlert } from 'lucide-vue-next'
+import { Activity, Cpu, Database, FileJson, Info, Layers, RefreshCw, Server, TriangleAlert } from 'lucide-vue-next'
 import AppModal from './AppModal.vue'
 import ErrorState from './ErrorState.vue'
 import LoadingState from './LoadingState.vue'
@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppModal :open="open" :title="currentNode?.name ?? '节点详情'" :description="currentNode ? `${currentNode.baseUrl} · ${currentNode.hostId}` : ''" width="large" @close="emit('close')">
+  <AppModal :open="open" :title="currentNode?.name ?? '节点详情'" :description="currentNode ? `${currentNode.localUrl || currentNode.baseUrl} · ${currentNode.hostId}` : ''" width="large" @close="emit('close')">
     <div v-if="currentNode" class="node-details">
       <div class="detail-summary">
         <StatusBadge :status="currentNode.health" :label="nodeHealthLabels[currentNode.health]" />
@@ -103,6 +103,18 @@ onBeforeUnmount(() => {
       <ErrorState v-else-if="error" :message="error" @retry="discover" />
 
       <template v-else-if="discovery">
+        <section class="detail-section">
+          <div class="detail-section__heading"><h3><Server :size="16" />资源来源</h3><span>由 mahoujin-client 上报</span></div>
+          <div class="environment-line">
+            <span>client {{ currentNode.clientId || '—' }}</span>
+            <span>资源 {{ currentNode.resourceId || '—' }}</span>
+            <span>本地地址 {{ currentNode.localUrl || '—' }}</span>
+            <span>转发地址 {{ currentNode.agentUrl || '—' }}</span>
+            <span>最后心跳 {{ formatDate(currentNode.lastHeartbeatAt, true) }}</span>
+          </div>
+          <p class="subtle">资源由 client 配置决定；停止 client 后该节点会被 Server 自动移除。</p>
+        </section>
+
         <section class="detail-section">
           <div class="detail-section__heading"><h3><Activity :size="16" />mahoujin-client 实时监控</h3><span v-if="monitor">接收于 {{ formatDate(monitor.receivedAt, true) }}</span></div>
           <div v-if="monitor" class="monitor-content">
@@ -148,7 +160,7 @@ onBeforeUnmount(() => {
         <section class="detail-section">
           <div class="detail-section__heading"><h3><Layers :size="16" />已关联管线</h3><span>{{ currentNode.pipelines.length }} 个</span></div>
           <div v-if="currentNode.pipelines.length" class="tag-list detail-pipelines"><span v-for="pipeline in currentNode.pipelines" :key="pipeline" class="tag tag--accent">{{ pipeline }}</span></div>
-          <p v-else class="subtle">尚未关联管线。发现到 API Format workflow 后会自动关联。</p>
+          <p v-else class="subtle">该资源没有在 client 配置的 resources.pipelines 中声明管线。导入 workflow 后，把管线名加入 client 配置并等待下一次上报。</p>
         </section>
 
         <section class="detail-section">

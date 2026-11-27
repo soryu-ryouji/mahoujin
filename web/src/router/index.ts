@@ -25,7 +25,7 @@ const router = createRouter({
           path: 'nodes',
           name: 'nodes',
           component: () => import('../views/NodesView.vue'),
-          meta: { title: '节点管理', subtitle: '维护生成节点与健康状态' },
+          meta: { title: '资源节点', subtitle: '查看 client 上报的生成资源与健康状态' },
         },
         {
           path: 'pipelines',

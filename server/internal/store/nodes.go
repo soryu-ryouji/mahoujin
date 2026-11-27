@@ -2,32 +2,37 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"mahoujin/server/internal/model"
 )
 
 var ErrNotFound = errors.New("not found")
-var ErrNodeBusy = errors.New("node has a running job")
 var ErrHostBlocked = errors.New("host is blocked")
+var ErrNodeBusy = errors.New("node has a running job")
 
-const nodeColumns = `id, name, provider, base_url, host_id, pipelines_json, enabled,
+const nodeColumns = `id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
+pipelines_json, enabled,
 EXISTS(SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id), health,
-status_message, last_checked_at, last_assigned_at, created_at, updated_at`
+status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at`
 
 func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	var node model.Node
 	var pipelines string
 	var enabled, blocked int
-	var lastChecked, lastAssigned sql.NullString
+	var lastChecked, lastAssigned, lastHeartbeat sql.NullString
 	var createdAt, updatedAt string
-	err := scanner.Scan(&node.ID, &node.Name, &node.Provider, &node.BaseURL, &node.HostID,
-		&pipelines, &enabled, &blocked, &node.Health, &node.StatusMessage, &lastChecked, &lastAssigned,
-		&createdAt, &updatedAt)
+	err := scanner.Scan(&node.ID, &node.Name, &node.Provider, &node.BaseURL, &node.LocalURL, &node.HostID,
+		&node.ClientID, &node.ResourceID, &node.AgentURL, &pipelines, &enabled, &blocked, &node.Health,
+		&node.StatusMessage, &lastChecked, &lastAssigned, &lastHeartbeat, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return node, ErrNotFound
 	}
@@ -44,9 +49,23 @@ func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	node.Blocked = blocked != 0
 	node.LastCheckedAt = parseNullableTime(lastChecked)
 	node.LastAssignedAt = parseNullableTime(lastAssigned)
+	node.LastHeartbeatAt = parseNullableTime(lastHeartbeat)
 	node.CreatedAt = parseTime(createdAt)
 	node.UpdatedAt = parseTime(updatedAt)
 	return node, nil
+}
+
+// NodeID derives a stable node identity from the reporting client and the
+// resource ID declared in its configuration. A client restart keeps the same
+// node ID; removing the resource removes the node.
+func NodeID(clientID, resourceID string) string {
+	digest := sha256.Sum256([]byte(clientID + "\x00" + resourceID))
+	return "node_" + hex.EncodeToString(digest[:8])
+}
+
+// ResourceURL is the agent proxy address the server uses to reach a resource.
+func ResourceURL(agentURL, resourceID string) string {
+	return strings.TrimRight(agentURL, "/") + "/agent/v1/resources/" + url.PathEscape(resourceID)
 }
 
 func (s *Store) ListNodes(ctx context.Context) ([]model.Node, error) {
@@ -70,31 +89,45 @@ func (s *Store) GetNode(ctx context.Context, id string) (model.Node, error) {
 	return scanNode(s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE id = ?`, id))
 }
 
+func encodePipelines(pipelines []string) (string, error) {
+	if pipelines == nil {
+		pipelines = []string{}
+	}
+	encoded, err := json.Marshal(pipelines)
+	return string(encoded), err
+}
+
 func (s *Store) CreateNode(ctx context.Context, node model.Node) error {
-	pipelines, err := json.Marshal(node.Pipelines)
+	pipelines, err := encodePipelines(node.Pipelines)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO nodes
-(id, name, provider, base_url, host_id, pipelines_json, enabled, blocked, health, status_message,
-last_checked_at, last_assigned_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		node.ID, node.Name, node.Provider, node.BaseURL, node.HostID, string(pipelines), node.Enabled, node.Blocked,
-		node.Health, node.StatusMessage, nullableTime(node.LastCheckedAt), nullableTime(node.LastAssignedAt),
+(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url, pipelines_json, enabled,
+blocked, health, status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		node.ID, node.Name, node.Provider, node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID,
+		node.AgentURL, pipelines, node.Enabled, node.Blocked, node.Health, node.StatusMessage,
+		nullableTime(node.LastCheckedAt), nullableTime(node.LastAssignedAt), nullableTime(node.LastHeartbeatAt),
 		formatTime(node.CreatedAt), formatTime(node.UpdatedAt))
 	return err
 }
 
+// UpdateNode is retained for internal recovery paths and tests; the HTTP API no
+// longer accepts manually registered nodes.
 func (s *Store) UpdateNode(ctx context.Context, node model.Node) error {
-	pipelines, err := json.Marshal(node.Pipelines)
+	pipelines, err := encodePipelines(node.Pipelines)
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = ?, provider = ?, base_url = ?, host_id = ?,
-pipelines_json = ?, enabled = ?, health = ?, status_message = ?, last_checked_at = ?, updated_at = ?
+	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = ?, provider = ?, base_url = ?, local_url = ?,
+host_id = ?, client_id = ?, resource_id = ?, agent_url = ?, pipelines_json = ?, enabled = ?, health = ?,
+status_message = ?, last_checked_at = ?, last_heartbeat_at = ?, updated_at = ?
 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id) AND NOT EXISTS
-(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, node.Name, node.Provider, node.BaseURL,
-		node.HostID, string(pipelines), node.Enabled, node.Health, node.StatusMessage, nullableTime(node.LastCheckedAt),
-		formatTime(node.UpdatedAt), node.ID)
+(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, node.Name, node.Provider,
+		node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID, node.AgentURL, pipelines,
+		node.Enabled, node.Health, node.StatusMessage, nullableTime(node.LastCheckedAt),
+		nullableTime(node.LastHeartbeatAt), formatTime(node.UpdatedAt), node.ID)
 	if err != nil {
 		return err
 	}
@@ -104,20 +137,6 @@ WHERE id = ? AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id
 		return nil
 	}
 	return s.nodeMutationError(ctx, node.ID)
-}
-
-func (s *Store) DeleteNode(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id) AND NOT EXISTS
-(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, id)
-	if err != nil {
-		return err
-	}
-	if count, countErr := result.RowsAffected(); countErr != nil {
-		return countErr
-	} else if count > 0 {
-		return nil
-	}
-	return s.nodeMutationError(ctx, id)
 }
 
 func (s *Store) nodeMutationError(ctx context.Context, id string) error {
@@ -139,6 +158,126 @@ EXISTS(SELECT 1 FROM nodes WHERE id = ?)`, id, id, id).Scan(&blocked, &running, 
 		return ErrNodeBusy
 	}
 	return ErrNotFound
+}
+
+// SyncClientResources upserts every resource reported by a heartbeat and
+// removes resources the client no longer reports. A node with a running job is
+// kept but disabled until the job finishes and the next sweep removes it.
+func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientHeartbeat, agentURL string, now time.Time) ([]model.Node, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	nodeIDs := make([]string, 0, len(heartbeat.Resources))
+	seen := make(map[string]bool, len(heartbeat.Resources))
+	for _, resource := range heartbeat.Resources {
+		nodeID := NodeID(heartbeat.ClientID, resource.ID)
+		if seen[nodeID] {
+			continue
+		}
+		seen[nodeID] = true
+		nodeIDs = append(nodeIDs, nodeID)
+		pipelines, err := encodePipelines(resource.Pipelines)
+		if err != nil {
+			return nil, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO nodes
+(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url, pipelines_json, enabled,
+blocked, health, status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'unknown', '', NULL, NULL, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+name = excluded.name,
+provider = excluded.provider,
+base_url = excluded.base_url,
+local_url = excluded.local_url,
+host_id = excluded.host_id,
+pipelines_json = excluded.pipelines_json,
+enabled = excluded.enabled,
+health = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
+    OR nodes.host_id <> excluded.host_id THEN 'unknown' ELSE nodes.health END,
+status_message = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
+    OR nodes.host_id <> excluded.host_id THEN '' ELSE nodes.status_message END,
+last_checked_at = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
+    OR nodes.host_id <> excluded.host_id THEN NULL ELSE nodes.last_checked_at END,
+agent_url = excluded.agent_url,
+last_heartbeat_at = excluded.last_heartbeat_at,
+updated_at = excluded.updated_at`,
+			nodeID, resource.Name, resource.Provider, ResourceURL(agentURL, resource.ID), resource.BaseURL,
+			heartbeat.HostID, heartbeat.ClientID, resource.ID, agentURL, string(pipelines), resource.Enabled,
+			formatTime(now), formatTime(now), formatTime(now))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	missing := `client_id = ?`
+	missingArgs := []any{heartbeat.ClientID}
+	if len(nodeIDs) > 0 {
+		missing += ` AND id NOT IN (` + placeholders(len(nodeIDs)) + `)`
+		for _, nodeID := range nodeIDs {
+			missingArgs = append(missingArgs, nodeID)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE `+missing+` AND NOT EXISTS
+(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, missingArgs...); err != nil {
+		return nil, err
+	}
+	busyArgs := append([]any{"client 已不再上报该资源；等待运行中的任务结束后移除", formatTime(now)}, missingArgs...)
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET enabled = 0, health = 'offline',
+status_message = ?, updated_at = ? WHERE `+missing+` AND EXISTS
+(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, busyArgs...); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	nodes := make([]model.Node, 0, len(nodeIDs))
+	for _, nodeID := range nodeIDs {
+		node, err := s.GetNode(ctx, nodeID)
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes, nil
+}
+
+// RemoveStaleClientNodes removes resources whose client stopped reporting. The
+// cutoff is compared in SQLite so RFC 3339 fractional seconds order correctly.
+func (s *Store) RemoveStaleClientNodes(ctx context.Context, cutoff time.Time) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stale := `client_id <> '' AND (last_heartbeat_at IS NULL OR julianday(last_heartbeat_at) < julianday(?))
+AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`
+	result, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE `+stale, formatTime(cutoff))
+	if err != nil {
+		return 0, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET enabled = 0, health = 'offline',
+status_message = 'client 心跳已过期；等待运行中的任务结束后移除', updated_at = ?
+WHERE client_id <> '' AND (last_heartbeat_at IS NULL OR julianday(last_heartbeat_at) < julianday(?))
+AND EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`,
+		formatTime(time.Now()), formatTime(cutoff)); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(removed), nil
+}
+
+func placeholders(count int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
 }
 
 func (s *Store) UpdateNodeHealth(ctx context.Context, id string, expectedProvider model.Provider, expectedBaseURL string,

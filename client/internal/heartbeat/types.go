@@ -1,5 +1,7 @@
 package heartbeat
 
+import "mahoujin/client/internal/resource"
+
 type GPUMetrics struct {
 	Index       int      `json:"index"`
 	Name        string   `json:"name"`
@@ -11,7 +13,9 @@ type GPUMetrics struct {
 }
 
 type Payload struct {
-	ClientID string       `json:"clientId"`
-	HostID   string       `json:"hostId"`
-	GPUs     []GPUMetrics `json:"gpus"`
+	ClientID  string              `json:"clientId"`
+	HostID    string              `json:"hostId"`
+	AgentURL  string              `json:"agentUrl,omitempty"`
+	GPUs      []GPUMetrics        `json:"gpus"`
+	Resources []resource.Resource `json:"resources,omitempty"`
 }

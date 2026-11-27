@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	pathpkg "path"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,8 +88,18 @@ func (a *API) handleDiscoverNode(writer http.ResponseWriter, request *http.Reque
 		a.handleError(writer, err)
 		return
 	}
+	warnings := append([]string{}, discovery.Warnings...)
+	noticed := map[string]bool{}
+	for _, workflow := range discovery.Workflows {
+		if workflow.Pipeline == "" || noticed[workflow.Pipeline] || slices.Contains(node.Pipelines, workflow.Pipeline) {
+			continue
+		}
+		noticed[workflow.Pipeline] = true
+		warnings = append(warnings, fmt.Sprintf(
+			"管线 %s 已导入，但该资源未声明它；在 client 配置的 pipelines 中加入后才能用于调度", workflow.Pipeline))
+	}
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"node": node, "system": discovery.System, "models": discovery.Models, "workflows": discovery.Workflows, "warnings": discovery.Warnings,
+		"node": node, "system": discovery.System, "models": discovery.Models, "workflows": discovery.Workflows, "warnings": warnings,
 		"monitor":  a.monitor.snapshot(node.HostID, time.Now()),
 		"imported": counts["imported"], "updated": counts["updated"], "existing": counts["existing"],
 	})

@@ -1,8 +1,12 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
+	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +15,10 @@ import (
 )
 
 const monitorStaleAfter = 15 * time.Second
+const maxClientResources = 32
+const maxPipelinesPerResource = 64
+
+var providerPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 type clientMonitor struct {
 	mu    sync.RWMutex
@@ -84,8 +92,125 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	if heartbeat.GPUs == nil {
 		heartbeat.GPUs = []model.GPUMetrics{}
 	}
-	monitor := a.monitor.record(heartbeat, time.Now())
-	writeJSON(writer, http.StatusOK, monitor)
+	resources, err := normalizeClientResources(heartbeat.Resources)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	heartbeat.Resources = resources
+	if len(resources) > 0 {
+		agentURL, err := normalizeAgentURL(heartbeat.AgentURL)
+		if err != nil {
+			a.handleError(writer, err)
+			return
+		}
+		heartbeat.AgentURL = agentURL
+	} else {
+		heartbeat.AgentURL = ""
+	}
+	receivedAt := time.Now()
+	nodes, err := a.store.SyncClientResources(request.Context(), heartbeat, heartbeat.AgentURL, receivedAt)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	monitor := a.monitor.record(heartbeat, receivedAt)
+	writeJSON(writer, http.StatusOK, map[string]any{
+		"monitor": monitor, "resources": nodes, "warnings": a.resourceWarnings(request.Context(), nodes),
+	})
+}
+
+func normalizeClientResources(input []model.ClientResource) ([]model.ClientResource, error) {
+	if len(input) > maxClientResources {
+		return nil, invalid("单个 client 上报的资源不能超过 %d 个", maxClientResources)
+	}
+	resources := make([]model.ClientResource, 0, len(input))
+	seen := make(map[string]bool, len(input))
+	for _, resource := range input {
+		resource.ID = strings.TrimSpace(resource.ID)
+		resource.Name = strings.TrimSpace(resource.Name)
+		resource.Provider = model.Provider(strings.ToLower(strings.TrimSpace(string(resource.Provider))))
+		if !namePattern.MatchString(resource.ID) {
+			return nil, invalid("资源 id %q 需为 1-64 位字母、数字、点、下划线或连字符", resource.ID)
+		}
+		if seen[resource.ID] {
+			return nil, invalid("资源 id %s 重复", resource.ID)
+		}
+		seen[resource.ID] = true
+		if resource.Name == "" {
+			resource.Name = resource.ID
+		}
+		if len([]rune(resource.Name)) > 100 {
+			return nil, invalid("资源名称不能超过 100 个字符")
+		}
+		if !providerPattern.MatchString(string(resource.Provider)) {
+			return nil, invalid("资源 %s 的 provider 无效：%s", resource.ID, resource.Provider)
+		}
+		baseURL, err := normalizeResourceBaseURL(resource.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		resource.BaseURL = baseURL
+		if len(resource.Pipelines) > maxPipelinesPerResource {
+			return nil, invalid("资源 %s 关联的管线不能超过 %d 个", resource.ID, maxPipelinesPerResource)
+		}
+		pipelines := make([]string, 0, len(resource.Pipelines))
+		seenPipelines := make(map[string]bool, len(resource.Pipelines))
+		for _, name := range resource.Pipelines {
+			name = strings.TrimSpace(name)
+			if !namePattern.MatchString(name) {
+				return nil, invalid("资源 %s 的管线名称无效：%q", resource.ID, name)
+			}
+			if seenPipelines[name] {
+				return nil, invalid("资源 %s 重复关联管线 %s", resource.ID, name)
+			}
+			seenPipelines[name] = true
+			pipelines = append(pipelines, name)
+		}
+		resource.Pipelines = pipelines
+		resources = append(resources, resource)
+	}
+	return resources, nil
+}
+
+func normalizeAgentURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", invalid("上报资源时必须提供可访问的 agentUrl")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return "", invalid("agentUrl 必须是有效的 HTTP(S) 地址，且不能包含用户信息")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+		return "", invalid("agentUrl 必须是 client agent 的根地址，不能包含路径、查询参数或片段")
+	}
+	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
+func (a *API) resourceWarnings(ctx context.Context, nodes []model.Node) []string {
+	pipelines, err := a.store.ListPipelines(ctx)
+	if err != nil {
+		return []string{}
+	}
+	byName := make(map[string]model.Pipeline, len(pipelines))
+	for _, pipeline := range pipelines {
+		byName[pipeline.Name] = pipeline
+	}
+	warnings := []string{}
+	for _, node := range nodes {
+		for _, name := range node.Pipelines {
+			pipeline, ok := byName[name]
+			if !ok {
+				warnings = append(warnings, fmt.Sprintf("资源 %s 声明的管线 %s 不存在，不会用于调度", node.Name, name))
+				continue
+			}
+			if pipeline.Provider != node.Provider {
+				warnings = append(warnings, fmt.Sprintf("资源 %s 的 provider 与管线 %s 不匹配，不会用于调度", node.Name, name))
+			}
+		}
+	}
+	return warnings
 }
 
 func (a *API) handleNodeMonitor(writer http.ResponseWriter, request *http.Request) {

@@ -5,7 +5,6 @@ import type {
   JobInput,
   JobStatus,
   ListResponse,
-  NodeInput,
   NodeDiscoveryResponse,
   NodeMonitorResponse,
   Pipeline,
@@ -27,15 +26,6 @@ export const nodesApi = {
     const response = await request<ListResponse<ClusterNode>>('/nodes')
     return response.items
   },
-  create: (input: NodeInput) =>
-    request<ClusterNode>('/nodes', { method: 'POST', body: JSON.stringify(input) }),
-  update: (id: string, input: NodeInput) =>
-    request<ClusterNode>(`/nodes/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    }),
-  remove: (id: string) =>
-    request<void>(`/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   check: (id: string) =>
     request<ClusterNode>(`/nodes/${encodeURIComponent(id)}/check`, { method: 'POST' }),
   discover: (id: string) =>

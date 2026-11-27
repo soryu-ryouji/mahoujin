@@ -66,10 +66,15 @@ func run(logger *slog.Logger, options commandOptions) error {
 	}
 	defer database.Close()
 
-	providers := provider.NewRegistry(comfyui.NewClient(), provider.YuE2{})
+	comfyClient := comfyui.NewClient()
+	comfyClient.HTTPClient = provider.NewAgentHTTPClient(options.clientToken)
+	providers := provider.NewRegistry(comfyClient, provider.YuE2{})
 	jobs := scheduler.New(database, providers, absoluteDataDir, logger)
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
+	if options.clientToken == "" {
+		logger.Warn("未配置 client token", "hint", "生成资源由 mahoujin-client 上报；没有 client token 时调度器不会有可用节点")
+	}
 	server := &http.Server{
 		Addr: options.address, Handler: application, ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 120 * time.Second, MaxHeaderBytes: 1 << 20,

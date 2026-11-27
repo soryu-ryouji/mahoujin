@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { hostsApi, nodesApi } from '../api'
-import type { ClusterNode, NodeInput } from '../types'
+import type { ClusterNode } from '../types'
 import { errorMessage } from '../utils/format'
 
 export const useNodesStore = defineStore('nodes', () => {
@@ -30,23 +30,6 @@ export const useNodesStore = defineStore('nodes', () => {
     else items.value.unshift(node)
   }
 
-  async function create(input: NodeInput) {
-    const node = await nodesApi.create(input)
-    replace(node)
-    return node
-  }
-
-  async function update(id: string, input: NodeInput) {
-    const node = await nodesApi.update(id, input)
-    replace(node)
-    return node
-  }
-
-  async function remove(id: string) {
-    await nodesApi.remove(id)
-    items.value = items.value.filter((item) => item.id !== id)
-  }
-
   async function check(id: string) {
     const node = await nodesApi.check(id)
     replace(node)
@@ -65,5 +48,5 @@ export const useNodesStore = defineStore('nodes', () => {
     return updatedNodes
   }
 
-  return { items, loading, error, loaded, hasItems, load, create, update, remove, check, discover, unblock }
+  return { items, loading, error, loaded, hasItems, load, check, discover, unblock }
 })

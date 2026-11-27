@@ -44,9 +44,6 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
-	mux.HandleFunc("POST /api/v1/nodes", a.handleCreateNode)
-	mux.HandleFunc("PUT /api/v1/nodes/{id}", a.handleUpdateNode)
-	mux.HandleFunc("DELETE /api/v1/nodes/{id}", a.handleDeleteNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
@@ -150,8 +147,6 @@ func (a *API) handleError(writer http.ResponseWriter, err error) {
 		writeError(writer, http.StatusBadRequest, "validation", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(writer, http.StatusNotFound, "not_found", "资源不存在")
-	case errors.Is(err, store.ErrNodeBusy):
-		writeError(writer, http.StatusConflict, "node_busy", "节点有运行中的任务，不能修改或删除")
 	case errors.Is(err, store.ErrHostBlocked):
 		writeError(writer, http.StatusConflict, "host_blocked", "主机处于锁定状态，确认 GPU 空闲并解锁后才能修改或删除节点")
 	case strings.Contains(err.Error(), "UNIQUE constraint failed"):
@@ -182,117 +177,6 @@ func (a *API) handleListNodes(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": nodes})
-}
-
-func (a *API) handleCreateNode(writer http.ResponseWriter, request *http.Request) {
-	var input model.NodeInput
-	if err := decodeJSON(writer, request, &input); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	input, err := a.validateNode(request.Context(), input)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	now := time.Now()
-	a.createNode(writer, request, input, now)
-}
-
-func (a *API) createNode(writer http.ResponseWriter, request *http.Request, input model.NodeInput, now time.Time) {
-	blocked, err := a.store.HostBlocked(request.Context(), input.HostID)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	node := model.Node{
-		ID: ids.New("node"), Name: input.Name, Provider: input.Provider, BaseURL: input.BaseURL,
-		HostID: input.HostID, Pipelines: input.Pipelines, Enabled: input.Enabled, Blocked: blocked, Health: model.HealthUnknown,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if blocked {
-		node.StatusMessage = "该主机处于锁定状态；确认 GPU 空闲后解锁"
-	}
-	if err := a.store.CreateNode(request.Context(), node); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	created, err := a.store.GetNode(request.Context(), node.ID)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusCreated, created)
-}
-
-func (a *API) handleUpdateNode(writer http.ResponseWriter, request *http.Request) {
-	id := request.PathValue("id")
-	node, err := a.store.GetNode(request.Context(), id)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	running, err := a.store.NodeHasRunningJob(request.Context(), id)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if running {
-		writeError(writer, http.StatusConflict, "node_busy", "节点有运行中的任务，不能修改")
-		return
-	}
-	var input model.NodeInput
-	if err := decodeJSON(writer, request, &input); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	input, err = a.validateNode(request.Context(), input)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if input.HostID != node.HostID {
-		blocked, blockErr := a.store.HostBlocked(request.Context(), input.HostID)
-		if blockErr != nil {
-			a.handleError(writer, blockErr)
-			return
-		}
-		if blocked {
-			writeError(writer, http.StatusConflict, "host_blocked", "目标主机处于锁定状态")
-			return
-		}
-	}
-	if node.BaseURL != input.BaseURL || node.Provider != input.Provider {
-		node.Health = model.HealthUnknown
-		node.StatusMessage = ""
-		node.LastCheckedAt = nil
-	}
-	node.Name, node.Provider, node.BaseURL = input.Name, input.Provider, input.BaseURL
-	node.HostID, node.Pipelines, node.Enabled = input.HostID, input.Pipelines, input.Enabled
-	node.UpdatedAt = time.Now()
-	if err := a.store.UpdateNode(request.Context(), node); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, node)
-}
-
-func (a *API) handleDeleteNode(writer http.ResponseWriter, request *http.Request) {
-	id := request.PathValue("id")
-	running, err := a.store.NodeHasRunningJob(request.Context(), id)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if running {
-		writeError(writer, http.StatusConflict, "node_busy", "节点有运行中的任务，不能删除")
-		return
-	}
-	if err := a.store.DeleteNode(request.Context(), id); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	writer.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) handleCheckNode(writer http.ResponseWriter, request *http.Request) {

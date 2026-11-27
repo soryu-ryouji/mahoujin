@@ -39,15 +39,19 @@ func TestAuthenticationCRUDAndIdempotentJobs(t *testing.T) {
 	updatePipeline := `{"kind":"image","provider":"comfyui","description":"updated","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`
 	response = performRequest(application, http.MethodPut, "/api/v1/pipelines/character-image", updatePipeline, "secret")
 	assertStatus(t, response, http.StatusOK)
-	nodeBody := `{"name":"PC A / ComfyUI","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","hostId":"pc-a","pipelines":["character-image"],"enabled":true}`
-	response = performRequest(application, http.MethodPost, "/api/v1/nodes", nodeBody, "secret")
-	assertStatus(t, response, http.StatusCreated)
-	var node model.Node
-	if err := json.Unmarshal(response.Body.Bytes(), &node); err != nil {
+	nodeBody := `{"clientId":"client-a","hostId":"pc-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","name":"PC A / ComfyUI","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["character-image"],"enabled":true}]}`
+	application.SetClientToken("client-secret")
+	response = performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", nodeBody, "client-secret")
+	assertStatus(t, response, http.StatusOK)
+	response = performRequest(application, http.MethodGet, "/api/v1/nodes", "", "secret")
+	var nodeList struct {
+		Items []model.Node `json:"items"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &nodeList); err != nil {
 		t.Fatal(err)
 	}
-	if node.Health != model.HealthUnknown || !node.Enabled {
-		t.Fatalf("unexpected node: %#v", node)
+	if len(nodeList.Items) != 1 || nodeList.Items[0].ClientID != "client-a" || nodeList.Items[0].Health != model.HealthUnknown {
+		t.Fatalf("unexpected nodes: %#v", nodeList.Items)
 	}
 
 	response = performRequestWithKey(application, http.MethodPost, "/api/v1/jobs",
@@ -104,17 +108,23 @@ func TestAuthenticationCRUDAndIdempotentJobs(t *testing.T) {
 	assertStatus(t, response, http.StatusConflict)
 }
 
-func TestRejectsInvalidNodeAndMissingIdempotency(t *testing.T) {
+func TestRejectsInvalidClientResourcesAndMissingIdempotency(t *testing.T) {
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer storage.Close()
 	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "secret", "", nil)
-	response := performRequest(application, http.MethodPost, "/api/v1/nodes",
-		`{"name":"bad","provider":"comfyui","baseUrl":"file:///tmp/socket","hostId":"host","pipelines":[],"enabled":true}`, "secret")
-	assertStatus(t, response, http.StatusBadRequest)
-	response = performRequest(application, http.MethodPost, "/api/v1/jobs", `{}`, "secret")
+	application.SetClientToken("client-secret")
+	invalidResource := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"file:///tmp/socket","pipelines":[],"enabled":true}]}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", invalidResource, "client-secret"), http.StatusBadRequest)
+	missingAgent := `{"clientId":"client-a","hostId":"host-a","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":[],"enabled":true}]}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", missingAgent, "client-secret"), http.StatusBadRequest)
+	agentWithPath := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100/mahoujin","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":[],"enabled":true}]}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", agentWithPath, "client-secret"), http.StatusBadRequest)
+	duplicate := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":[],"enabled":true},{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8189","pipelines":[],"enabled":true}]}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", duplicate, "client-secret"), http.StatusBadRequest)
+	response := performRequest(application, http.MethodPost, "/api/v1/jobs", `{}`, "secret")
 	assertStatus(t, response, http.StatusBadRequest)
 }
 

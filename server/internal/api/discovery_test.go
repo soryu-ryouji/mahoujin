@@ -53,11 +53,11 @@ func TestDiscoverNodeImportsAndSynchronizesWorkflow(t *testing.T) {
 	defer storage.Close()
 	providers := provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()}, provider.YuE2{})
 	application := New(storage, scheduler.New(storage, providers, t.TempDir(), nil), "secret", "", slog.New(slog.DiscardHandler))
-	response := performRequest(application, http.MethodPost, "/api/v1/nodes",
-		`{"name":"PC A","provider":"comfyui","baseUrl":"`+comfy.URL+`","hostId":"pc-a","pipelines":[],"enabled":true}`, "secret")
-	assertStatus(t, response, http.StatusCreated)
-	var node model.Node
-	if err := json.Unmarshal(response.Body.Bytes(), &node); err != nil {
+	now := time.Now()
+	node := model.Node{ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
+		BaseURL: comfy.URL, LocalURL: comfy.URL, HostID: "pc-a", ClientID: "client-a", ResourceID: "comfyui",
+		AgentURL: comfy.URL, Pipelines: []string{}, Enabled: true, Health: model.HealthUnknown, CreatedAt: now, UpdatedAt: now}
+	if err := storage.CreateNode(t.Context(), node); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,11 +75,14 @@ func TestDiscoverNodeImportsAndSynchronizesWorkflow(t *testing.T) {
 	if result.Imported != 1 || result.Updated != 0 || result.Existing != 0 {
 		t.Fatalf("first discovery counts = %#v", result)
 	}
-	if len(result.Models) != 1 || len(result.Workflows) != 2 || len(result.Node.Pipelines) != 1 {
+	if len(result.Models) != 1 || len(result.Workflows) != 2 || len(result.Node.Pipelines) != 0 {
 		t.Fatalf("first discovery = %#v", result)
 	}
-	if result.Node.Pipelines[0] != "comfyui-text2img" || result.Workflows[0].Pipeline != "comfyui-text2img" {
+	if result.Workflows[0].Pipeline != "comfyui-text2img" {
 		t.Fatalf("imported pipeline = %#v", result)
+	}
+	if !strings.Contains(strings.Join(result.Warnings, "\n"), "client 配置") {
+		t.Fatalf("discovery does not explain that pipelines must be declared by the client: %#v", result.Warnings)
 	}
 	if result.Workflows[1].Executable || result.Workflows[1].ImportStatus != "unsupported" {
 		t.Fatalf("UI workflow = %#v", result.Workflows[1])

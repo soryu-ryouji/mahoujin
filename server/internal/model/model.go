@@ -37,30 +37,28 @@ const (
 	JobCancelled JobStatus = "cancelled"
 )
 
+// Node is a generation resource reported by a mahoujin-client. BaseURL points
+// at the client agent proxy; LocalURL is the address the client itself uses.
 type Node struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Provider       Provider   `json:"provider"`
-	BaseURL        string     `json:"baseUrl"`
-	HostID         string     `json:"hostId"`
-	Pipelines      []string   `json:"pipelines"`
-	Enabled        bool       `json:"enabled"`
-	Blocked        bool       `json:"blocked"`
-	Health         Health     `json:"health"`
-	StatusMessage  string     `json:"statusMessage"`
-	LastCheckedAt  *time.Time `json:"lastCheckedAt"`
-	LastAssignedAt *time.Time `json:"lastAssignedAt"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
-}
-
-type NodeInput struct {
-	Name      string   `json:"name"`
-	Provider  Provider `json:"provider"`
-	BaseURL   string   `json:"baseUrl"`
-	HostID    string   `json:"hostId"`
-	Pipelines []string `json:"pipelines"`
-	Enabled   bool     `json:"enabled"`
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Provider        Provider   `json:"provider"`
+	BaseURL         string     `json:"baseUrl"`
+	LocalURL        string     `json:"localUrl"`
+	HostID          string     `json:"hostId"`
+	ClientID        string     `json:"clientId"`
+	ResourceID      string     `json:"resourceId"`
+	AgentURL        string     `json:"agentUrl"`
+	Pipelines       []string   `json:"pipelines"`
+	Enabled         bool       `json:"enabled"`
+	Blocked         bool       `json:"blocked"`
+	Health          Health     `json:"health"`
+	StatusMessage   string     `json:"statusMessage"`
+	LastCheckedAt   *time.Time `json:"lastCheckedAt"`
+	LastAssignedAt  *time.Time `json:"lastAssignedAt"`
+	LastHeartbeatAt *time.Time `json:"lastHeartbeatAt"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 }
 
 type Pipeline struct {
@@ -149,10 +147,23 @@ type GPUMetrics struct {
 	Temperature *float64 `json:"temperature"`
 }
 
+// ClientResource is declared by the client configuration. The server turns
+// each entry into a schedulable Node and routes requests through AgentURL.
+type ClientResource struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Provider  Provider `json:"provider"`
+	BaseURL   string   `json:"baseUrl"`
+	Pipelines []string `json:"pipelines"`
+	Enabled   bool     `json:"enabled"`
+}
+
 type ClientHeartbeat struct {
-	ClientID string       `json:"clientId"`
-	HostID   string       `json:"hostId"`
-	GPUs     []GPUMetrics `json:"gpus"`
+	ClientID  string           `json:"clientId"`
+	HostID    string           `json:"hostId"`
+	AgentURL  string           `json:"agentUrl"`
+	GPUs      []GPUMetrics     `json:"gpus"`
+	Resources []ClientResource `json:"resources"`
 }
 
 type HostMonitor struct {

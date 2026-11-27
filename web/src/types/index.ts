@@ -8,7 +8,11 @@ export interface ClusterNode {
   name: string
   provider: Provider
   baseUrl: string
+  localUrl: string
   hostId: string
+  clientId: string
+  resourceId: string
+  agentUrl: string
   pipelines: string[]
   enabled: boolean
   blocked: boolean
@@ -16,14 +20,10 @@ export interface ClusterNode {
   statusMessage: string
   lastCheckedAt: string | null
   lastAssignedAt: string | null
+  lastHeartbeatAt: string | null
   createdAt: string
   updatedAt: string
 }
-
-export type NodeInput = Pick<
-  ClusterNode,
-  'name' | 'provider' | 'baseUrl' | 'hostId' | 'pipelines' | 'enabled'
->
 
 export interface DiscoveredModel {
   kind: string

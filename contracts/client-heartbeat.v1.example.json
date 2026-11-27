@@ -1,6 +1,7 @@
 {
   "clientId": "client-a",
   "hostId": "host-a",
+  "agentUrl": "http://192.168.1.11:9100",
   "gpus": [
     {
       "index": 0,
@@ -10,6 +11,16 @@
       "memoryUsed": 2147483648,
       "memoryFree": 6442450944,
       "temperature": 61
+    }
+  ],
+  "resources": [
+    {
+      "id": "comfyui-main",
+      "name": "GPU PC / ComfyUI",
+      "provider": "comfyui",
+      "baseUrl": "http://127.0.0.1:8188",
+      "pipelines": ["character-image"],
+      "enabled": true
     }
   ]
 }

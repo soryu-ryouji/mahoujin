@@ -51,6 +51,7 @@ $BinaryName = if ($env:OS -eq 'Windows_NT') { 'mahoujin.exe' } else { 'mahoujin'
 $MahoujinPath = Join-Path $OutputDirectory $BinaryName
 $ClientBinaryName = if ($env:OS -eq 'Windows_NT') { 'mahoujin-client.exe' } else { 'mahoujin-client' }
 $ClientPath = Join-Path $OutputDirectory $ClientBinaryName
+$ClientExamplePath = Join-Path $OutputDirectory 'mahoujin-client.example.json'
 $PreviousCgoEnabled = $env:CGO_ENABLED
 try {
     $env:CGO_ENABLED = '0'
@@ -82,7 +83,9 @@ finally {
 }
 
 Write-Host ''
+Copy-Item -LiteralPath (Join-Path $ClientDir 'mahoujin-client.example.json') -Destination $ClientExamplePath -Force
 Write-Host "构建完成：$OutputDirectory"
 Write-Host "Mahoujin：$MahoujinPath"
 Write-Host "Client：$ClientPath"
+Write-Host "Client 配置样例：$ClientExamplePath"
 Write-Host "前端目录：$WebOutput"

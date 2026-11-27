@@ -104,14 +104,28 @@ CREATE INDEX IF NOT EXISTS artifacts_job_id_idx ON artifacts(job_id);
 	if err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
-	if err := s.ensureNodeBlockedColumn(); err != nil {
+	if err := s.ensureColumn("nodes", "blocked", `ALTER TABLE nodes ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return fmt.Errorf("migrate node host locks: %w", err)
+	}
+	for _, column := range []struct{ name, statement string }{
+		{"client_id", `ALTER TABLE nodes ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`},
+		{"resource_id", `ALTER TABLE nodes ADD COLUMN resource_id TEXT NOT NULL DEFAULT ''`},
+		{"agent_url", `ALTER TABLE nodes ADD COLUMN agent_url TEXT NOT NULL DEFAULT ''`},
+		{"local_url", `ALTER TABLE nodes ADD COLUMN local_url TEXT NOT NULL DEFAULT ''`},
+		{"last_heartbeat_at", `ALTER TABLE nodes ADD COLUMN last_heartbeat_at TEXT`},
+	} {
+		if err := s.ensureColumn("nodes", column.name, column.statement); err != nil {
+			return fmt.Errorf("migrate node resource column %s: %w", column.name, err)
+		}
+	}
+	if err := s.retireLegacyNodes(); err != nil {
+		return fmt.Errorf("retire manually registered nodes: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) ensureNodeBlockedColumn() error {
-	rows, err := s.db.Query(`PRAGMA table_info(nodes)`)
+func (s *Store) ensureColumn(table, column, statement string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return err
 	}
@@ -125,7 +139,7 @@ func (s *Store) ensureNodeBlockedColumn() error {
 			rows.Close()
 			return err
 		}
-		if name == "blocked" {
+		if name == column {
 			found = true
 		}
 	}
@@ -135,8 +149,29 @@ func (s *Store) ensureNodeBlockedColumn() error {
 	if found {
 		return nil
 	}
-	_, err = s.db.Exec(`ALTER TABLE nodes ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0`)
+	_, err = s.db.Exec(statement)
 	return err
+}
+
+// retireLegacyNodes removes node rows created through the former manual node
+// API. Resources now only exist while a client reports them. A node that still
+// owns a running job is kept but disabled until a later restart cleans it up.
+func (s *Store) retireLegacyNodes() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM nodes WHERE client_id = '' AND NOT EXISTS
+(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE nodes SET enabled = 0, health = 'offline',
+status_message = '旧版手工节点已停用：生成资源改由 mahoujin-client 配置并上报', updated_at = ?
+WHERE client_id = ''`, formatTime(time.Now())); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 var timeFormat = time.RFC3339Nano

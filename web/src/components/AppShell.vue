@@ -24,7 +24,7 @@ const mobileOpen = ref(false)
 
 const navigation = [
   { name: 'overview', label: '集群总览', icon: LayoutDashboard },
-  { name: 'nodes', label: '节点管理', icon: ServerCog },
+  { name: 'nodes', label: '资源节点', icon: ServerCog },
   { name: 'pipelines', label: '管线管理', icon: Workflow },
   { name: 'jobs', label: '任务中心', icon: ListTodo },
 ]

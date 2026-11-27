@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"sort"
 	"time"
 
 	"mahoujin/server/internal/model"
@@ -39,9 +38,9 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 	}
 	defer tx.Rollback()
 
-	var name, providerName, baseURL, hostID, rawPipelines string
-	err = tx.QueryRowContext(ctx, `SELECT name, provider, base_url, host_id, pipelines_json FROM nodes WHERE id = ?`, expected.ID).
-		Scan(&name, &providerName, &baseURL, &hostID, &rawPipelines)
+	var name, providerName, baseURL, hostID string
+	err = tx.QueryRowContext(ctx, `SELECT name, provider, base_url, host_id FROM nodes WHERE id = ?`, expected.ID).
+		Scan(&name, &providerName, &baseURL, &hostID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -80,7 +79,6 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 	}
 
 	now := time.Now()
-	attached := []string{}
 	for index, input := range inputs {
 		pipelineName, sourced := bySource[input.Source]
 		existing, exists := byName[pipelineName]
@@ -97,7 +95,6 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 				result.Status = "updated"
 			}
 			results[index] = result
-			attached = append(attached, pipelineName)
 			continue
 		}
 
@@ -121,34 +118,8 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 		byName[pipelineName] = pipeline
 		bySource[input.Source] = pipelineName
 		results[index] = PipelineSyncResult{Pipeline: pipelineName, Status: "imported"}
-		attached = append(attached, pipelineName)
 	}
 
-	if len(attached) > 0 {
-		var pipelines []string
-		if err := json.Unmarshal([]byte(rawPipelines), &pipelines); err != nil {
-			return nil, err
-		}
-		seen := make(map[string]struct{}, len(pipelines)+len(attached))
-		for _, pipeline := range pipelines {
-			seen[pipeline] = struct{}{}
-		}
-		for _, pipeline := range attached {
-			seen[pipeline] = struct{}{}
-		}
-		pipelines = pipelines[:0]
-		for pipeline := range seen {
-			pipelines = append(pipelines, pipeline)
-		}
-		sort.Strings(pipelines)
-		encoded, err := json.Marshal(pipelines)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET pipelines_json = ?, updated_at = ? WHERE id = ?`, string(encoded), formatTime(now), expected.ID); err != nil {
-			return nil, err
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

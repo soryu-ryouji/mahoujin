@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -66,44 +65,13 @@ func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
 	return input, nil
 }
 
-func (a *API) validateNode(ctx context.Context, input model.NodeInput) (model.NodeInput, error) {
-	input.Name = strings.TrimSpace(input.Name)
-	input.HostID = strings.TrimSpace(input.HostID)
-	if input.Name == "" || len([]rune(input.Name)) > 100 {
-		return input, invalid("节点名称不能为空且不能超过 100 个字符")
-	}
-	if !validProvider(input.Provider) {
-		return input, invalid("不支持的 Provider: %s", input.Provider)
-	}
-	if !namePattern.MatchString(input.HostID) {
-		return input, invalid("hostId 需为 1-64 位字母、数字、点、下划线或连字符")
-	}
-	parsed, err := url.Parse(strings.TrimSpace(input.BaseURL))
+func normalizeResourceBaseURL(value string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(value))
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
-		return input, invalid("baseUrl 必须是有效的 HTTP(S) 地址，且不能包含用户信息")
+		return "", invalid("资源 baseUrl 必须是有效的 HTTP(S) 地址，且不能包含用户信息")
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
-		return input, invalid("baseUrl 不能包含查询参数或片段")
+		return "", invalid("资源 baseUrl 不能包含查询参数或片段")
 	}
-	input.BaseURL = strings.TrimRight(parsed.String(), "/")
-	seen := map[string]bool{}
-	for index, name := range input.Pipelines {
-		name = strings.TrimSpace(name)
-		if seen[name] {
-			return input, invalid("节点重复关联管线 %s", name)
-		}
-		seen[name] = true
-		pipeline, err := a.store.GetPipeline(ctx, name)
-		if err != nil {
-			return input, invalid("节点关联的管线 %s 不存在", name)
-		}
-		if pipeline.Provider != input.Provider {
-			return input, invalid("节点 Provider 与管线 %s 不匹配", name)
-		}
-		input.Pipelines[index] = name
-	}
-	if input.Pipelines == nil {
-		input.Pipelines = []string{}
-	}
-	return input, nil
+	return strings.TrimRight(parsed.String(), "/"), nil
 }
