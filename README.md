@@ -6,7 +6,7 @@
 
 ## 调度规则
 
-- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Server 自动发现并关联可执行的 API Format workflow；手动 `pipelines` 仍可作为补充或覆盖。
+- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Server 自动发现并关联可执行的 API Format workflow；YuE2 资源只需声明地址，Server 自动创建默认管线。手动 `pipelines` 仍可作为补充或覆盖。
 - 节点 ID 由 `clientId + resourceId` 派生；client 重启后身份不变。
 - 同一 `hostId` 同时最多运行一个 GPU 重任务，跨 ComfyUI、YuE2 和不同端口生效。
 - 不同 `hostId` 并行执行。
@@ -54,24 +54,24 @@ Linux / macOS：
 release/
 ├── mahoujin                    # Windows 为 mahoujin.exe
 ├── mahoujin-client             # Windows 为 mahoujin-client.exe
-├── mahoujin.example.toml       # Server 配置样例
-├── mahoujin-client.example.toml
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建会替换两个可执行文件、`*.example.toml` 和 `web/`，保留输出目录中的其他文件；已有的 `mahoujin.toml` / `mahoujin-client.toml` 不会被创建或修改。不要把实际配置直接写在 example 文件里，复制成正式文件名再改。程序会自动托管同目录下的 `web/`。复制 Server 配置样例并修改 token：
+重复构建会替换两个可执行文件和 `web/`，保留输出目录中的其他文件。配置文件不再由构建生成，需要时用子命令创建：
 
 ```powershell
-Copy-Item .\release\mahoujin.example.toml .\release\mahoujin.toml
+.\release\mahoujin.exe init-config .\release\mahoujin.toml
 # 编辑 .\release\mahoujin.toml 里的 host、token、client_token
 .\release\mahoujin.exe --config .\release\mahoujin.toml
 ```
 
 ```bash
-cp ./release/mahoujin.example.toml ./release/mahoujin.toml
+./release/mahoujin init-config ./release/mahoujin.toml
 # 编辑 ./release/mahoujin.toml
 ./release/mahoujin --config ./release/mahoujin.toml
 ```
+
+`init-config` 接受文件路径或目录：传目录时在目录下创建 `mahoujin.toml`。目标文件已存在时拒绝覆盖，确认覆盖加 `--force`。
 
 配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
 
@@ -79,7 +79,17 @@ cp ./release/mahoujin.example.toml ./release/mahoujin.toml
 
 ## 目标机器资源配置
 
-Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，或用 `--client-token` / `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，按 [client/mahoujin-client.example.toml](client/mahoujin-client.example.toml) 创建配置文件：
+Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，或用 `--client-token` / `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，用子命令生成配置：
+
+```powershell
+.\mahoujin-client.exe init-config .\mahoujin-client.toml
+```
+
+```bash
+./mahoujin-client init-config ./mahoujin-client.toml
+```
+
+生成的文件包含一个 ComfyUI 资源示例。按实际环境修改 `server_url`、`token` 和资源地址；也可以传目录，文件名固定为 `mahoujin-client.toml`。
 
 ```toml
 server_url = "http://192.168.0.10:8080"
@@ -104,6 +114,8 @@ base_url = "http://127.0.0.1:8188"
 配置文件只需在启动时指定一次，`resources` 是资源声明的唯一来源；修改后重启 client 生效。client 启动日志会逐条打印已声明的资源、provider、管线与自动发现开关。
 
 ComfyUI 资源只写地址即可。Server 在资源首次上线时通过 client agent 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要固定管线或手动控制时，仍可在 `pipelines` 中显式声明；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
+
+YuE2 资源也只需写地址。它没有可扫描的 workflow，Server 会在首次心跳自动创建默认管线 `yue2-song` 并关联；多台 YuE2 机器共用这个管线名，由调度器选空闲主机。需要不同默认参数时才手动建管线。
 
 client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和资源列表，同时监听 `listen` 提供带鉴权的资源反向代理；server 通过它访问 ComfyUI。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 
@@ -148,8 +160,8 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. ComfyUI 资源可以只写地址，由 Server 自动发现管线（workflow 必须是 API Format）；也可以手动创建管线，或调用 `POST /api/v1/nodes/{id}/discover` 立即同步。
-2. 在每台生成机器的 `mahoujin-client.toml` 中声明资源与 `host_id`。ComfyUI 资源省略 `pipelines` 即启用自动发现；需要手动控制时再写 `pipelines`。
+1. ComfyUI 资源可以只写地址，由 Server 自动发现管线（workflow 必须是 API Format）；YuE2 资源也只写地址，Server 自动创建 `yue2-song`。也可以手动创建管线，或调用 `POST /api/v1/nodes/{id}/discover` 立即同步。
+2. 在每台生成机器的 `mahoujin-client.toml` 中声明资源与 `host_id`。ComfyUI / YuE2 资源省略 `pipelines` 即启用自动管线；需要手动控制时再写 `pipelines`。
 3. 启动 client，资源会出现在“资源节点”页；同时在“客户端”页可以看到在线客户端数、每个客户端的资源/管线数量和 GPU 占用。client 停止后资源与客户端状态自动消失。
 4. 在“任务”中选择管线并提交 JSON input，或通过 HTTP API 提交。
 

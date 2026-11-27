@@ -141,6 +141,8 @@ export interface NodeDiscoveryResponse {
   imported: number
   updated: number
   existing: number
+  pipeline?: Pipeline | null
+  status?: string
 }
 
 export interface NodeMonitorResponse {

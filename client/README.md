@@ -14,13 +14,13 @@ Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`
 
 ## 配置
 
-复制 [mahoujin-client.example.toml](mahoujin-client.example.toml) 为 `mahoujin-client.toml`，放在程序目录或当前工作目录，然后直接启动：
+运行子命令生成配置到指定路径，然后按实际环境修改 `server_url`、`token` 和资源地址：
 
 ```powershell
-.\mahoujin-client.exe
+.\mahoujin-client.exe init-config .\mahoujin-client.toml
 ```
 
-也可以用 `--config` 或 `MAHOUJIN_CLIENT_CONFIG` 指定路径：
+传目录时会在目录下创建 `mahoujin-client.toml`；文件已存在时拒绝覆盖，确认覆盖加 `--force`。也可以直接用 `--config` 或 `MAHOUJIN_CLIENT_CONFIG` 指定路径启动：
 
 ```powershell
 .\mahoujin-client.exe --config .\mahoujin-client.toml
@@ -93,13 +93,13 @@ base_url = "http://127.0.0.1:8188"
 | `provider` | 是 | `comfyui`、`yue2`，或 server 未来支持的 provider 名称 |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
 | `name` | 否 | 显示名称，省略时用 `id` |
-| `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 资源默认启用自动发现 |
-| `auto_pipelines` | 否 | 是否让 Server 自动发现管线；省略时的默认值见下 |
+| `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 自动发现 workflow，YuE2 自动注册默认 `yue2-song` |
+| `auto_pipelines` | 否 | 是否让 Server 自动注册管线；省略时的默认值见下 |
 | `enabled` | 否 | 是否参与调度，默认 `true` |
 
 资源只在 client 配置中维护。心跳里的 `resources` 是完整集合：从配置里删掉一个资源，server 会在下一次心跳时移除对应节点；client 停止超过 30 秒，其全部资源也会被移除。正在执行任务的资源会先停用，任务结束后再清理。
 
-### ComfyUI 自动发现管线
+### 自动发现与默认管线
 
 ComfyUI 资源只需要写 `provider` 和 `base_url`，不用再手写 `pipelines`：
 
@@ -112,15 +112,27 @@ base_url = "http://127.0.0.1:8188"
 
 Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 workflow，之后每 5 分钟同步一次。只有 **API Format** 且可执行的 workflow 会自动导入为管线并关联到该资源；UI Format 需要在 ComfyUI 页面重新导出。
 
+YuE2 没有可扫描的 workflow 文件，但只有一种生成能力。省略 `pipelines` 时，Server 会在首次心跳自动创建默认管线 `yue2-song`（`provider = "yue2"`、`kind = "audio"`），并关联到该资源：
+
+```toml
+[[resources]]
+id = "yue2-main"
+provider = "yue2"
+base_url = "http://127.0.0.1:18087"
+```
+
+需要固定默认参数或使用别的名字时，再显式写 `pipelines = ["yue2-song"]`；显式列表默认关闭自动发现。
+
 默认规则：
 
-- `pipelines` 省略 + provider 为 `comfyui`：`auto_pipelines` 默认 `true`。
-- `pipelines` 显式写成 `[]` 或非空列表：`auto_pipelines` 默认 `false`，保持手动模式。
+- `pipelines` 省略 + provider 为 `comfyui` 或 `yue2`：`auto_pipelines` 默认 `true`。
+- `pipelines = []`：ComfyUI 视为手动模式；YuE2 仍自动创建默认管线，因为空列表表示没有自定义管线。
+- `pipelines` 非空：`auto_pipelines` 默认 `false`，保持手动模式。
 - 显式 `auto_pipelines` 优先于以上默认值。
 
-手动 `pipelines` 和自动发现的管线是并集；手动声明的始终参与调度。自动发现失败或缺省时，资源详情会显示最后发现时间和错误，不会影响手动管线。当前只有 ComfyUI 支持自动发现，`yue2` 仍需手动声明。
+手动 `pipelines` 和自动发现的管线是并集；手动声明的始终参与调度。自动发现失败或缺省时，资源详情会显示最后发现时间和错误，不会影响手动管线。ComfyUI 自动导入 workflow；YuE2 自动注册默认 `yue2-song`，两者都不再要求手写管线。
 
-自动发现的管线按资源来源关联：同一 workflow 在多台机器上会各自导入，名称冲突时带哈希后缀。需要多台机器共用一个管线名并都能被调度时，在这些机器的配置里把同一个管线名写进 `pipelines` 即可。
+自动发现的管线按资源来源关联：同一 ComfyUI workflow 在多台机器上会各自导入，名称冲突时带哈希后缀；YuE2 的多台机器共用同一个 `yue2-song`，任务可以落到任意一台。需要多台机器共用一个自定义管线名并都能被调度时，在这些机器的配置里把同一个管线名写进 `pipelines` 即可。
 
 ## 运行参数
 

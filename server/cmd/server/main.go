@@ -37,6 +37,16 @@ type commandOptions struct {
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
+	if handled, err := runServerSubcommand(os.Args[1:]); handled {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	options, err := parseCommandOptions(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		return
@@ -288,6 +298,11 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	}
 
 	flags := flag.NewFlagSet("mahoujin", flag.ContinueOnError)
+	flags.Usage = func() {
+		fmt.Fprintf(flags.Output(), "用法：mahoujin [选项]\n")
+		fmt.Fprintf(flags.Output(), "      mahoujin init-config [--force] <配置文件路径或目录>\n\n")
+		flags.PrintDefaults()
+	}
 	flags.String("config", "", "Server TOML 配置文件路径（默认读取当前目录或程序目录的 "+defaultConfigName+"）")
 	host := flags.String("host", defaultHost, "HTTP 监听地址")
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")

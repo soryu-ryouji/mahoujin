@@ -56,6 +56,29 @@ func (s *Store) CreatePipeline(ctx context.Context, pipeline model.Pipeline) err
 	return err
 }
 
+// EnsurePipeline inserts the pipeline only when its name is unused, then
+// returns the stored row. It never overwrites an existing pipeline: callers
+// must check provider and kind before associating it with a resource.
+func (s *Store) EnsurePipeline(ctx context.Context, pipeline model.Pipeline) (model.Pipeline, bool, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO pipelines
+(name, kind, provider, description, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(name) DO NOTHING`,
+		pipeline.Name, pipeline.Kind, pipeline.Provider, pipeline.Description, string(pipeline.Config),
+		formatTime(pipeline.CreatedAt), formatTime(pipeline.UpdatedAt))
+	if err != nil {
+		return model.Pipeline{}, false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return model.Pipeline{}, false, err
+	}
+	stored, err := s.GetPipeline(ctx, pipeline.Name)
+	if err != nil {
+		return model.Pipeline{}, false, err
+	}
+	return stored, affected > 0, nil
+}
+
 func (s *Store) UpdatePipeline(ctx context.Context, originalName string, pipeline model.Pipeline) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE pipelines SET name = ?, kind = ?, provider = ?, description = ?,
 config_json = ?, updated_at = ? WHERE name = ?`, pipeline.Name, pipeline.Kind, pipeline.Provider,

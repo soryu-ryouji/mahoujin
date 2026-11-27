@@ -43,7 +43,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 -AdvertiseUrl 'http://本机IP:9100'
 ```
 
-该命令生成包含 token 的 `mahoujin-client.toml`。不要把这个文件复制回公共 ZIP。重复配置会拒绝覆盖，确认覆盖时添加 `-Force`。
+该命令生成包含 token 的 `mahoujin-client.toml`。默认启用 `auto_pipelines`，Server 首次心跳会自动创建 `yue2-song`，不需要手写 `pipelines`。不要把这个文件复制回公共 ZIP。重复配置会拒绝覆盖，确认覆盖时添加 `-Force`。
 
 ### 启动
 
@@ -97,3 +97,7 @@ Invoke-RestMethod 'http://127.0.0.1:18087/props'
 Mahoujin 的 YuE2 Provider 当前面向 `/synth` 歌曲生成；转谱模型虽然随包提供，不代表 Mahoujin 已实现 `/transcribe` 管线。
 
 同一台电脑不要同时运行 ComfyUI 生图和 YuE2 生成等 GPU 重任务。不同电脑之间可以由 Mahoujin 并行调度。
+
+## 复制到其他电脑
+
+整个节点目录可以直接复制到另一台 Windows 电脑，不需要重新安装。每台机器重新运行 `verify.ps1` 和 `configure.ps1`，`NodeId` 必须不同；不要把带 token 的 `mahoujin-client.toml`、`run\`、`logs\` 一起复制。详细步骤见包内 `复制部署说明.md`。

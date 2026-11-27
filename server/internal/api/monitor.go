@@ -180,6 +180,7 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		a.handleError(writer, err)
 		return
 	}
+	nodes = a.ensureYuE2Pipelines(request.Context(), nodes)
 	monitor := a.monitor.record(heartbeat, receivedAt)
 	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{

@@ -151,10 +151,17 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			seenPipelines[pipeline] = true
 			pipelines = append(pipelines, pipeline)
 		}
-		// Omitting pipelines opts a ComfyUI resource into server-side discovery.
-		// An explicit list keeps the manual mode; autoPipelines can force
-		// discovery on or off.
-		autoPipelines := provider == "comfyui" && item.Pipelines == nil
+		// Omitting pipelines opts a ComfyUI resource into server-side
+		// discovery. YuE2 has a single default pipeline, so an explicit empty
+		// list means the same thing; only a non-empty list selects manual
+		// mode. autoPipelines can force the decision either way.
+		autoPipelines := false
+		switch provider {
+		case "comfyui":
+			autoPipelines = item.Pipelines == nil
+		case "yue2":
+			autoPipelines = len(pipelines) == 0
+		}
 		if item.AutoPipelines != nil {
 			autoPipelines = *item.AutoPipelines
 		}

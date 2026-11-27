@@ -95,6 +95,6 @@ python scripts/mahoujin.py cancel <job-id>
 - 不用管理 token 调用 client 心跳或 agent 接口。
 - 不下载到系统目录，不覆盖已有文件；确需覆盖时先取得用户同意并使用 `--force`。
 - 不把示例里的模型名当作目标机真实模型；ComfyUI checkpoint 必须以节点实际安装为准。
-- YuE2 示例要求 Server 已接入 YuE2 Provider，并已创建对应音频管线；节点或管线不存在时先报告，不把示例视为已完成接入的证明。
+- YuE2 示例要求 Server 已接入 YuE2 Provider。节点首次心跳时 Server 会自动创建 `yue2-song`；如果管线仍不存在，先报告接入或心跳问题，不把示例视为已完成接入的证明。
 
 需要手写 HTTP、理解完整字段或处理错误时读取 [API 参考](references/api.md)。需要创作歌曲时读取 [YuE2 指南](references/yue2.md)，需要调整 ComfyUI 参数时读取 [ComfyUI 指南](references/comfyui.md)。

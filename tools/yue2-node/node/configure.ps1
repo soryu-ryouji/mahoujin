@@ -13,7 +13,7 @@ param(
     [ValidateRange(1, 65535)]
     [int]$YuePort = 18087,
 
-    [string]$Pipeline = 'yue2-song',
+    [string]$Pipeline = '',
 
     [switch]$Force
 )
@@ -26,7 +26,7 @@ if ($NodeId -notmatch $namePattern) {
 if ([string]::IsNullOrWhiteSpace($HostId)) {
     $HostId = $NodeId
 }
-if ($HostId -notmatch $namePattern -or $Pipeline -notmatch $namePattern) {
+if ($HostId -notmatch $namePattern -or ($Pipeline -ne '' -and $Pipeline -notmatch $namePattern)) {
     throw 'HostId 或 Pipeline 格式无效'
 }
 
@@ -86,12 +86,23 @@ $lines += @(
     ('name = ' + (ConvertTo-TomlString ($NodeId + ' / YuE2'))),
     'provider = "yue2"',
     ('base_url = "http://127.0.0.1:' + $YuePort + '"'),
-    ('pipelines = ["' + $Pipeline + '"]'),
-    'enabled = true',
-    ''
+    'enabled = true'
 )
+if ($Pipeline -ne '') {
+    $lines += ('pipelines = ["' + $Pipeline + '"]')
+}
+else {
+    $lines += 'auto_pipelines = true'
+}
+$lines += ''
 $encoding = New-Object Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($configPath, ($lines -join [Environment]::NewLine), $encoding)
 Write-Host "已写入 $configPath"
 Write-Host "节点：$NodeId；YuE2：http://127.0.0.1:$YuePort；agent：0.0.0.0:9100"
+if ($Pipeline -ne '') {
+    Write-Host "手动管线：$Pipeline"
+}
+else {
+    Write-Host '管线：Server 首次心跳时自动创建 yue2-song'
+}
 Write-Host 'token 没有显示在终端中。接下来运行 .\start.ps1。'

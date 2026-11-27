@@ -287,7 +287,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\start.ps1
 ```
 
-`configure.ps1` 会提示输入 client token，并写入带 `yue2-song` 管线的 `mahoujin-client.toml`。同一台机器如果还有 ComfyUI 的 client，两边必须使用相同的 `host_id`，否则 GPU 任务可能并行。
+`configure.ps1` 会提示输入 client token，并写入 `mahoujin-client.toml`。YuE2 资源不写 `pipelines`，Server 首次心跳会自动创建 `yue2-song` 并关联。同一台机器如果还有 ComfyUI 的 client，两边必须使用相同的 `host_id`，否则 GPU 任务可能并行。
 
 只验证 YuE2，不接 Mahoujin：
 

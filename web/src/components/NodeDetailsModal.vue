@@ -33,6 +33,11 @@ const pipelineTags = computed(() => {
   return node.pipelines.map((name) => ({ name, auto: !manual.has(name) && discovered.has(name) }))
 })
 
+const canDiscover = computed(() => {
+  const node = currentNode.value
+  return node?.provider === 'comfyui' || (node?.provider === 'yue2' && node.autoPipelines)
+})
+
 const workflowStatusLabels: Record<string, string> = {
   imported: '已导入', updated: '已更新', existing: '已同步', conflict: '名称冲突', unsupported: '不可执行', pending: '待导入',
 }
@@ -105,7 +110,8 @@ onBeforeUnmount(() => {
       <div class="detail-summary">
         <StatusBadge :status="currentNode.health" :label="nodeHealthLabels[currentNode.health]" />
         <span>{{ currentNode.id }}</span>
-        <span v-if="discovery">导入 {{ discovery.imported }} · 更新 {{ discovery.updated }} · 未变化 {{ discovery.existing }}</span>
+        <span v-if="discovery && currentNode.provider === 'comfyui'">导入 {{ discovery.imported }} · 更新 {{ discovery.updated }} · 未变化 {{ discovery.existing }}</span>
+        <span v-else-if="discovery?.pipeline">管线 {{ discovery.pipeline.name }} · {{ discovery.status === 'imported' ? '已创建' : '已同步' }}</span>
       </div>
       <LoadingState v-if="loading" label="正在读取节点资源并同步 API Format 管线…" class="loading-state--compact" />
       <ErrorState v-else-if="error" :message="error" @retry="discover" />
@@ -173,7 +179,7 @@ onBeforeUnmount(() => {
           <div v-if="pipelineTags.length" class="tag-list detail-pipelines">
             <span v-for="tag in pipelineTags" :key="tag.name" class="tag" :class="{ 'tag--accent': tag.auto }" :title="tag.auto ? '自动发现' : 'client 手动声明'">{{ tag.name }}</span>
           </div>
-          <p v-else-if="currentNode.autoPipelines" class="subtle">尚未发现可执行的 API Format workflow；Server 会在下次自动发现时重试。</p>
+          <p v-else-if="currentNode.autoPipelines" class="subtle">{{ currentNode.provider === 'yue2' ? 'Server 会自动创建 yue2-song；若一直为空，检查 client 心跳和 Server 日志。' : '尚未发现可执行的 API Format workflow；Server 会在下次自动发现时重试。' }}</p>
           <p v-else class="subtle">该资源没有在 client 配置的 resources.pipelines 中声明管线，也未启用自动发现。</p>
         </section>
 
@@ -185,7 +191,7 @@ onBeforeUnmount(() => {
               <div class="model-card__names"><code v-for="name in model.names.slice(0, 60)" :key="name" :title="`${model.nodeTypes.join(', ')}\n${name}`">{{ name }}</code><span v-if="model.names.length > 60">另 {{ model.names.length - 60 }} 个…</span></div>
             </article>
           </div>
-          <p v-else class="subtle">ComfyUI 未返回可识别的模型选项。</p>
+          <p v-else class="subtle">{{ currentNode.provider === 'yue2' ? 'YuE2 不提供模型清单，使用节点启动时加载的模型。' : 'ComfyUI 未返回可识别的模型选项。' }}</p>
         </section>
 
         <section class="detail-section">
@@ -199,7 +205,7 @@ onBeforeUnmount(() => {
               </tr></tbody>
             </table>
           </div>
-          <p v-else class="subtle">没有发现已保存的 workflow。</p>
+          <p v-else class="subtle">{{ currentNode.provider === 'yue2' ? 'YuE2 没有 workflow 文件，任务参数由 input 提供。' : '没有发现已保存的 workflow。' }}</p>
         </section>
 
         <div v-for="warning in discovery.warnings" :key="warning" class="inline-alert inline-alert--warning"><TriangleAlert :size="16" />{{ warning }}</div>
@@ -207,7 +213,7 @@ onBeforeUnmount(() => {
     </div>
     <template #footer>
       <button class="button button--secondary" type="button" @click="emit('close')">关闭</button>
-      <button class="button button--primary" type="button" :disabled="loading || currentNode?.provider !== 'comfyui'" @click="discover"><RefreshCw :size="16" :class="{ spin: loading }" />重新发现并同步</button>
+      <button class="button button--primary" type="button" :disabled="loading || !canDiscover" @click="discover"><RefreshCw :size="16" :class="{ spin: loading }" />重新发现并同步</button>
     </template>
   </AppModal>
 </template>

@@ -36,8 +36,45 @@ func (a *API) handleDiscoverNode(writer http.ResponseWriter, request *http.Reque
 		a.handleError(writer, err)
 		return
 	}
+	if node.Provider == model.ProviderYuE2 {
+		if !node.AutoPipelines {
+			writeJSON(writer, http.StatusOK, map[string]any{
+				"node": node, "pipeline": nil, "status": "manual",
+				"system": nil, "models": []any{}, "workflows": []any{},
+				"imported": 0, "updated": 0, "existing": 0,
+				"monitor":  a.monitor.snapshot(node.ClientID, time.Now()),
+				"warnings": []string{"该资源使用手动管线；设置 auto_pipelines = true 后可由 Server 自动创建 yue2-song"},
+			})
+			return
+		}
+		pipeline, created, err := a.ensureYuE2Pipeline(request.Context(), node)
+		if err != nil {
+			if errors.Is(err, store.ErrNodeChanged) {
+				writeError(writer, http.StatusConflict, "node_changed", "注册期间节点配置已变化，请重试")
+				return
+			}
+			writeError(writer, http.StatusConflict, "yue2_pipeline_conflict", err.Error())
+			return
+		}
+		node, err = a.store.GetNode(request.Context(), node.ID)
+		if err != nil {
+			a.handleError(writer, err)
+			return
+		}
+		status := "existing"
+		if created {
+			status = "imported"
+		}
+		writeJSON(writer, http.StatusOK, map[string]any{
+			"node": node, "pipeline": pipeline, "status": status,
+			"system": nil, "models": []any{}, "workflows": []any{},
+			"imported": boolToInt(created), "updated": 0, "existing": boolToInt(!created),
+			"monitor": a.monitor.snapshot(node.ClientID, time.Now()), "warnings": []string{},
+		})
+		return
+	}
 	if node.Provider != model.ProviderComfyUI {
-		writeError(writer, http.StatusBadRequest, "discovery_unsupported", "当前仅支持 ComfyUI 节点资源发现")
+		writeError(writer, http.StatusBadRequest, "discovery_unsupported", "当前仅支持 ComfyUI 和 YuE2 节点资源发现")
 		return
 	}
 	discovery, counts, warnings, err := a.discoverNode(request.Context(), node)
@@ -280,6 +317,13 @@ func truncatePipelineName(base, suffix string) string {
 		}
 	}
 	return base + suffix
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func pipelineSlug(value string) string {

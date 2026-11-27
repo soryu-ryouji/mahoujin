@@ -94,7 +94,7 @@
             "type": "array",
             "maxItems": 64,
             "uniqueItems": true,
-            "description": "手动声明的管线。为空时由 autoPipelines 决定是否由 server 自动发现。",
+            "description": "手动声明的管线。为空时由 autoPipelines 决定是否由 server 自动注册；ComfyUI 导入 workflow，YuE2 创建默认 yue2-song。",
             "items": {
               "type": "string",
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
@@ -102,7 +102,7 @@
           },
           "autoPipelines": {
             "type": "boolean",
-            "description": "为 true 时 server 通过 agent 自动读取 ComfyUI workflow 并关联可执行管线；手动 pipelines 仍然有效。"
+            "description": "为 true 时：ComfyUI 资源由 server 读取 workflow 并关联可执行管线，YuE2 资源由 server 创建默认 yue2-song；手动 pipelines 仍然有效。"
           },
           "enabled": { "type": "boolean" }
         }

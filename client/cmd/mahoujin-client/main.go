@@ -51,6 +51,16 @@ var clientNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
+	if handled, err := runClientSubcommand(os.Args[1:]); handled {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	config, err := parseClientConfig(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		return
@@ -93,6 +103,11 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	defaultAdvertise := firstNonEmpty(os.Getenv("MAHOUJIN_CLIENT_ADVERTISE_URL"), file.AdvertiseURL)
 
 	flags := flag.NewFlagSet("mahoujin-client", flag.ContinueOnError)
+	flags.Usage = func() {
+		fmt.Fprintf(flags.Output(), "用法：mahoujin-client [选项]\n")
+		fmt.Fprintf(flags.Output(), "      mahoujin-client init-config [--force] <配置文件路径或目录>\n\n")
+		flags.PrintDefaults()
+	}
 	flags.String("config", "", "客户端 TOML 配置文件路径（默认读取当前目录或程序目录的 "+defaultConfigName+"）")
 	server := flags.String("server", defaultServer, "Mahoujin Server HTTP(S) 地址")
 	clientID := flags.String("client-id", defaultClientID, "客户端唯一标识")
@@ -313,8 +328,8 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		if resource.Enabled && !resource.AutoPipelines && len(resource.Pipelines) == 0 {
 			logger.Warn("资源未声明管线且未启用自动发现，Server 不会把任务分配给它", "id", resource.ID)
 		}
-		if resource.AutoPipelines && resource.Provider != "comfyui" {
-			logger.Warn("当前仅 ComfyUI 支持自动发现管线", "id", resource.ID, "provider", resource.Provider)
+		if resource.AutoPipelines && resource.Provider != "comfyui" && resource.Provider != "yue2" {
+			logger.Warn("当前仅 ComfyUI 和 YuE2 支持自动管线", "id", resource.ID, "provider", resource.Provider)
 		}
 	}
 	httpClient := &http.Client{Timeout: 10 * time.Second}

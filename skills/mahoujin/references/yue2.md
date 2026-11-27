@@ -1,6 +1,6 @@
 # YuE2 音频任务
 
-本 Skill 通过 Mahoujin 的 `yue2` Provider 调用歌曲生成，不需要 YuE2 Studio MCP。示例假设 Server 已完成 Provider 接入、节点在线，并存在名为 `yue2-song` 的音频管线；其他名称以 `pipelines` 实际返回为准。
+本 Skill 通过 Mahoujin 的 `yue2` Provider 调用歌曲生成，不需要 YuE2 Studio MCP。示例假设 Server 已完成 Provider 接入、节点在线；YuE2 节点首次上线时 Server 会自动创建默认管线 `yue2-song`，其他名称以 `pipelines` 实际返回为准。
 
 ## 管线与输入
 

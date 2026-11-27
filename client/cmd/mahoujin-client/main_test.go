@@ -93,8 +93,8 @@ enabled = false
 	if !config.Resources[2].AutoPipelines || len(config.Resources[2].Pipelines) != 1 {
 		t.Fatalf("explicit autoPipelines must win over the manual default: %#v", config.Resources[2])
 	}
-	if config.Resources[3].Name != "yue2" || config.Resources[3].Enabled || config.Resources[3].AutoPipelines {
-		t.Fatalf("last resource = %#v", config.Resources[3])
+	if config.Resources[3].Name != "yue2" || config.Resources[3].Enabled || !config.Resources[3].AutoPipelines {
+		t.Fatalf("empty YuE2 pipelines must opt into the default pipeline: %#v", config.Resources[3])
 	}
 
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "environment-secret")
