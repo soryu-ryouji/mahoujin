@@ -17,9 +17,7 @@ const router = createRouter({
       children: [
         {
           path: '',
-          name: 'overview',
-          component: () => import('../views/OverviewView.vue'),
-          meta: { title: '集群总览' },
+          redirect: { name: 'clients' },
         },
         {
           path: 'clients',

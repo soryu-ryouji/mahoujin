@@ -146,22 +146,15 @@ onMounted(() => void pipelines.load())
 </script>
 
 <template>
-  <div class="pipelines-page">
-    <header class="page-head">
-      <div>
-        <h1>管线</h1>
-        <p>{{ pipelines.items.length }} 条命名管线 · {{ pipelines.items.filter(p => p.kind === 'image').length }} 图像 · {{ pipelines.items.filter(p => p.kind === 'audio').length }} 音频</p>
-      </div>
-      <div class="page-head__actions">
-        <button class="icon-button" type="button" title="刷新管线" aria-label="刷新管线" :disabled="pipelines.loading" @click="pipelines.load"><RefreshCw :size="15" :class="{ spin: pipelines.loading }" /></button>
-        <button class="button button--primary button--small" @click="openCreate"><Plus :size="15" />新建管线</button>
-      </div>
-    </header>
-
+  <div class="pipelines-page page">
     <section class="panel pipeline-explorer">
       <div class="filter-bar">
         <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线名称或描述…" aria-label="搜索管线" /></div>
-        <div class="filter-bar__right"><select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="audio">音频生成</option></select></div>
+        <div class="filter-bar__right">
+          <select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="audio">音频生成</option></select>
+          <button class="icon-button icon-button--small" type="button" title="刷新管线" aria-label="刷新管线" :disabled="pipelines.loading" @click="pipelines.load"><RefreshCw :size="15" :class="{ spin: pipelines.loading }" /></button>
+          <button class="button button--primary button--small" @click="openCreate"><Plus :size="15" />新建管线</button>
+        </div>
       </div>
       <ErrorState v-if="pipelines.error" :message="pipelines.error" @retry="pipelines.load" />
       <LoadingState v-if="pipelines.loading && !pipelines.loaded" label="正在获取管线配置…" />

@@ -16,13 +16,11 @@ import LoadingState from '../components/LoadingState.vue'
 import NodeDetailsModal from '../components/NodeDetailsModal.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useNodesStore } from '../stores/nodes'
-import { useSummaryStore } from '../stores/summary'
 import type { ClusterNode, NodeHealth } from '../types'
 import { errorMessage, formatDate, nodeHealthLabels, providerLabels } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
 const nodes = useNodesStore()
-const summary = useSummaryStore()
 const toasts = useToasts()
 const search = ref('')
 const healthFilter = ref<NodeHealth | ''>('')
@@ -63,22 +61,11 @@ function providerLabel(node: ClusterNode): string {
 
 onMounted(() => {
   void nodes.load()
-  void summary.load(true)
 })
 </script>
 
 <template>
-  <div class="nodes-page">
-    <header class="page-head">
-      <div>
-        <h1>资源节点</h1>
-        <p>{{ summary.data?.clients.online ?? 0 }}/{{ summary.data?.clients.total ?? 0 }} 客户端在线 · {{ nodes.items.length }} 个资源 · {{ nodes.items.filter(n => n.health === 'online').length }} 在线 · {{ nodes.items.filter(n => !n.enabled).length }} 停用 · 由 client 上报</p>
-      </div>
-      <div class="page-head__actions">
-        <button class="icon-button" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="15" :class="{ spin: nodes.loading }" /></button>
-      </div>
-    </header>
-
+  <div class="nodes-page page">
     <section v-if="nodes.items.some(node => node.blocked)" class="host-lock-banner" role="alert">
       <span><LockKeyhole :size="20" /></span><div><strong>主机锁定 / 需确认 GPU 空闲</strong><p>远端任务停止状态尚未确认，同 hostId 的所有资源均已暂停派单。实际检查 ComfyUI / YuE2 均空闲后，再使用对应资源的解锁操作。</p></div>
     </section>
@@ -90,6 +77,7 @@ onMounted(() => {
           <select v-model="healthFilter" class="select select--compact" aria-label="按健康状态筛选">
             <option value="">全部健康状态</option><option value="online">在线</option><option value="offline">离线</option><option value="unknown">未检查</option>
           </select>
+          <button class="icon-button icon-button--small" type="button" title="刷新资源" aria-label="刷新资源" :disabled="nodes.loading" @click="nodes.load"><RefreshCw :size="15" :class="{ spin: nodes.loading }" /></button>
         </div>
       </div>
 

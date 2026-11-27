@@ -261,11 +261,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="jobs-page">
-    <header class="page-head">
-      <h1>任务中心</h1>
-    </header>
-
+  <div class="jobs-page page">
     <section class="panel jobs-panel">
       <div class="job-filter-bar">
         <div class="segmented-filter" aria-label="按任务状态筛选">

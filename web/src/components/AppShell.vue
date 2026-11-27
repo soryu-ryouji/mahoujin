@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
-import { LayoutDashboard, ListTodo, LogOut, MonitorSmartphone, ServerCog, Workflow } from 'lucide-vue-next'
+import { ListTodo, LogOut, MonitorSmartphone, ServerCog, Workflow } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
 import { useAuthStore } from '../stores/auth'
 import { useSummaryStore } from '../stores/summary'
@@ -11,7 +11,6 @@ const auth = useAuthStore()
 const summary = useSummaryStore()
 
 const navigation = [
-  { name: 'overview', label: '总览', icon: LayoutDashboard },
   { name: 'clients', label: '客户端', icon: MonitorSmartphone },
   { name: 'nodes', label: '资源', icon: ServerCog },
   { name: 'pipelines', label: '管线', icon: Workflow },
@@ -37,7 +36,7 @@ onBeforeUnmount(() => window.clearInterval(summaryTimer))
   <div class="app-shell">
     <header class="app-header">
       <div class="app-header__inner">
-        <RouterLink class="app-brand" :to="{ name: 'overview' }" aria-label="Mahoujin 总览">
+        <RouterLink class="app-brand" :to="{ name: 'clients' }" aria-label="Mahoujin 客户端">
           <BrandMark :size="28" /><strong>Mahoujin</strong>
         </RouterLink>
         <nav class="app-nav" aria-label="主导航">

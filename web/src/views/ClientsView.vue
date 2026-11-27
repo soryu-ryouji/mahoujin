@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Cpu, Gauge, Layers, MonitorSmartphone, RefreshCw, Search, TriangleAlert } from 'lucide-vue-next'
+import { Cpu, Gauge, Layers, MonitorSmartphone, Search, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -33,12 +33,7 @@ const filteredClients = computed(() => {
   })
 })
 
-const totals = computed(() => ({
-  resources: clients.items.reduce((sum, client) => sum + client.resourceCount, 0),
-  pipelines: clients.items.reduce((sum, client) => sum + client.pipelineCount, 0),
-}))
-
-const offlineCount = computed(() => clients.items.filter((client) => !client.online).length)
+const offlineHint = '离线客户端的资源不会派单；超过 5 分钟未上报会从列表移除。'
 
 function usagePercent(used: number, total: number): number {
   return total > 0 ? Math.min(100, Math.max(0, used / total * 100)) : 0
@@ -108,22 +103,10 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
 </script>
 
 <template>
-  <div class="clients-page">
-    <header class="page-head">
-      <div>
-        <h1>客户端</h1>
-        <p>{{ clients.onlineCount }} / {{ clients.items.length }} 客户端在线 · {{ totals.resources }} 个资源 · {{ totals.pipelines }} 条管线 · 每 10 秒刷新</p>
-      </div>
-      <div class="page-head__actions">
-        <button class="icon-button" type="button" title="刷新客户端" aria-label="刷新客户端" :disabled="clients.loading" @click="loadAll()">
-          <RefreshCw :size="15" :class="{ spin: clients.loading }" />
-        </button>
-      </div>
-    </header>
-
-    <section v-if="offlineCount" class="inline-alert inline-alert--warning" role="status">
+  <div class="clients-page page">
+    <section v-if="clients.items.length && !clients.onlineCount" class="inline-alert inline-alert--warning" role="status">
       <TriangleAlert :size="16" />
-      <span>{{ offlineCount }} 个客户端心跳已过期，资源已停止派单；停止超过 5 分钟的客户端会从列表移除。</span>
+      <span>所有客户端均离线，资源已停止派单；恢复心跳后会自动继续。</span>
     </section>
 
     <section class="panel">
@@ -148,7 +131,9 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
               <span>主机 <code>{{ client.hostId || '未指定' }}</code> · 心跳 {{ formatDate(client.lastHeartbeat, true) }}</span>
             </div>
             <div class="client-card__badges">
-              <StatusBadge :status="client.online ? 'online' : 'offline'" :label="client.online ? '在线' : '离线'" />
+              <span :title="client.online ? undefined : offlineHint">
+                <StatusBadge :status="client.online ? 'online' : 'offline'" :label="client.online ? '在线' : '离线'" />
+              </span>
               <StatusBadge v-if="client.runningJobs" status="busy" :label="`${client.runningJobs} 个任务`" />
             </div>
           </header>
