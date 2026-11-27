@@ -67,6 +67,41 @@ func TestAgentProxiesResourceRequests(t *testing.T) {
 	}
 }
 
+func TestAgentPreservesEncodedSlashes(t *testing.T) {
+	escapedPath := ""
+	backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		escapedPath = request.URL.EscapedPath()
+		if escapedPath != "/api/userdata/workflows%2Fqwen_image_2_1_t2i_gguf.json" {
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte("workflow"))
+	}))
+	defer backend.Close()
+	agent, err := New("client-a", "host-a", "secret", []resource.Resource{{
+		ID: "comfyui", Name: "ComfyUI", Provider: "comfyui", BaseURL: backend.URL, Enabled: true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(agent)
+	defer server.Close()
+
+	request, _ := http.NewRequest(http.MethodGet, server.URL+"/agent/v1/resources/comfyui/api/userdata/workflows%2Fqwen_image_2_1_t2i_gguf.json", nil)
+	request.Header.Set("Authorization", "Bearer secret")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, escaped path = %q", response.StatusCode, escapedPath)
+	}
+	if escapedPath != "/api/userdata/workflows%2Fqwen_image_2_1_t2i_gguf.json" {
+		t.Fatalf("escaped path = %q", escapedPath)
+	}
+}
+
 func TestAgentRejectsUnauthorizedUnknownAndDisabled(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		_, _ = writer.Write([]byte("ok"))

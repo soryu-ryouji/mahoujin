@@ -115,6 +115,12 @@ func (a *Agent) handleResource(writer http.ResponseWriter, request *http.Request
 	if !strings.HasPrefix(suffix, "/") {
 		suffix = "/" + suffix
 	}
+	// Keep RawPath as well: ComfyUI's userdata route requires an encoded slash
+	// (workflows%2Ffile.json) and returns 404 for the decoded form.
+	escapedSuffix := strings.TrimPrefix(request.URL.EscapedPath(), PathPrefix+id)
+	if !strings.HasPrefix(escapedSuffix, "/") {
+		escapedSuffix = "/" + escapedSuffix
+	}
 	if request.Body != nil {
 		request.Body = http.MaxBytesReader(writer, request.Body, maxRequestBody)
 	}
@@ -123,7 +129,10 @@ func (a *Agent) handleResource(writer http.ResponseWriter, request *http.Request
 			out.Out.URL.Scheme = target.Scheme
 			out.Out.URL.Host = target.Host
 			out.Out.URL.Path = joinURLPath(target.Path, suffix)
-			out.Out.URL.RawPath = ""
+			out.Out.URL.RawPath = joinURLPath(target.EscapedPath(), escapedSuffix)
+			if out.Out.URL.RawPath == out.Out.URL.Path {
+				out.Out.URL.RawPath = ""
+			}
 			out.Out.URL.RawQuery = out.In.URL.RawQuery
 			out.Out.Host = target.Host
 			// The client token authenticates server-to-client traffic only; never
