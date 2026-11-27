@@ -28,6 +28,12 @@ skills/     可复制给其他 AI Agent 的 Mahoujin 调用技能、示例与脚
 
 [skills/mahoujin/](skills/mahoujin/SKILL.md) 面向不使用 MCP 的 AI Agent：通过中心 HTTP API 发现节点和管线、提交 ComfyUI / YuE2 任务、等待并下载产物。整个 `skills/mahoujin/` 目录可以单独复制，附带 Python 标准库调用脚本、示例和本地模拟 Server 测试。
 
+## 组件准备与一键部署
+
+ComfyUI 和 YuE2 的全套组件获取见 [docs/deploy.md](docs/deploy.md)：ComfyUI portable、自定义节点、Qwen-Image 2.1 / FLUX 模型，YuE2 运行库、五个固定模型，以及节点包的构建和目标机部署步骤。
+
+已构建的 YuE2 离线包位于 `release/`（不纳入版本管理）。目标机解压后按包内 `README.md` 依次执行 `verify.ps1`、`configure.ps1`、`start.ps1`。
+
 ## 构建部署产物
 
 Windows PowerShell：
@@ -99,7 +105,7 @@ base_url = "http://127.0.0.1:8188"
 
 ComfyUI 资源只写地址即可。Server 在资源首次上线时通过 client agent 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要固定管线或手动控制时，仍可在 `pipelines` 中显式声明；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
 
-client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度和资源列表，同时监听 `listen` 提供带鉴权的资源反向代理；server 通过它访问 ComfyUI。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
+client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和资源列表，同时监听 `listen` 提供带鉴权的资源反向代理；server 通过它访问 ComfyUI。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 
 Server 必须能访问 `advertise_url`，防火墙需要放行 `listen` 端口。client token 同时用于心跳和 agent，不能访问管理 API。
 
@@ -152,7 +158,7 @@ go run ./cmd/server
 ## 当前 Provider 状态
 
 - **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；所有请求经 client agent 转发。
-- **YuE2**：资源已可由 client 声明和上报；具体 HTTP Adapter 等待实际请求/响应格式，当前资源保持离线，不参与调度。
+- **YuE2**：client 声明、`/synth` 提交、`/job` 轮询和 multipart 产物下载已接入；管线需在 client 配置中显式声明（`tools/yue2-node` 的 `configure.ps1` 会生成）。正式批量使用前在目标节点完成一次短生成联调。
 
 ## 验证
 

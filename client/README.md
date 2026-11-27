@@ -1,6 +1,6 @@
 # Mahoujin Client
 
-目标机器上的客户端：声明本机可用的生成资源（ComfyUI、YuE2 等），定期向 server 上报 GPU 与资源，并提供一个带鉴权的资源反向代理，让 server 能访问这些本机服务。不依赖 `server` module。
+目标机器上的客户端：声明本机可用的生成资源（ComfyUI、YuE2 等），定期向 server 上报 GPU、CPU 与内存占用以及资源列表，并提供一个带鉴权的资源反向代理，让 server 能访问这些本机服务。不依赖 `server` module。
 
 ## 独立构建与测试
 
@@ -144,7 +144,7 @@ Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 w
 ## 日志
 
 - 启动时打印实际生效的 server、client_id、host_id、心跳间隔和资源列表。
-- 心跳正常时每 5 分钟汇总一条，包含 GPU 利用率、显存和温度，不再每次心跳打印。
+- 心跳正常时每 5 分钟汇总一条，包含 GPU 利用率、显存、温度以及 CPU / 内存占用，不再每次心跳打印。
 - 心跳失败只在首次、错误变化或持续失败每 5 分钟时提示；恢复后打印一条“心跳恢复”。
 - GPU 采集错误只在错误内容变化时提示，不会每个心跳重复刷屏。
 - Server 返回的管线/资源 warning 只在内容变化时打印。
@@ -160,7 +160,7 @@ http://<advertise_url>/agent/v1/resources/<resourceId>/<资源原始路径>
 - server 使用 `Authorization: Bearer <client-token>` 访问，其他请求一律 401。
 - 只能访问配置中声明的资源；token 不会转发给 ComfyUI 等下游服务。
 - 方法、路径、查询串、请求体、状态码和流式响应都会保留，因此产物下载和取消请求仍按原协议工作。
-- 未配置 `resources` 时只上报 GPU 监控，不监听端口，行为与旧版监控客户端一致。
+- 未配置 `resources` 时只上报 GPU、CPU 与内存监控，不监听端口，行为与旧版监控客户端一致。
 
 Server 必须能访问 `agentUrl`，所以不要把 `listen` 绑在 `127.0.0.1` 上再让跨机器 server 调用；操作系统防火墙也要放行该端口。HTTP 默认不加密，跨不可信网络时请使用 HTTPS 反向代理或加密组网。
 
@@ -170,7 +170,7 @@ Server 必须能访问 `agentUrl`，所以不要把 `listen` 绑在 `127.0.0.1` 
 - `internal/config`：配置文件校验与资源规范化。
 - `internal/resource`：资源 DTO，与心跳契约字段一致。
 - `internal/agent`：带鉴权的资源反向代理。
-- `internal/metrics`：本地 `nvidia-smi` 采集，不包含 HTTP 逻辑。
+- `internal/metrics`：本地 `nvidia-smi`、CPU 与内存采集（Windows / Linux），不包含 HTTP 逻辑。
 - `internal/transport`：心跳 HTTP 传输。
 - `internal/heartbeat`：client 自己的心跳 DTO，不导入 server 类型。
 - `../contracts`：跨语言、跨项目的版本化协议与双方契约测试样例。

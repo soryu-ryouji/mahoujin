@@ -32,6 +32,7 @@ server 的 Provider 仍使用节点 `baseUrl`，该值形如 `<agentUrl>/agent/v
 
 - v1 请求字段、类型、鉴权头和 URL 不允许进行不兼容修改。
 - `autoPipelines` 是 v1 的可选新增字段；不发送时 server 按手动模式处理，旧 client 不受影响。
+- `system`（整机 CPU 使用率与内存占用）同样是 v1 的可选新增字段；旧 client 不发送时 server 与 UI 显示为未采集。
 - 新增加字段时，接收方必须能继续处理旧请求；否则升级到新的协议版本和 URL。
 - client 不导入 server 的 Go module 或 `server/internal` 类型。
 - server 与 client 各自维护自己的 DTO，通过契约样例测试防止字段漂移。
