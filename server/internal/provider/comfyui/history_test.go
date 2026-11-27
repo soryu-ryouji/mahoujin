@@ -60,3 +60,40 @@ func TestHistoryDetectsEvictedJob(t *testing.T) {
 		t.Fatalf("expected terminal evicted-job result, got %v", err)
 	}
 }
+
+func TestHistoryCollects3DArtifacts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/history/remote" {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.Write([]byte(`{
+			"remote": {
+				"status": {"status_str": "success", "completed": true},
+				"outputs": {
+					"9": {"3d": [{"filename": "ComfyUI_00001_.glb", "subfolder": "3d", "type": "output"}]},
+					"12": {"images": [{"filename": "preview.png", "subfolder": "3d", "type": "output"}]}
+				}
+			}
+		}`))
+	}))
+	defer server.Close()
+	client := &Client{HTTPClient: server.Client(), PollInterval: time.Millisecond}
+	artifacts, err := client.Wait(context.Background(), model.Node{BaseURL: server.URL}, "remote")
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if len(artifacts) != 2 {
+		t.Fatalf("expected two artifacts, got %d: %+v", len(artifacts), artifacts)
+	}
+	mediaTypes := map[string]string{}
+	for _, artifact := range artifacts {
+		mediaTypes[artifact.Name] = artifact.MediaType
+	}
+	if mediaTypes["ComfyUI_00001_.glb"] != "model/gltf-binary" {
+		t.Fatalf("glb media type = %q", mediaTypes["ComfyUI_00001_.glb"])
+	}
+	if mediaTypes["preview.png"] != "image/png" {
+		t.Fatalf("png media type = %q", mediaTypes["preview.png"])
+	}
+}

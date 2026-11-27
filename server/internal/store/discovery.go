@@ -16,6 +16,7 @@ var ErrNodeChanged = errors.New("node configuration changed during discovery")
 type PipelineSyncInput struct {
 	BaseName      string
 	AlternateName string
+	Kind          model.PipelineKind
 	Description   string
 	Config        json.RawMessage
 	Source        model.PipelineSource
@@ -80,16 +81,21 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 
 	now := time.Now()
 	for index, input := range inputs {
+		kind := input.Kind
+		if kind == "" {
+			kind = model.PipelineKindImage
+		}
 		pipelineName, sourced := bySource[input.Source]
 		existing, exists := byName[pipelineName]
 		if sourced && exists {
 			result := PipelineSyncResult{Pipeline: pipelineName, Status: "existing"}
-			if !bytes.Equal(existing.Config, input.Config) || existing.Description != input.Description {
+			if !bytes.Equal(existing.Config, input.Config) || existing.Description != input.Description || existing.Kind != kind {
 				existing.Description = input.Description
 				existing.Config = input.Config
+				existing.Kind = kind
 				existing.UpdatedAt = now
-				if _, err := tx.ExecContext(ctx, `UPDATE pipelines SET description = ?, config_json = ?, updated_at = ? WHERE name = ?`,
-					existing.Description, string(existing.Config), formatTime(now), pipelineName); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE pipelines SET kind = ?, description = ?, config_json = ?, updated_at = ? WHERE name = ?`,
+					existing.Kind, existing.Description, string(existing.Config), formatTime(now), pipelineName); err != nil {
 					return nil, err
 				}
 				result.Status = "updated"
@@ -107,7 +113,7 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 			continue
 		}
 		pipeline := model.Pipeline{
-			Name: pipelineName, Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI,
+			Name: pipelineName, Kind: kind, Provider: model.ProviderComfyUI,
 			Description: input.Description, Config: input.Config, CreatedAt: now, UpdatedAt: now,
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pipelines

@@ -87,6 +87,12 @@ type WorkflowWriter interface {
 	SaveWorkflow(ctx context.Context, node model.Node, fileName string, body []byte, overwrite bool) error
 }
 
+// FileUploader 实现任务输入文件的上传：调度到节点后，把 dataDir 里的文件送到
+// 远端（例如 ComfyUI 的 input 目录），返回远端文件名供 workflow 模板替换。
+type FileUploader interface {
+	UploadFile(ctx context.Context, node model.Node, name, mediaType string, data io.Reader) (string, error)
+}
+
 type Registry struct {
 	providers map[model.Provider]Provider
 }

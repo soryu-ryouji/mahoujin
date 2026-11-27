@@ -75,6 +75,7 @@ export const providerLabels: Record<Provider, string> = {
 export const kindLabels: Record<PipelineKind, string> = {
   image: '图像生成',
   audio: '音频生成',
+  '3d': '3D 生成',
 }
 
 export function errorMessage(error: unknown): string {

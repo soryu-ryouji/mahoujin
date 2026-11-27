@@ -17,6 +17,8 @@ type PipelineKind string
 const (
 	PipelineKindImage PipelineKind = "image"
 	PipelineKindAudio PipelineKind = "audio"
+	// PipelineKind3D 标记以 3D 文件（GLB/PLY/SPZ 等）为主要产物的 ComfyUI 管线。
+	PipelineKind3D PipelineKind = "3d"
 )
 
 type Health string

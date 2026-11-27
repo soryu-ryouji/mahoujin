@@ -1,5 +1,5 @@
 export type Provider = 'comfyui' | 'yue2'
-export type PipelineKind = 'image' | 'audio'
+export type PipelineKind = 'image' | 'audio' | '3d'
 export type NodeHealth = 'unknown' | 'online' | 'offline'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 

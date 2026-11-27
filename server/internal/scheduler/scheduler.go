@@ -53,8 +53,12 @@ func New(store *store.Store, providers *provider.Registry, dataDir string, logge
 	}
 }
 
-func (s *Scheduler) Run(ctx context.Context) error {
-	if err := s.store.FailOrphanedSubmissions(ctx); err != nil {
+// DataDir 返回 Server 的数据目录；任务输入文件也存放在这里。
+func (s *Scheduler) DataDir() string {
+	return s.dataDir
+}
+
+func (s *Scheduler) Run(ctx context.Context) error {	if err := s.store.FailOrphanedSubmissions(ctx); err != nil {
 		return fmt.Errorf("recover submitted jobs: %w", err)
 	}
 	s.reconcileRunning(ctx)
@@ -400,7 +404,7 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 		if err != nil || current.Status != model.JobRunning {
 			return
 		}
-		remoteJobID, err = implementation.Submit(ctx, node, pipeline, current.Input, job.ID)
+		remoteJobID, err = s.submitJob(ctx, implementation, node, pipeline, current)
 		if err != nil {
 			s.handleExecutionError(ctx, job, node, implementation, "", err)
 			return

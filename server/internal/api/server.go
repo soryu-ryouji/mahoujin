@@ -64,6 +64,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/jobs/{id}", a.handleGetJob)
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", a.handleCancelJob)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", a.handleArtifact)
+	mux.HandleFunc("POST /api/v1/files", a.handleUploadFile)
 	if webDir != "" {
 		mux.HandleFunc("/", a.handleWeb)
 	}
@@ -366,6 +367,12 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, http.StatusBadRequest, "validation", "input 必须是 JSON 对象")
 		return
 	}
+	captured, err := a.captureInputFiles(object)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "validation", err.Error())
+		return
+	}
+	object = captured.(map[string]any)
 	input.Input, _ = json.Marshal(object)
 	if input.MaxAttempts == 0 {
 		input.MaxAttempts = 1

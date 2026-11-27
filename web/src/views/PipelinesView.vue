@@ -151,7 +151,7 @@ onMounted(() => void pipelines.load())
       <div class="filter-bar">
         <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线名称或描述…" aria-label="搜索管线" /></div>
         <div class="filter-bar__right">
-          <select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="audio">音频生成</option></select>
+          <select v-model="kindFilter" class="select select--compact" aria-label="按生成类型筛选"><option value="">全部类型</option><option value="image">图像生成</option><option value="3d">3D 生成</option><option value="audio">音频生成</option></select>
           <button class="icon-button icon-button--small" type="button" title="刷新管线" aria-label="刷新管线" :disabled="pipelines.loading" @click="pipelines.load"><RefreshCw :size="15" :class="{ spin: pipelines.loading }" /></button>
           <button class="button button--primary button--small" @click="openCreate"><Plus :size="15" />新建管线</button>
         </div>
@@ -181,7 +181,7 @@ onMounted(() => void pipelines.load())
       <form id="pipeline-form" class="pipeline-form" @submit.prevent="save">
         <div class="form-grid">
           <label class="field"><span class="field__label">管线名称 <b>*</b></span><input v-model="form.name" class="input mono" placeholder="例如：image-sdxl" :disabled="Boolean(editing)" required /><span class="field__hint">{{ editing ? '管线名称作为主键，不可修改。' : '提交任务时使用此名称引用管线。' }}</span></label>
-          <div class="form-row"><label class="field"><span class="field__label">生成类型</span><select v-model="form.kind" class="select" :disabled="Boolean(editing)"><option value="image">图像生成</option><option value="audio">音频生成</option></select></label><label class="field"><span class="field__label">提供者</span><select v-model="form.provider" class="select" :disabled="Boolean(editing)"><option value="comfyui">ComfyUI</option><option value="yue2">YuE2</option></select></label></div>
+          <div class="form-row"><label class="field"><span class="field__label">生成类型</span><select v-model="form.kind" class="select" :disabled="Boolean(editing)"><option value="image">图像生成</option><option value="3d">3D 生成</option><option value="audio">音频生成</option></select></label><label class="field"><span class="field__label">提供者</span><select v-model="form.provider" class="select" :disabled="Boolean(editing)"><option value="comfyui">ComfyUI</option><option value="yue2">YuE2</option></select></label></div>
           <label class="field field--full"><span class="field__label">描述</span><input v-model="form.description" class="input" placeholder="说明这条管线的用途和适用场景" /></label>
         </div>
         <div v-if="form.provider === 'yue2'" class="inline-alert inline-alert--warning">YuE2 Adapter 尚待实际 HTTP 请求与响应格式；当前只能登记管线和节点，不能执行任务。</div>

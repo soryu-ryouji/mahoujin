@@ -26,7 +26,7 @@ func validProvider(provider model.Provider) bool {
 }
 
 func validKind(kind model.PipelineKind) bool {
-	return kind == model.PipelineKindImage || kind == model.PipelineKindAudio
+	return kind == model.PipelineKindImage || kind == model.PipelineKindAudio || kind == model.PipelineKind3D
 }
 
 func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
@@ -41,8 +41,8 @@ func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
 	if !validKind(input.Kind) {
 		return input, invalid("不支持的管线类型: %s", input.Kind)
 	}
-	if input.Provider == model.ProviderComfyUI && input.Kind != model.PipelineKindImage {
-		return input, invalid("首版 ComfyUI Provider 仅支持 image 管线")
+	if input.Provider == model.ProviderComfyUI && input.Kind != model.PipelineKindImage && input.Kind != model.PipelineKind3D {
+		return input, invalid("ComfyUI Provider 仅支持 image 或 3d 管线")
 	}
 	if input.Provider == model.ProviderYuE2 && input.Kind != model.PipelineKindAudio {
 		return input, invalid("YuE2 Provider 仅支持 audio 管线")

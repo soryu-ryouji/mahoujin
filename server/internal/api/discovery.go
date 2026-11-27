@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mahoujin/server/internal/model"
+	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/store"
 )
 
@@ -128,7 +129,7 @@ func (a *API) discoverNode(ctx context.Context, node model.Node) (model.NodeDisc
 		baseName := discoveredPipelineName(workflow.Path)
 		inputs = append(inputs, store.PipelineSyncInput{
 			BaseName: baseName, AlternateName: alternateDiscoveredPipelineName(baseName, node.ID, workflow.Path),
-			Description: description, Config: config, Source: source,
+			Kind: comfyui.PipelineKind(config), Description: description, Config: config, Source: source,
 		})
 		workflowIndexes = append(workflowIndexes, index)
 	}

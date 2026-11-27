@@ -79,6 +79,60 @@ func TestComfyUIExecutionProtocol(t *testing.T) {
 	}
 }
 
+func TestComfyUIRejectsPromptWithNodeErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		io.WriteString(writer, `{"prompt_id":"remote-1","node_errors":{"94":{"errors":[{"type":"value_smaller_than_min","message":"Value 512 smaller than min of 1024"}]}}}`)
+	}))
+	defer server.Close()
+	client := &Client{HTTPClient: server.Client()}
+	pipeline := model.Pipeline{Config: []byte(`{"workflow":{"1":{"inputs":{}}}}`)}
+	_, err := client.Submit(context.Background(), model.Node{BaseURL: server.URL}, pipeline, []byte(`{}`), "job-1")
+	if err == nil || !strings.Contains(err.Error(), "校验未通过") {
+		t.Fatalf("expected node_errors rejection, got %v", err)
+	}
+}
+
+func TestComfyUIUploadsInputFile(t *testing.T) {
+	var received struct {
+		name      string
+		overwrite string
+		kind      string
+		content   string
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/upload/image" {
+			http.NotFound(writer, request)
+			return
+		}
+		file, header, err := request.FormFile("image")
+		if err != nil {
+			t.Errorf("form file: %v", err)
+			return
+		}
+		defer file.Close()
+		content, _ := io.ReadAll(file)
+		received.name = header.Filename
+		received.content = string(content)
+		received.overwrite = request.FormValue("overwrite")
+		received.kind = request.FormValue("type")
+		io.WriteString(writer, `{"name":"mj_job-1_1.png","subfolder":"","type":"input"}`)
+	}))
+	defer server.Close()
+
+	client := &Client{HTTPClient: server.Client()}
+	name, err := client.UploadFile(context.Background(), model.Node{BaseURL: server.URL},
+		"mj_job-1_1.png", "image/png", strings.NewReader("png-bytes"))
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if name != "mj_job-1_1.png" {
+		t.Fatalf("name = %q", name)
+	}
+	if received.name != "mj_job-1_1.png" || received.content != "png-bytes" || received.overwrite != "true" || received.kind != "input" {
+		t.Fatalf("upload payload = %+v", received)
+	}
+}
+
 func TestComfyUIReturnsRemoteFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		io.WriteString(writer, `{"remote-error":{"status":{"status_str":"error","completed":false,"messages":["bad workflow"]}}}`)

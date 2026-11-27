@@ -63,6 +63,7 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 		ID: "node-a", Name: "node", Provider: model.ProviderComfyUI, BaseURL: comfy.URL, LocalURL: comfy.URL,
 		HostID: "host-a", ClientID: "client-a", ResourceID: "comfyui", AgentURL: comfy.URL,
 		Pipelines: []string{"image"}, Enabled: true, Health: model.HealthUnknown, CreatedAt: now, UpdatedAt: now,
+		LastHeartbeatAt: &now,
 	}); err != nil {
 		t.Fatal(err)
 	}

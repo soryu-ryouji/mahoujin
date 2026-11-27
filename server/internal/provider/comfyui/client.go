@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -141,10 +142,17 @@ func (c *Client) Submit(ctx context.Context, node model.Node, pipeline model.Pip
 	}
 	defer response.Body.Close()
 	var result struct {
-		PromptID string `json:"prompt_id"`
+		PromptID   string                     `json:"prompt_id"`
+		NodeErrors map[string]json.RawMessage `json:"node_errors"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
 		return "", fmt.Errorf("解析 ComfyUI 提交响应: %w", err)
+	}
+	// ComfyUI 在节点输入不合法时仍返回 200 和 prompt_id，但同时给出 node_errors，
+	// 并且只执行剩下的合法子图。这里必须当成失败，否则会拿到不完整的产物。
+	if len(result.NodeErrors) > 0 {
+		encoded, _ := json.Marshal(result.NodeErrors)
+		return "", baseprovider.Safe(fmt.Errorf("ComfyUI 校验未通过: %s", string(encoded)))
 	}
 	if result.PromptID == "" {
 		return "", fmt.Errorf("ComfyUI 提交响应缺少 prompt_id")
@@ -161,6 +169,9 @@ type historyEntry struct {
 	Outputs map[string]struct {
 		Images []fileReference `json:"images"`
 		GIFs   []fileReference `json:"gifs"`
+		// 原生 3D 输出节点（Save3DAdvanced / SaveGLB / SaveGaussianSplat 等）
+		// 通过 comfy_api 的 Saved3DModels 把文件写在 "3d" 字段下。
+		Meshes []fileReference `json:"3d"`
 	} `json:"outputs"`
 }
 
@@ -168,6 +179,32 @@ type fileReference struct {
 	Filename  string `json:"filename"`
 	Subfolder string `json:"subfolder"`
 	Type      string `json:"type"`
+}
+
+// modelMediaTypes 覆盖 3D 与模型文件；mime.TypeByExtension 在 Windows 上依赖注册表，
+// 未必认得这些扩展名。
+var modelMediaTypes = map[string]string{
+	".glb":    "model/gltf-binary",
+	".gltf":   "model/gltf+json",
+	".obj":    "model/obj",
+	".stl":    "model/stl",
+	".ply":    "model/ply",
+	".usdz":   "model/vnd.usdz+zip",
+	".fbx":    "application/octet-stream",
+	".spz":    "application/octet-stream",
+	".splat":  "application/octet-stream",
+	".ksplat": "application/octet-stream",
+}
+
+func artifactMediaType(filename string) string {
+	extension := strings.ToLower(path.Ext(filename))
+	if mediaType, ok := modelMediaTypes[extension]; ok {
+		return mediaType
+	}
+	if mediaType := mime.TypeByExtension(extension); mediaType != "" {
+		return mediaType
+	}
+	return "application/octet-stream"
 }
 
 func (c *Client) Wait(ctx context.Context, node model.Node, remoteJobID string) ([]baseprovider.RemoteArtifact, error) {
@@ -182,7 +219,7 @@ func (c *Client) Wait(ctx context.Context, node model.Node, remoteJobID string) 
 				return nil, err
 			}
 			if len(artifacts) == 0 {
-				return nil, baseprovider.RemoteStatus(fmt.Errorf("ComfyUI 任务完成但没有图片产物"))
+				return nil, baseprovider.RemoteStatus(fmt.Errorf("ComfyUI 任务完成但没有图片或 3D 产物"))
 			}
 			return artifacts, nil
 		}
@@ -260,16 +297,13 @@ func (c *Client) readHistory(ctx context.Context, node model.Node, remoteJobID s
 	}
 	artifacts := []baseprovider.RemoteArtifact{}
 	for _, output := range entry.Outputs {
-		files := append(append([]fileReference{}, output.Images...), output.GIFs...)
+		files := append(append(append([]fileReference{}, output.Images...), output.GIFs...), output.Meshes...)
 		for _, file := range files {
 			if file.Filename == "" {
 				continue
 			}
 			reference, _ := json.Marshal(file)
-			mediaType := mime.TypeByExtension(strings.ToLower(path.Ext(file.Filename)))
-			if mediaType == "" {
-				mediaType = "application/octet-stream"
-			}
+			mediaType := artifactMediaType(file.Filename)
 			artifacts = append(artifacts, baseprovider.RemoteArtifact{
 				Name: path.Base(file.Filename), MediaType: mediaType, Reference: string(reference),
 			})
@@ -409,4 +443,66 @@ func (c *Client) Cancel(ctx context.Context, node model.Node, remoteJobID string
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// UploadFile 把任务输入文件送进 ComfyUI 的 input 目录，返回 LoadImage 可用的文件名。
+func (c *Client) UploadFile(ctx context.Context, node model.Node, name, _ string, data io.Reader) (string, error) {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	fileName := path.Base(strings.TrimSpace(name))
+	if fileName == "" || fileName == "." {
+		fileName = "input.bin"
+	}
+	part, err := form.CreateFormFile("image", fileName)
+	if err != nil {
+		return "", baseprovider.Safe(err)
+	}
+	if _, err := io.Copy(part, data); err != nil {
+		return "", baseprovider.Safe(fmt.Errorf("读取上传文件: %w", err))
+	}
+	if err := form.WriteField("overwrite", "true"); err != nil {
+		return "", baseprovider.Safe(err)
+	}
+	if err := form.WriteField("type", "input"); err != nil {
+		return "", baseprovider.Safe(err)
+	}
+	if err := form.Close(); err != nil {
+		return "", baseprovider.Safe(err)
+	}
+
+	uploadContext, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(uploadContext, http.MethodPost, endpoint(node, "/upload/image"), &body)
+	if err != nil {
+		return "", baseprovider.Safe(err)
+	}
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	response, err := c.httpClient().Do(request)
+	if err != nil {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return "", baseprovider.Retryable(err)
+		}
+		return "", err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if response.StatusCode >= 400 && response.StatusCode < 500 {
+			return "", baseprovider.Safe(responseError(response))
+		}
+		return "", responseError(response)
+	}
+	defer response.Body.Close()
+	var result struct {
+		Name      string `json:"name"`
+		Subfolder string `json:"subfolder"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
+		return "", fmt.Errorf("解析 ComfyUI 上传响应: %w", err)
+	}
+	if result.Name == "" {
+		return "", fmt.Errorf("ComfyUI 上传响应缺少 name")
+	}
+	if result.Subfolder != "" {
+		return path.Join(result.Subfolder, result.Name), nil
+	}
+	return result.Name, nil
 }
