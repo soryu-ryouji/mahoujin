@@ -79,6 +79,41 @@ func TestComfyUIExecutionProtocol(t *testing.T) {
 	}
 }
 
+func TestComfyUIReturnsAudioArtifacts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/history/remote-audio":
+			io.WriteString(writer, `{"remote-audio":{"status":{"status_str":"success","completed":true},"outputs":{"12":{"audio":[{"filename":"sfx.flac","subfolder":"audio/sfx","type":"output"}]}}}}`)
+		case "/view":
+			if request.URL.Query().Get("filename") != "sfx.flac" || request.URL.Query().Get("subfolder") != "audio/sfx" {
+				t.Errorf("unexpected view query: %s", request.URL.RawQuery)
+			}
+			io.WriteString(writer, "flac-data")
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	client := &Client{HTTPClient: server.Client(), PollInterval: time.Millisecond}
+	node := model.Node{BaseURL: server.URL}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	artifacts, err := client.Wait(ctx, node, "remote-audio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifacts) != 1 || artifacts[0].Name != "sfx.flac" || artifacts[0].MediaType != "audio/flac" {
+		t.Fatalf("unexpected artifacts: %#v", artifacts)
+	}
+	var destination bytes.Buffer
+	if err := client.Download(ctx, node, artifacts[0], &destination); err != nil {
+		t.Fatal(err)
+	}
+	if destination.String() != "flac-data" {
+		t.Fatalf("unexpected download body: %q", destination.String())
+	}
+}
+
 func TestComfyUIRejectsPromptWithNodeErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		io.WriteString(writer, `{"prompt_id":"remote-1","node_errors":{"94":{"errors":[{"type":"value_smaller_than_min","message":"Value 512 smaller than min of 1024"}]}}}`)

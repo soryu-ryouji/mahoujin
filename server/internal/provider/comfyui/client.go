@@ -172,6 +172,9 @@ type historyEntry struct {
 		// 原生 3D 输出节点（Save3DAdvanced / SaveGLB / SaveGaussianSplat 等）
 		// 通过 comfy_api 的 Saved3DModels 把文件写在 "3d" 字段下。
 		Meshes []fileReference `json:"3d"`
+		// 音频输出节点（SaveAudio / SaveAudioMP3 / SaveAudioAdvanced 等）
+		// 把文件写在 "audio" 字段下。
+		Audio []fileReference `json:"audio"`
 	} `json:"outputs"`
 }
 
@@ -182,7 +185,7 @@ type fileReference struct {
 }
 
 // modelMediaTypes 覆盖 3D 与模型文件；mime.TypeByExtension 在 Windows 上依赖注册表，
-// 未必认得这些扩展名。
+// 未必认得这些扩展名。音频输出同理。
 var modelMediaTypes = map[string]string{
 	".glb":    "model/gltf-binary",
 	".gltf":   "model/gltf+json",
@@ -194,6 +197,12 @@ var modelMediaTypes = map[string]string{
 	".spz":    "application/octet-stream",
 	".splat":  "application/octet-stream",
 	".ksplat": "application/octet-stream",
+	".wav":    "audio/wav",
+	".flac":   "audio/flac",
+	".mp3":    "audio/mpeg",
+	".ogg":    "audio/ogg",
+	".opus":   "audio/opus",
+	".m4a":    "audio/mp4",
 }
 
 func artifactMediaType(filename string) string {
@@ -219,7 +228,7 @@ func (c *Client) Wait(ctx context.Context, node model.Node, remoteJobID string) 
 				return nil, err
 			}
 			if len(artifacts) == 0 {
-				return nil, baseprovider.RemoteStatus(fmt.Errorf("ComfyUI 任务完成但没有图片或 3D 产物"))
+				return nil, baseprovider.RemoteStatus(fmt.Errorf("ComfyUI 任务完成但没有图片、3D 或音频产物"))
 			}
 			return artifacts, nil
 		}
@@ -297,7 +306,7 @@ func (c *Client) readHistory(ctx context.Context, node model.Node, remoteJobID s
 	}
 	artifacts := []baseprovider.RemoteArtifact{}
 	for _, output := range entry.Outputs {
-		files := append(append(append([]fileReference{}, output.Images...), output.GIFs...), output.Meshes...)
+		files := append(append(append(append([]fileReference{}, output.Images...), output.GIFs...), output.Meshes...), output.Audio...)
 		for _, file := range files {
 			if file.Filename == "" {
 				continue
