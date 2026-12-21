@@ -140,7 +140,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 
 ## 局域网部署资源包
 
-在 Server 的 `catalog_file` 中指定 GitHub、Hugging Face 和 PyPI wheel 下载链接、SHA-256 和相对安装路径。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、经本机授权的插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。支持 Web 手动部署、断点续传、校验和空闲切换。默认关闭。见[中心资源目录与首次部署](docs/server-catalog.md)，也可[显式选择源 Client 直传](docs/lan-deployment.md)。
+在 Server 的 `catalog_file` 中指定 GitHub、Hugging Face 和 PyPI wheel 下载链接、SHA-256 和相对安装路径。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、经本机授权的插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[ComfyUI 样例](client/examples/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。默认关闭。见[中心资源目录与首次部署](docs/server-catalog.md)，也可[显式选择源 Client 直传](docs/lan-deployment.md)。
 
 ## 目标机器资源配置
 

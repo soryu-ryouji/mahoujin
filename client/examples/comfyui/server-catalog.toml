@@ -4,27 +4,70 @@ key_env = 'MAHOUJIN_SYNC_KEY'
 
 # 这里只声明资源及依赖。等 Client 上线后，在 Web 的客户端卡片选择需要的包。
 
-# Windows NVIDIA 整套包。可前向引用、嵌套和共享依赖，不需要复制文件或管线定义。
+# 单条管线 · Windows NVIDIA 首次装机。只选择需要的入口，依赖会自动加入。
+# 如果已有运行环境，直接选择下方不带 -nvidia 的管线包。
 # 裁剪目录时，也要删掉引用已删除包的组合，或修改其 depends_on。
 [[bundles]]
 name = 'qwen-image-2.1-nvidia'
-version = '1.0.0'
+version = '2.0.0'
 depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 
 [[bundles]]
 name = 'stable-audio-nvidia'
-version = '1.0.0'
+version = '2.0.0'
 depends_on = ['comfyui-nvidia', 'stable-audio']
 
 [[bundles]]
-name = 'trellis2-nvidia'
+name = 'trellis2-game-nvidia'
 version = '1.0.0'
+depends_on = ['comfyui-nvidia', 'trellis2-game']
+
+[[bundles]]
+name = 'trellis2-detail-nvidia'
+version = '1.0.0'
+depends_on = ['comfyui-nvidia', 'trellis2-detail']
+
+# 多条管线组合。保留原入口，已有节点按之前选的组合升级即可。
+[[bundles]]
+name = 'trellis2-nvidia'
+version = '2.0.0'
 depends_on = ['comfyui-nvidia', 'trellis2']
 
 [[bundles]]
 name = 'all-nvidia'
-version = '1.0.0'
+version = '2.0.0'
 depends_on = ['qwen-image-2.1-nvidia', 'stable-audio-nvidia', 'trellis2-nvidia']
+
+[[bundles]]
+name = 'trellis2'
+version = '2.0.0'
+depends_on = ['trellis2-game', 'trellis2-detail']
+
+# 管线包：每个只发布一条管线。仅修改工作流时更新对应 JSON 和本包版本。
+# 已有环境运行 Qwen 时须能加载 UnetLoaderGGUF。
+[[bundles]]
+name = 'qwen-image-2.1'
+version = '2.0.0'
+depends_on = ['qwen-image-2.1-models']
+pipeline_files = ['pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json']
+
+[[bundles]]
+name = 'stable-audio'
+version = '2.0.0'
+depends_on = ['stable-audio-models']
+pipeline_files = ['pipelines/audio/stable-audio-sfx.pipeline.json']
+
+[[bundles]]
+name = 'trellis2-game'
+version = '1.0.0'
+depends_on = ['trellis2-models']
+pipeline_files = ['pipelines/3d/trellis2-game-3d.pipeline.json']
+
+[[bundles]]
+name = 'trellis2-detail'
+version = '1.0.0'
+depends_on = ['trellis2-models']
+pipeline_files = ['pipelines/3d/trellis2-image-to-3d.pipeline.json']
 
 # Windows / NVIDIA。解压到 <sync.root>/runtimes/comfyui-0.37.0/，保留压缩包原有层级。
 [[bundles]]
@@ -54,10 +97,10 @@ url = 'https://files.pythonhosted.org/packages/57/bf/2086963c69bdac3d7cff1cc7ff7
 path = 'plugins/ComfyUI-GGUF/protobuf-6.33.5-py3-none-any.whl'
 sha256 = '69915a973dd0f60f31a08b8318b73eab2bd6a392c79184b3612226b0a3f8ec02'
 
+# 模型包：只存放权重，不发布管线。每个文件只声明一次。
 [[bundles]]
-name = 'stable-audio'
+name = 'stable-audio-models'
 version = '1.0.0'
-pipeline_files = ['pipelines/audio/stable-audio-sfx.pipeline.json']
 [[bundles.files]]
 url = 'https://huggingface.co/Comfy-Org/stable-audio-open-1.0/resolve/3eb100708b423cf59fc5bf2a152f5cc1e7718062/stable-audio-open-1.0.safetensors'
 path = 'models/checkpoints/stable-audio-open-1.0.safetensors'
@@ -70,9 +113,8 @@ path = 'models/text_encoders/t5-base.safetensors'
 sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 
 [[bundles]]
-name = 'trellis2'
+name = 'trellis2-models'
 version = '1.0.0'
-pipeline_files = ['pipelines/3d/trellis2-game-3d.pipeline.json', 'pipelines/3d/trellis2-image-to-3d.pipeline.json']
 [[bundles.files]]
 url = 'https://huggingface.co/Comfy-Org/TRELLIS.2/resolve/430a9d09b2416687018c8fe8edced2ad4858a439/diffusion_models/trellis_2_int8_convrot.safetensors'
 path = 'models/diffusion_models/trellis_2_int8_convrot.safetensors'
@@ -94,11 +136,9 @@ url = 'https://huggingface.co/Comfy-Org/BiRefNet/resolve/884af709e9b795d89dafbf9
 path = 'models/background_removal/birefnet.safetensors'
 sha256 = '9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154'
 
-# 仅模型与管线，需要本机已有 UnetLoaderGGUF。首次装机直接选 qwen-image-2.1-nvidia。
 [[bundles]]
-name = 'qwen-image-2.1'
+name = 'qwen-image-2.1-models'
 version = '1.0.0'
-pipeline_files = ['pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json']
 [[bundles.files]]
 url = 'https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/0bca76da6edd8a18211e9717454615c1bbaaf6ed/qwen_image_2.1-Q4_K.gguf'
 path = 'models/diffusion_models/qwen_image_2.1-Q4_K.gguf'

@@ -34,6 +34,11 @@ const offers = computed(() => {
   const all = sources.value.flatMap(p => p.sync?.offers ?? [])
   return [...new Map(all.map(m => [m.id, m])).values()]
 })
+const installedOffers = computed(() => {
+  const ids = new Set(props.client.sync?.installed)
+  return offers.value.filter(m => ids.has(m.id))
+})
+const installedPipelines = computed(() => new Set(installedOffers.value.flatMap(m => m.pipelines.map(p => p.sha256))))
 // Preview the exact pinned revisions. Only explicit roots go in the request;
 // the Server independently expands and authorizes the complete selection.
 const choices = computed(() => {
@@ -51,19 +56,49 @@ const choices = computed(() => {
       pack.dependsOn?.forEach(include)
     }
     include(m.id)
-    const dependencies = [...packs.values()].filter(pack => pack.id !== m.id)
-    return { m, dependencies, reason }
+    const closure = [...packs.values()]
+    const dependencies = closure.filter(pack => pack.id !== m.id)
+    const pipelines = closure.flatMap(pack => pack.pipelines)
+    const runtime = closure.some(pack => pack.files?.some(f => f.path.startsWith('runtimes/')))
+    const description = source.value === '@server' && pipelines.length === 1
+      ? props.catalog?.pipelineDescriptions?.[pipelines[0].sha256] : undefined
+    return { m, dependencies, pipelines, runtime, description, reason }
   })
+})
+// Classify the expanded content, not sample package names: an empty wrapper
+// can install a complete environment, while a model pack publishes nothing.
+const groups = computed(() => {
+  const all = choices.value
+  if (!all.length) return []
+  if (source.value !== '@server') return [{ title: '客户端资源包', items: all, open: true }]
+  const fresh = all.filter(c => c.pipelines.length === 1 && c.runtime)
+  const existing = all.filter(c => c.pipelines.length === 1 && !c.runtime)
+  const preferFresh = fresh.some(c => !c.reason) || !existing.length
+  const multi = all.filter(c => c.pipelines.length > 1)
+  const files = all.filter(c => !c.pipelines.length)
+  return [
+    { title: '单条管线 · 含运行时', items: fresh, open: preferFresh },
+    { title: '单条管线 · 使用已有环境', items: existing, open: !preferFresh },
+    { title: '多管线组合', items: multi, open: !fresh.length && !existing.length },
+    { title: '基础资源 · 不发布管线', items: files, open: files.length === all.length },
+  ].filter(g => g.items.length)
 })
 const picked = computed(() => choices.value.filter(c => !c.reason && selected.value.includes(c.m.id)))
 const included = computed(() => new Set(picked.value.flatMap(c => c.dependencies.map(dep => dep.id))))
 function toggle(id: string) {
   selected.value = selected.value.includes(id) ? selected.value.filter(v => v !== id) : [...selected.value, id]
 }
-const total = computed(() => {
+const preview = computed(() => {
   const packs = picked.value.flatMap(c => [c.m, ...c.dependencies])
-  const files = new Map(packs.flatMap(m => (m.files ?? []).map(f => [f.path, f.size] as const)))
-  return [...files.values()].reduce((sum, size) => sum + size, 0)
+  const files = new Map(packs.flatMap(m => (m.files ?? []).map(f => [f.path, f] as const)))
+  const known = new Map(installedOffers.value.flatMap(m => (m.files ?? []).map(f => [f.path, f.sha256] as const)))
+  let total = 0, reusable = 0
+  for (const f of files.values()) {
+    total += f.size
+    if (known.get(f.path) === f.sha256) reusable += f.size
+  }
+  const dependencies = offers.value.filter(m => included.value.has(m.id)).map(m => m.name)
+  return { total, reusable, dependencies }
 })
 watch(source, () => { selected.value = []; error.value = '' })
 async function submit(cancelId?: string) {
@@ -110,19 +145,27 @@ async function submit(cancelId?: string) {
         </select>
         <p v-if="source === '@server' && !offers.length">等待 Server 配置并缓存资源包。</p>
         <p v-if="source === '*'">按信任顺序选择能提供全部所选版本的在线源。</p>
-        <label v-for="{ m, dependencies, reason } in choices" :key="m.id">
-          <input type="checkbox" :value="m.id" :checked="selected.includes(m.id) || included.has(m.id)"
-            :disabled="busy || !!reason || included.has(m.id)" @change="toggle(m.id)" />
-          <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }} {{ client.sync.installed?.includes(m.id) ? '（已安装）' : '' }}
-            <small v-if="included.has(m.id)">随所选资源包自动部署</small>
-            <small v-if="dependencies.length">依赖：{{ dependencies.map(d => d.name).join('、') }}</small>
-            <small v-if="m.requiredNodes?.length">验证节点：{{ m.requiredNodes.join('、') }}</small>
-            <small v-if="reason">{{ reason }}</small>
-            <small v-else>{{ m.pipelines.map(p => p.path).join('、') || m.files?.map(f => f.path).join('、') }}</small>
-          </span>
-        </label>
+        <details v-for="group in groups" :key="group.title" :open="group.open">
+          <summary>{{ group.title }} · {{ group.items.length }}</summary>
+          <label v-for="{ m, pipelines, runtime, description, dependencies, reason } in group.items" :key="m.id">
+            <input type="checkbox" :value="m.id" :checked="selected.includes(m.id) || included.has(m.id)"
+              :disabled="busy || !!reason || included.has(m.id)" @change="toggle(m.id)" />
+            <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }}
+              <b v-if="client.sync.installed?.includes(m.id)">已安装</b>
+              <b v-else-if="pipelines.length === 1 && installedPipelines.has(pipelines[0].sha256)">管线已装</b>
+              <small v-if="included.has(m.id)">随所选资源包自动部署</small>
+              <small v-if="description" :title="description">{{ selected.includes(m.id) ? description : description.split('。')[0] }}</small>
+              <small v-if="pipelines.length && (!description || selected.includes(m.id))">{{ pipelines.length > 1 && runtime ? '含运行时 · ' : '' }}{{ pipelines.map(p => p.path).join('、') }}</small>
+              <small v-if="!pipelines.length">{{ m.files?.map(f => f.path).join('、') || dependencies.map(d => d.name).join('、') }}</small>
+              <small v-if="m.requiredNodes?.length">验证节点：{{ m.requiredNodes.join('、') }}</small>
+              <small v-if="reason" class="blocked">{{ reason }}</small>
+            </span>
+          </label>
+        </details>
         <template v-if="picked.length">
-          <p>文件合计 {{ formatBytes(total) }}，自动跳过相同文件。激活前会暂停派单，等待在途任务结束。</p>
+          <p>已选：{{ picked.map(c => c.m.name).join('、') }}</p>
+          <p v-if="preview.dependencies.length">自动包含：{{ preview.dependencies.join('、') }}</p>
+          <p>文件合计 {{ formatBytes(preview.total) }}<template v-if="preview.reusable">，预计复用 {{ formatBytes(preview.reusable) }}</template>（不含管线 JSON）。Client 会核验并跳过相同文件，激活前暂停派单并等待在途任务结束。</p>
           <button class="button button--primary button--small" :disabled="busy" @click="submit()">部署到 {{ client.sync.resource }}</button>
         </template>
       </template>
@@ -136,7 +179,11 @@ async function submit(cancelId?: string) {
 .plan { padding: 10px; border-radius: 8px; background: var(--surface-2); }
 .plan p, small, .bundles > p { color: var(--muted); }
 .plan button { margin-top: 6px; }
-label { display: flex; gap: 7px; align-items: baseline; cursor: pointer; }
+details { border-top: 1px solid var(--border-soft); padding-top: 6px; }
+summary { cursor: pointer; font-weight: 500; color: var(--text-2); }
+label { display: flex; gap: 7px; margin-top: 7px; align-items: baseline; cursor: pointer; }
+label b { font-size: 10px; color: var(--accent); }
+.blocked { color: var(--amber); }
 small { display: block; }
 progress { display: block; width: 100%; height: 6px; margin: 6px 0; accent-color: var(--accent); }
 .bundles [role=alert] { color: var(--red); }

@@ -11,7 +11,18 @@
 
 ## 给在线 Client 部署
 
-Server 清单只定义包和 `depends_on`，不填写机器信息。连接 Server 后，在 Web 的「客户端」页找到要安装的机器。新机器运行 Qwen 时只选 `qwen-image-2.1-nvidia`，自动包含 `comfyui-nvidia`、`comfyui-gguf`、`qwen-image-2.1`。需要整套四条管线时选 `all-nvidia`。确认目标本机已核对并授权 `runtime_sha256`、`plugin_python` 和 `plugin_pins`。Client 会在首次启动前安装 ComfyUI-GGUF 和两个离线 wheel，再检查 `UnetLoaderGGUF`。已有环境和插件时直接选 `qwen-image-2.1`；其他两组管线也不需要该包。详见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
+Server 清单不填写机器信息。等 Client 上线，在 Web「客户端 → 资源部署 → Server 目录」按用途选**一个入口**。两列共用同一份正式管线 JSON 和模型包；不需要再手选依赖，也不必向 Client 复制 JSON。
+
+| 用途 | 含运行时（Windows NVIDIA） | 使用已有环境 | 自动包含的模型包 |
+|---|---|---|---|
+| Qwen 文生图 | `qwen-image-2.1-nvidia` | `qwen-image-2.1` | `qwen-image-2.1-models` |
+| TRELLIS 游戏版 | `trellis2-game-nvidia` | `trellis2-game` | `trellis2-models` |
+| TRELLIS 高精版 | `trellis2-detail-nvidia` | `trellis2-detail` | `trellis2-models` |
+| Stable Audio 音效 | `stable-audio-nvidia` | `stable-audio` | `stable-audio-models` |
+
+- 先装游戏版，之后追加高精版，Client 会保留游戏版并复用已校验的 5 个模型。两条一起装选 `trellis2-nvidia` 或 `trellis2`；四条全装可选 `all-nvidia`。只预置权重则选 `*-models`，不会新增管线。
+- 含运行时的入口需要本机授权 `runtime_sha256`。Qwen 首次装机还需要 `plugin_python` 和 `plugin_pins`，Client 在启动前安装 ComfyUI-GGUF 和两个离线 wheel。使用已有环境时须已提供 `UnetLoaderGGUF`，或同批加选授权的 `comfyui-gguf`。详见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
+- **从旧中心清单升级**：先按原入口重新部署，例如旧 `trellis2-nvidia` 选新版同名包，而不是直接加装游戏版。见[升级说明](../../../docs/server-catalog.md#从旧版混合包升级)。独立 Client 直传样例仍使用原来的三个自包含包。
 
 ## 手工部署
 

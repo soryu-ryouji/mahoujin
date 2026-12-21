@@ -43,14 +43,21 @@ type config struct {
 	Bundles []pack `toml:"bundles"`
 }
 type State struct {
-	Offers  []bundle.Manifest `json:"offers"`
-	Pending []string          `json:"pending,omitempty"`
+	Offers               []bundle.Manifest `json:"offers"`
+	Pending              []string          `json:"pending,omitempty"`
+	PipelineDescriptions map[string]string `json:"pipelineDescriptions,omitempty"`
 }
+
+type pipeline struct {
+	body        []byte
+	description string
+}
+
 type Catalog struct {
 	dir       string
 	key       []byte
 	cfg       config
-	pipelines map[string][]byte
+	pipelines map[string]pipeline
 	templates []bundle.Manifest
 	http      *http.Client
 	mu        sync.RWMutex
@@ -89,7 +96,7 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 	}
 	c := &Catalog{
 		dir: filepath.Join(data, "catalog", "sha256"), cfg: cfg, key: []byte(key), http: downloadClient(),
-		pipelines: map[string][]byte{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
+		pipelines: map[string]pipeline{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
 	}
 	provisional := map[string]bundle.Manifest{}
 	for _, b := range cfg.Bundles {
@@ -116,7 +123,7 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 				return nil, fmt.Errorf("%s: %w", p, err)
 			}
 			body, _ := json.Marshal(pub.Definition)
-			c.pipelines[pub.Digest] = body
+			c.pipelines[pub.Digest] = pipeline{body: body, description: d.Description}
 			m.Pipelines = append(m.Pipelines, bundle.File{Path: d.Name, SHA256: pub.Digest, Size: int64(len(body))})
 		}
 		for _, s := range b.Files {
@@ -235,7 +242,7 @@ func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
 }
 
 func (c *Catalog) Snapshot() State {
-	out := State{Offers: []bundle.Manifest{}}
+	out := State{Offers: []bundle.Manifest{}, PipelineDescriptions: map[string]string{}}
 	if c == nil {
 		return out
 	}
@@ -244,6 +251,10 @@ func (c *Catalog) Snapshot() State {
 	for _, b := range c.cfg.Bundles {
 		if m, ok := c.ready[b.Name]; ok {
 			out.Offers = append(out.Offers, m)
+			// The picker needs the intended use, not the workflow or local paths.
+			for _, p := range m.Pipelines {
+				out.PipelineDescriptions[p.SHA256] = c.pipelines[p.SHA256].description
+			}
 		} else {
 			out.Pending = append(out.Pending, b.Name+"："+c.pending[b.Name])
 		}
@@ -271,8 +282,8 @@ func (c *Catalog) Serve(w http.ResponseWriter, r *http.Request, d bundle.Deploym
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/octet-stream")
-			if data, ok := c.pipelines[digest]; ok {
-				http.ServeContent(w, r, digest, time.Time{}, bytes.NewReader(data))
+			if p, ok := c.pipelines[digest]; ok {
+				http.ServeContent(w, r, digest, time.Time{}, bytes.NewReader(p.body))
 				return
 			}
 			file, err := os.Open(filepath.Join(c.dir, digest))

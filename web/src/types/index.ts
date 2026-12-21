@@ -165,6 +165,7 @@ export interface ResourceBundle {
 
 export interface ServerCatalog {
   offers: ResourceBundle[]
+  pipelineDescriptions?: Record<string, string>
   pending?: string[]
 }
 

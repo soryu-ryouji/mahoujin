@@ -280,7 +280,6 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	if err := checkDependencies(candidate); err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
 	r := m.resources(candidate)[m.index]
 	if len(candidate) > 64 {
 		return nil, problem("合并后的资源包超过 64 个")
@@ -288,11 +287,27 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	if len(r.Definitions) > 64 {
 		return nil, problem("合并后的管线超过 64 条")
 	}
-	for _, d := range r.Definitions {
-		if seen[d.Name] || r.Kinds != nil && !slices.Contains(r.Kinds, d.Kind) {
-			return nil, problem("管线名称冲突或类型未授权")
+	// Splitting a previously installed bundle requires upgrading its owner,
+	// not silently removing it or publishing the same pipeline twice.
+	owners := map[string]string{}
+	for _, item := range candidate {
+		for _, p := range item.Manifest.Pipelines {
+			if owner := owners[p.Path]; owner != "" {
+				return nil, problem(fmt.Sprintf("管线 %s 同时来自 %s 和 %s，请按原包名升级已安装的包", p.Path, owner, item.Manifest.Name))
+			}
+			owners[p.Path] = item.Manifest.Name
 		}
-		seen[d.Name] = true
+	}
+	for _, d := range m.base[m.index].Definitions {
+		if owners[d.Name] != "" {
+			return nil, problem("管线与本机配置重名，请检查 pipeline_files：" + d.Name)
+		}
+		owners[d.Name] = "本机配置"
+	}
+	for _, d := range r.Definitions {
+		if r.Kinds != nil && !slices.Contains(r.Kinds, d.Kind) {
+			return nil, problem("管线类型未授权：" + d.Name)
+		}
 	}
 	plugins, err := m.planPlugins(files)
 	if err != nil {

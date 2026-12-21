@@ -62,6 +62,54 @@ describe('LAN deployments', () => {
     }
   })
 
+  it('groups by transitive pipelines and runtime, previews shared model reuse and only submits selected roots', async () => {
+    const client = { clientId: 'A', online: true, sync: { resource: 'gpu', acceptServer: true, installed: ['models', 'game'] } } as ClientInfo
+    const pack = (id: string, dependsOn: string[], pipeline?: string, file?: string) => ({
+      id, name: id, version: '1', dependsOn,
+      pipelines: pipeline ? [{ path: pipeline, sha256: id, size: 500 }] : [],
+      files: file ? [{ path: file, sha256: id, size: 42 }] : null,
+    })
+    const catalog = {
+      offers: [pack('models', [], undefined, 'models/vae/demo.gguf'), pack('runtime', [], undefined, 'runtimes/test.zip'),
+        pack('game', ['models'], 'game-3d'), pack('detail', ['models'], 'detail-3d'),
+        pack('starter', ['runtime', 'game']), pack('combo', ['game', 'detail'])],
+      pipelineDescriptions: { game: '游戏模型。目标 2 万面。', detail: '高精模型。' },
+    }
+    const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
+    const el = document.createElement('div')
+    const app = createApp(ClientBundles, { client, peers: [], catalog })
+    document.body.append(el)
+    app.mount(el)
+    const box = (id: string) => el.querySelector<HTMLInputElement>(`input[value="${id}"]`)!
+    try {
+      const starter = box('starter')
+      expect(starter.disabled).toBe(true)
+      expect(starter.closest('label')!.textContent).toContain('游戏模型')
+      expect(starter.closest('label')!.textContent).toContain('管线已装')
+      expect(box('detail').closest('label')!.textContent).not.toContain('管线已装')
+      expect(starter.closest('details')!.querySelector('summary')!.textContent).toContain('含运行时')
+      expect(box('game').closest('details')!.open).toBe(true)
+      expect(box('combo').closest('details')!.querySelector('summary')!.textContent).toContain('多管线')
+      expect(box('models').closest('details')!.open).toBe(false)
+      box('game').click()
+      box('detail').click()
+      await nextTick()
+      expect(box('models').checked && box('models').disabled).toBe(true)
+      expect(el.textContent).toContain('目标 2 万面')
+      expect(el.textContent).toContain('文件合计 42 B，预计复用 42 B')
+      expect(el.textContent).toContain('自动包含：models')
+      box('game').click()
+      await nextTick()
+      expect(box('models').checked && box('models').disabled).toBe(true)
+      el.querySelector('button')!.click()
+      expect(deploy).toHaveBeenCalledWith('@server', 'A', ['detail'])
+    } finally {
+      app.unmount()
+      el.remove()
+      deploy.mockRestore()
+    }
+  })
+
   it('requires the exact plugin and wheel set pinned on the target', () => {
     const zip = 'plugins/Example/plugin.zip'
     const wheel = 'plugins/Example/demo-1-py3-none-any.whl'

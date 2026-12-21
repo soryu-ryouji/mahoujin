@@ -68,9 +68,14 @@ func (p pack) dependencyIDs(available map[string]bundle.Manifest) ([]string, str
 // Select expands requested roots into one dependency-first plan. The same
 // path handles UI/API roots and already expanded plans after a reconnect.
 func (c *Catalog) Select(ids []string) ([]bundle.Manifest, error) {
+	// Blob requests use this path for each chunk; skip UI metadata.
 	byID := map[string]bundle.Manifest{}
-	for _, m := range c.Snapshot().Offers {
-		byID[m.Revision] = m
+	if c != nil {
+		c.mu.RLock()
+		for _, m := range c.ready {
+			byID[m.Revision] = m
+		}
+		c.mu.RUnlock()
 	}
 	var out []bundle.Manifest
 	seen := map[string]bool{}

@@ -10,7 +10,7 @@
 catalog_file = 'comfyui/server-catalog.toml'
 ```
 
-**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例包括 Windows NVIDIA 便携包、ComfyUI-GGUF 插件包、三个模型包、四条管线，以及四个不重复存储文件的组合包；Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例共 16 个包：Windows NVIDIA 便携包、ComfyUI-GGUF 插件包、三个模型包、四个独立管线包，以及七个只引用依赖的组合包。仍只有 14 个上游文件和 4 份管线 JSON，Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
 
 [完整清单](../client/examples/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，不需要 `pipelines/`：
 
@@ -36,18 +36,34 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 
 ### 资源包依赖
 
-例如，目录中已有运行时、插件和 Qwen 模型包，以下声明允许在任意在线 Client 上只选 `qwen-image-2.1-nvidia`：
+**按管线选包**：在 Web「客户端 → 资源部署」中，Server 目录按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../client/examples/comfyui/README.md#给在线-client-部署)。
+
+例如，目录中已有 `comfyui-nvidia`、`comfyui-gguf` 和 `qwen-image-2.1-models`。用 `pipeline_files` 单独声明工作流，`depends_on` 指向模型包；再加一个首次装机入口。已有环境和插件的 Client 选 `qwen-image-2.1`，空白 Windows NVIDIA 机器选 `qwen-image-2.1-nvidia`：
 
 ```toml
 [[bundles]]
+name = 'qwen-image-2.1'
+version = '2.0.0'
+depends_on = ['qwen-image-2.1-models']
+pipeline_files = ['pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json']
+
+[[bundles]]
 name = 'qwen-image-2.1-nvidia'
-version = '1.0.0'
+version = '2.0.0'
 depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 ```
 
 - 支持前向引用和多层依赖。未定义、重复或循环引用会在下载前报错。某项未缓存时，依赖它的包也不会开放部署。裁剪清单时请同步修改或移除引用这些包的组合包。
 - Server 把依赖解析到具体的清单摘要，递归去重，统一检查本机授权、路径冲突、管线冲突和总量。Client 复核已安装的相同文件，不重新下载或覆盖。任一依赖未通过，整批不激活。
 - 依赖版本变化会改变上层包的清单摘要，不会自动升级已经分配的计划。若更新共享依赖会破坏旧包的版本约束，请把受影响的上层包同时选上。旧版本停供导致计划等待时，取消后重新选择新版本。
+
+**只装一条 3D 管线**：空白机器选 `trellis2-game-nvidia`，自动带入运行时、`trellis2-game` 和 `trellis2-models`，不发布高精版。以后在同一机器选择 `trellis2-detail` 即可追加高精版，5 个共享模型不变时只需传新的管线 JSON。若要裁剪 Server 目录只提供游戏版，保留 `trellis2-game-nvidia`、`comfyui-nvidia`、`trellis2-game`、`trellis2-models` 这四段及其文件声明即可。
+
+### 从旧版混合包升级
+
+1. 先完成或取消进行中的部署。替换 Server 上的目录和 `pipelines/`，重启 Server。旧清单 ID 不会自动指向新版本。原模型缓存可继续复核使用，不要删除 Client 的 `.mahoujin` 或已有文件。
+2. 在目标 Client **重新选原来安装的最上层包**（例如 `trellis2`、`trellis2-nvidia`、`all-nvidia`），选择新版同名的 `2.0.0`。若有多个包锁定同一个旧依赖，请同批选上。新清单替换同名旧包，保留原管线，复用同内容文件。没有安装过旧包的机器可以直接选单条管线。
+3. 旧 `trellis2` 已拥有两条管线，直接加装 `trellis2-game` 或 `trellis2-detail` 会因管线重名被拒绝。升级不是卸载，不会自动移除另一条。不要把本机 `pipeline_files` 或独立 Client 来源的同名管线与中心包重复部署。
 
 ## 2. Client 配置
 
@@ -102,4 +118,4 @@ accept_server = true
 - Web「客户端」显示中心缓存状态。选择目标卡片的「Server 目录」，勾选已就绪资源包部署。Server 在 `<data_dir>/catalog/sha256/` 下缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
 - 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[resources.sync]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。直接选 Client 来源仍支持[旧直传方式](lan-deployment.md)，与 Server 目录分发不同。
 - 目标验证 SHA-256、节点和常用加载器；启用前暂停接单并等待旧任务结束。缺失节点时保留旧管线和校验过的文件，补好插件后重试。纯文件包完成不代表已验证推理能力。取消、手动回退与挂载限制见[部署和回退](lan-deployment.md#4-部署验证与回退)。
-- 管理 API：`GET /api/v1/catalog` 返回 `offers`、`pending`；`POST /api/v1/deployments` 发送 `{"source":"@server","target":"<在线客户端的 clientId>","bundles":["<所选包的 id>"]}`。这里只需传选中的包，返回的计划包含全部依赖。目标授权 Server 后省略 `source` 会优先匹配 Server。`GET /api/v1/clients` 查看部署进度；激活前可用 `POST /api/v1/deployments/{id}/cancel` 取消。
+- 管理 API：`GET /api/v1/catalog` 返回 `offers`、`pending` 和可选的 `pipelineDescriptions`（以就绪管线的 `sha256` 为键的用途说明，不含工作流定义）；`POST /api/v1/deployments` 发送 `{"source":"@server","target":"<在线客户端的 clientId>","bundles":["<所选包的 id>"]}`。这里只需传选中的包，返回的计划包含全部依赖。目标授权 Server 后省略 `source` 会优先匹配 Server。`GET /api/v1/clients` 查看部署进度；激活前可用 `POST /api/v1/deployments/{id}/cancel` 取消。

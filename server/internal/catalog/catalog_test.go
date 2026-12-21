@@ -28,7 +28,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.cfg.Bundles) != 9 || len(c.pipelines) != 4 {
+	if len(c.cfg.Bundles) != 16 || len(c.pipelines) != 4 {
 		t.Fatal("missing example packs")
 	}
 	var target struct {
@@ -79,6 +79,79 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 			t.Fatal(u)
 		}
 	}
+}
+
+func TestExamplePipelineSelections(t *testing.T) {
+	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
+	c, err := Load("../../../client/examples/comfyui/server-catalog.toml", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Snapshot().PipelineDescriptions) != 0 {
+		t.Fatal("pending pipeline exposed")
+	}
+	// The signed templates already pin the full graph with placeholder file
+	// sizes. Exercise the real selection path without downloading weights.
+	for _, m := range c.templates {
+		c.ready[m.Name] = m
+		if len(m.Pipelines) > 0 && (len(m.Files) != 0 || len(m.Pipelines) != 1) {
+			t.Fatal("expected one standalone pipeline", m.Name)
+		}
+	}
+	snapshot := c.Snapshot()
+	body, err := json.Marshal(snapshot)
+	if err != nil || len(snapshot.PipelineDescriptions) != 4 || strings.Contains(string(body), `"workflow"`) || strings.Contains(string(body), "https://") {
+		t.Fatal("catalog should expose descriptions, not upstream URLs or workflows", err)
+	}
+	selectPacks := func(root string, wantNames string, files int, pipelines string) {
+		t.Helper()
+		packs, err := c.Select([]string{c.ready[root].Revision})
+		if err != nil {
+			t.Fatal(root, err)
+		}
+		var names, paths []string
+		var n int
+		for _, m := range packs {
+			names = append(names, m.Name)
+			n += len(m.Files)
+			for _, p := range m.Pipelines {
+				paths = append(paths, p.Path)
+				if snapshot.PipelineDescriptions[p.SHA256] == "" {
+					t.Fatal("missing description", p.Path)
+				}
+			}
+		}
+		if strings.Join(names, " ") != wantNames || n != files || strings.Join(paths, " ") != pipelines {
+			t.Fatal(root, names, n, paths)
+		}
+	}
+	const game = "comfyui-trellis2-game-3d"
+	const detail = "comfyui-trellis2-image-to-3d"
+	const qwen = "comfyui-qwen-image-2-1-t2i-gguf-prompt"
+	const audio = "comfyui-stable-audio-sfx"
+	for _, tc := range []struct {
+		name, models, pipeline string
+		count                  int
+	}{
+		{"trellis2-game", "trellis2-models", game, 5},
+		{"trellis2-detail", "trellis2-models", detail, 5},
+		{"qwen-image-2.1", "qwen-image-2.1-models", qwen, 3},
+		{"stable-audio", "stable-audio-models", audio, 2},
+	} {
+		base := tc.models + " " + tc.name
+		selectPacks(tc.models, tc.models, tc.count, "")
+		selectPacks(tc.name, base, tc.count, tc.pipeline)
+		prefix, extra := "comfyui-nvidia ", 1
+		if tc.pipeline == qwen {
+			prefix, extra = "comfyui-nvidia comfyui-gguf ", 4
+		}
+		selectPacks(tc.name+"-nvidia", prefix+base+" "+tc.name+"-nvidia", tc.count+extra, tc.pipeline)
+	}
+	const both = "trellis2-models trellis2-game trellis2-detail trellis2"
+	selectPacks("trellis2", both, 5, game+" "+detail)
+	selectPacks("trellis2-nvidia", "comfyui-nvidia "+both+" trellis2-nvidia", 6, game+" "+detail)
+	selectPacks("all-nvidia", "comfyui-nvidia comfyui-gguf qwen-image-2.1-models qwen-image-2.1 qwen-image-2.1-nvidia "+
+		"stable-audio-models stable-audio stable-audio-nvidia "+both+" trellis2-nvidia all-nvidia", 14, qwen+" "+audio+" "+game+" "+detail)
 }
 
 func TestWheelOrigin(t *testing.T) {

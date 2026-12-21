@@ -192,7 +192,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/nodes/{id}/discover` | 立即通过 Client 执行接口 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `GET /api/v1/client/updates/{platform}/{sha256}` | 下载对应平台当前发布的 Client，仅接受 Client token |
-| `GET /api/v1/catalog` | 获取 Server 缓存的资源包及未就绪原因 |
+| `GET /api/v1/catalog` | 获取 Server 缓存的资源包、按管线摘要索引的用途说明 `pipelineDescriptions` 及未就绪原因 |
 | `POST /api/v1/deployments` | 部署所选资源包，`source = "@server"` 使用中心目录，进度见 `GET /api/v1/clients` |
 | `POST /api/v1/deployments/{id}/cancel` | 取消尚未开始激活的资源包部署 |
 | `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
