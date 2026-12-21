@@ -1,40 +1,42 @@
-# Mahoujin 跨项目协议
+# Mahoujin 跨进程协议
 
-`client-heartbeat.v1.schema.json` 定义 `POST /api/v1/client/heartbeat` 的 v1 请求体。`client-heartbeat.v1.example.json` 是 server 与 client 共同使用的契约测试样例。
+## 调用方向
 
-## 资源归属
+- AI Agent、DSH、Web 只访问 Server 的 `/api/v1`，使用管理 token。参见[管线和任务协议](pipelines.md)。
+- Client 向 `POST /api/v1/client/heartbeat` 发送 [v1 心跳](client-heartbeat.v1.schema.json)。[样例](client-heartbeat.v1.example.json)由两个程序的测试共用。
+- Server 根据心跳调用 Client 的执行接口，Client 在本机解析上游地址、凭据和驱动。心跳和执行接口共用 `client_token`，应部署于同一可信网络。所有持有该 token 的执行机属于同一信任域。
 
-生成资源只在各机器的 client 配置中声明。运行时以 client 的心跳为准：
+## 能力与调度
 
-- 心跳里的 `resources` 是完整集合。server 为 `clientId + resource.id` 派生稳定节点 ID 并 upsert。
-- 本次心跳没有出现的资源会被 server 删除；如果该资源仍有运行中任务，则先停用并标记离线，任务结束后再删除。
-- `clientId` 超过 30 秒没有心跳时，其全部资源按同样规则移除。
-- `agentUrl` 是 server 访问 client 的地址；资源 `baseUrl` 是 client 本机访问地址，仅用于展示。
-- `pipelines` 是手动声明的管线，可以为空。`autoPipelines` 为 `true` 时，ComfyUI 资源由 server 通过 agent 读取已保存的 workflow，把可执行的 API Format workflow 导入为管线并关联到该资源，手动与自动管线取并集。自动注册不增加心跳字段之外的协议，结果只存在于 server。
+每次心跳提供完整资源清单。未声明资源的 Client 可以只上报监控数据。只要有资源，`workerUrl` 就必须是 Server 可访问的 HTTP(S) 根地址。资源由 `clientId + resource.id` 唯一确定。`binding` 是 Client 生成的配置指纹，不承担鉴权功能。
 
-## Client Agent 协议
+| 资源字段 | 含义 |
+|---|---|
+| `provider` 与 `capability.id` | 驱动标识，两者必须相同 |
+| `capability.kinds` | 该资源开放的生成类型 |
+| `pipelines` | 手动允许的管线名。Server 持有实际定义和版本 |
+| `autoPipelines` 与 `capability.discovery` | 同时开启后，Client 可报告本机可执行的工作流和输入约束 |
+| `capability.fileUpload` 与 `capability.workflowWrite` | 分别控制任务参考文件上传和工作流写入 |
+| `capability.target = host` | 每个 `hostId` 最多一个 GPU 任务。容量为 1 |
+| `capability.target = slots` | 每个资源最多 `capacity` 个任务，范围为 1–128。与 GPU 互不占用 |
+| `enabled` | 关闭后不参与派单，Client 拒绝调用 |
 
-server 通过 client 的 agent 访问资源，路径固定为：
+`GET /api/v1/providers` 给出已启用资源的能力并集。单个资源的权限以 `GET /api/v1/nodes` 中的 `capability` 为准。撤回资源、变更绑定或心跳超时后，存在运行中或占位任务的原节点先停用，直到任务结束或管理员确认释放。建议等在途任务结束后再重启 Client 或切换上游。
 
-```text
-<agentUrl>/agent/v1/resources/<resourceId>/<资源自身的请求路径与查询串>
-```
+## Server 调用 Client
 
-- 请求头和响应头、状态码、方法、请求体、流式响应原样转发。
-- 鉴权头为 `Authorization: Bearer <client-token>`，与心跳使用同一个 token。
-- client 只转发配置文件里声明的 `resourceId`；其他 ID 返回 `404`，已停用的资源返回 `503`。
-- 转发时移除 `Authorization` 与 `X-API-Key`，避免 client token 泄漏给生成服务。
-- `GET <agentUrl>/agent/v1/info` 返回 clientId、hostId 和资源列表，用于排查连通性。
+`POST <workerUrl>/worker/v1/resources/<id>/<操作>`，请求头包括 `Authorization: Bearer <client_token>` 和 `X-Mahoujin-Binding: <binding>`。接口仅允许下表中的操作。JSON 定义见 [Request 和 Response](provider/provider.go)。Client 不接收 Server 提供的上游 URL 或上游凭据。
 
-server 的 Provider 仍使用节点 `baseUrl`，该值形如 `<agentUrl>/agent/v1/resources/<resourceId>`。
+| 操作 | 请求 | 成功响应 |
+|---|---|---|
+| `check` | `{}` | `{}` |
+| `discover` | `{}` | `discovery` 含工作流配置和输入约束 |
+| `validate` | `pipeline` | 可选 `schema` |
+| `workflow` | `fileName`、`workflow`、`overwrite` | `{}` |
+| `upload?name=...` | 二进制文件和 Content-Type | `fileName` |
+| `submit` | `jobId`、`pipeline` 快照、`input` | `remoteId` |
+| `wait` | `remoteId` | `artifacts`，Client 负责轮询上游 |
+| `cancel` | `remoteId` | `{}` |
+| `download` | `artifact` | 二进制流，成功完成后带 HTTP 尾部字段 `X-Mahoujin-Complete: 1` |
 
-## 兼容规则
-
-- v1 请求字段、类型、鉴权头和 URL 不允许进行不兼容修改。
-- 新 client 仅配置 `provider=comfyui`。旧 client 混合上报时，server 忽略已下线的 `yue2` 资源并在 `warnings` 提示，继续处理 ComfyUI 资源和监控数据。
-- `autoPipelines` 是 v1 的可选新增字段；不发送时 server 按手动模式处理，旧 client 不受影响。
-- `system`（整机 CPU 使用率与内存占用）同样是 v1 的可选新增字段；旧 client 不发送时 server 与 UI 显示为未采集。
-- 新增加字段时，接收方必须能继续处理旧请求；否则升级到新的协议版本和 URL。
-- client 不导入 server 的 Go module 或 `server/internal` 类型。
-- server 与 client 各自维护自己的 DTO，通过契约样例测试防止字段漂移。
-- 更换 client 技术栈时，只需实现同一 JSON Schema、agent 转发协议和 `Authorization: Bearer <client-token>`。
+驱动异常使用 HTTP 200 JSON 的 `error` 和 `code` 传递。`safe` 和 `retryable` 表示确定未接单，只有后者可自动重试。`terminal` 表示上游已结束。`exists` 表示工作流重名。`unknown`、提交中断或响应丢失按状态不确定处理。有 `remoteId` 的失败提交必须先尝试取消。下载中断或缺少完成标志时丢弃未完成产物。

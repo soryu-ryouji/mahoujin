@@ -1,5 +1,8 @@
 # Mahoujin 架构整改计划：统一使用 ComfyUI 执行生成任务
 
+> 本文记录早期 YuE2 迁移工作。当前的资源声明与执行流程见 [v1 执行协议](../contracts/README.md)和[管线文档](../contracts/pipelines.md)。
+
+
 **状态：E 代码已完成，只使用 ComfyUI 执行新任务。** 旧环境升级前请先执行第 5 节的存量核查。若还有未完成的 YuE2 任务，使用过渡版本 `1b36418` 处理，不能直接切换。本文基于提交 `8e344fb` 的代码审查；路径和命令均以仓库根目录为起点，验收结果见第 8 节。
 
 **目标：保留音频能力，移除 YuE2 独立执行后端。** `provider` 表示调用哪个生成服务，`kind` 表示主要产物类型。`provider=comfyui` 与 `kind=audio` 是有效组合。图片、3D 和音效可以有不同的命名管线，不需要各自实现一套调度协议。
@@ -23,14 +26,14 @@
 
 **整改前：** ComfyUI 可能返回 HTTP 200，同时包含 `prompt_id` 和非空 `node_errors`。部分输出校验失败不代表其他子图没有入队。原 `Submit` 丢弃编号并返回 `provider.Safe`，调度器按“远端没有接单”结束本地任务，可能提前释放同一 `hostId`。
 
-**修改入口：** [ComfyUI Submit / Cancel](../server/internal/provider/comfyui/client.go)、[错误分类](../server/internal/provider/provider.go)、[Scheduler.execute / handleExecutionError / reconcileRunning](../server/internal/scheduler/scheduler.go)。
+**修改入口：** [ComfyUI Submit / Cancel](../client/provider/comfyui/client.go)、[错误分类](../contracts/provider/provider.go)、[Scheduler.execute / handleExecutionError / reconcileRunning](../server/internal/scheduler/scheduler.go)。
 
 - [x] 先补回归测试：模拟返回 `{"prompt_id":"p1","node_errors":{"94":{"errors":[{}]}}}`，让 `p1` 保持 running，再提交同主机的任务 B。不能只断言第一个任务返回了错误。
 - [x] 将“已接受但部分校验失败”与“确定未接受”分开。`Submit` 同时返回 `prompt_id` 和错误原因；`execute` 将两者一并持久化并交给错误处理函数。
 - [x] 有编号时针对该任务取消并确认离队；无法确认时持久化主机锁。已知部分失败的任务不得因重启后读到部分产物而标为成功。复用现有取消与隔离机制，避免在持有提交互斥锁时再次调用会取同一把锁的 `Cancel`。
 - [x] 未取得编号且无法确定是否接单时按不确定提交处理，不盲目重试。只有确认未接单的错误才能走 `Safe` 或安全重试路径。
 
-**验收：** 扩展 [client_test.go](../server/internal/provider/comfyui/client_test.go) 和 [scheduler_safety_test.go](../server/internal/scheduler/scheduler_safety_test.go)。
+**验收：** 扩展 [client_test.go](../client/provider/comfyui/client_test.go) 和 [scheduler_safety_test.go](../server/internal/scheduler/scheduler_safety_test.go)。
 
 | 模拟场景 | 预期结果 |
 |---|---|
@@ -41,11 +44,11 @@
 
 ## 3. B — 统一 ComfyUI 音频管线（P1）
 
-**整改前：** [自动发现](../server/internal/api/discovery.go) 调用 [PipelineKind](../server/internal/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
+**整改前：** [自动发现](../server/internal/api/discovery.go) 调用 [PipelineKind](../client/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
 
 - [x] 先用同一份音频工作流分别测试手动创建、更新和自动发现。允许 `comfyui + audio`，保留合法类型、工作流配置、名称以及手动更新时 `provider` / `kind` 不可变的校验。此后 D 阶段已停止 YuE2 新单。
 - [x] 统一三条路径的类型规则。自动识别是推断，不要因为自定义输出节点不在内置名单里就拒绝手动指定的合法类型。保留已有 `3d > audio > image` 推断顺序。
-- [x] 扩展 [API 集成测试](../server/internal/api/integration_test.go)：经模拟 Agent 提交，模拟 `/history/{id}` 返回 `outputs.*.audio[]`，经 `/view` 下载，断言任务成功、MIME、文件名、内容以及中心下载接口。保留图片和 3D 回归用例。
+- [x] 扩展 [API 集成测试](../server/internal/api/integration_test.go)：经 Client 执行接口提交，模拟 `/history/{id}` 返回 `outputs.*.audio[]`，经 `/view` 下载，断言任务成功、MIME、文件名、内容以及中心下载接口。保留图片和 3D 回归用例。
 - [x] 更新 [Server 说明](../server/README.md) 和 [管线页面](../web/src/views/PipelinesView.vue) 的过时提示。向用户说明：自动发现的管线下次同步可能被源文件覆盖；长期修改应更新源文件或另建手动管线。
 
 ### 实机验收：生成一次短音效

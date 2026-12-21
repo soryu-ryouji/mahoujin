@@ -1,25 +1,37 @@
 # Mahoujin
 
-局域网多机 AI 生成资源调度器。多个 DSH、脚本或其他客户端通过同一 HTTP API 提交图像、3D 或音频任务，中心服务选择支持命名管线的空闲资源执行。ComfyUI 资源由各机器的 `mahoujin-client` 配置并上报，server 负责调度、调用 client、集中保存产物。
+AI Agent、DSH 和 Web 使用中心 API 提交任务。Server 保存管线和任务快照，根据 Client 上报的能力调度，并集中保存产物。每个 Client 自行决定开放哪些 GPU 或云端服务，持有上游凭据并执行任务。
 
-本项目不读取 DSH 会话；DSH 电脑只需 HTTP 访问 server，不需要安装 Agent。GPU 机器需要运行 `mahoujin-client`。
+```text
+Agent / DSH / Web  →  Server  →  Client A  →  ComfyUI
+                              →  Client B  →  HTTP Job 网关（语音、图像等）
+```
+
+同一个 Client 也可以同时提供两类资源。调用方只需访问 Server。新部署先配置 Server 的 `client_token`，再按 [Client 示例](client/mahoujin-client.example.toml) 声明资源，启动后在资源页检查类型和权限。协议见 [contracts](contracts/README.md)。
+
+## 选择接入方式
+
+- 新模型能跑 ComfyUI 工作流时，直接添加管线。多机可显式共享同一手动管线，或将相同模板放入 `workflows/shared/<环境名>/`。带付费节点的工作流可以在 Client 端启用凭据注入。
+- 独立推理服务或云端网关可实现 [HTTP Job 协议](contracts/pipelines.md)，用 Client 的 `[[resources]]` 声明网关地址、并发和允许执行的管线。
+- `GET /api/v1/providers` 返回已启用的后端与能力。`GET /api/v1/pipelines` 返回输入契约、产物要求和版本。任务入队后固定版本，调用方可以传 `pipelineRevision` 拒绝过期提交。
 
 ## 调度规则
 
-- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Server 自动发现并关联可执行的 API Format workflow。手动 `pipelines` 仍可作为补充或覆盖。
+- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Client 发现并由 Server 关联可执行的 API Format workflow。手动 `pipelines` 仍可作为补充或覆盖。
 - 节点 ID 由 `clientId + resourceId` 派生；client 重启后身份不变。
 - 同一 `hostId` 同时最多运行一个 GPU 重任务，跨多个 ComfyUI 实例和不同端口生效。
 - 不同 `hostId` 并行执行。
 - 资源从心跳中消失或 client 停止上报超过 30 秒后，server 自动移除对应节点；有运行中任务的先停用，任务结束后清理。
 - 请求使用 `Idempotency-Key` 防止客户端重试创建重复任务。
-- 远端执行状态不确定时锁定整个主机；确认实际 GPU 空闲后才能在 UI 解锁。
+- HTTP Job 按资源的 `capacity` 独立并发，状态未知时只保留一个槽位。GPU 执行状态不确定时锁定整个主机；确认实际 GPU 空闲后才能在 UI 解锁。
 
 ## 目录
 
 ```text
-server/     Go Server、调度器、Provider、SQLite、HTTP API
-client/     独立 Go module，目标机器资源配置、GPU 心跳与资源反向代理
-contracts/  server/client 跨语言心跳协议、agent 协议与契约测试样例
+server/     Go Server、调度器、Client 调用、SQLite、HTTP API
+client/     独立 Go module，目标机器资源配置、GPU 心跳与执行驱动
+contracts/  server/client 跨语言心跳协议、执行协议与契约测试样例
+logging/    Server 和 Client 共用的日志格式与级别配置
 web/        Vue 3 + TypeScript 响应式控制台
 skills/     可复制给其他 AI Agent 的 Mahoujin 调用技能、示例与脚本
 ```
@@ -32,7 +44,7 @@ skills/     可复制给其他 AI Agent 的 Mahoujin 调用技能、示例与脚
 
 组件获取见 [docs/deploy.md](docs/deploy.md)：ComfyUI portable、自定义节点、图像与 3D 模型、Stable Audio 音效工作流。
 
-**旧版升级**：YuE2 已下线。若还有排队或运行中的旧任务，先使用过渡版本 `1b36418` 处理，再升级 Server 和 Client。历史任务和产物保留。详见 [升级和回滚步骤](docs/comfyui-migration.md)。
+Server 首次启动时自动创建 SQLite 数据库和表。接口定义见[管线与执行协议](contracts/pipelines.md)。
 
 ## 构建部署产物
 
@@ -97,6 +109,30 @@ release/
 
 监听成功后，日志会输出本机控制台 URL；监听所有网卡时还会输出局域网访问 URL。token 没放在命令行时，会读取 `MAHOUJIN_API_TOKEN` 或配置文件。命令行参数可能留在终端历史或被进程查看工具显示，共享机器上建议使用配置文件或环境变量。
 
+## 运行日志
+
+Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志。终端按级别着色，重定向时使用纯文本。设置 `NO_COLOR` 可以关闭颜色。
+
+```text
+12-21 16:03:42.741  INFO   Server  任务已入队 · job_2ccc8c87d893 · 管线 voice-preview · 类型 audio
+12-21 16:03:42.850  INFO   Server  任务已分配 · job_2ccc8c87d893 · 管线 voice-preview · 客户端 voice-client · 资源 studio · 排队 108ms
+12-21 16:03:42.851  INFO   Client  上游已接单 · job_2ccc8c87d893 · 资源 studio · 管线 voice-preview
+12-21 16:03:42.858  INFO   Server  任务完成 · job_2ccc8c87d893 · 管线 voice-preview · 产物 1 · 用时 117ms
+```
+
+用同一段 `job_` 前缀对照两端记录。控制台默认显示任务 ID 的前 12 位十六进制字符。调用 API 时使用完整 ID，可从 `debug` 控制台或 JSON 的 `job_id` 获取。Server 的完成用时包含排队和产物保存，Client 的上游完成用时是等待上游返回的时间。
+
+| TOML 顶层字段 | 环境变量 | 命令行 | 可选值 |
+|---|---|---|---|
+| `log_format` | `MAHOUJIN_LOG_FORMAT` | `--log-format` | `console`、`json` |
+| `log_level` | `MAHOUJIN_LOG_LEVEL` | `--log-level` | `debug`、`info`、`warn`、`error` |
+
+命令行优先于环境变量，环境变量优先于 TOML。请将字段写在首个 `[[resources]]` 之前。`json` 每行输出一个对象，保留完整任务 ID 和数值型 `elapsed_ms`。例如在排查 Client 执行问题时运行以下命令。
+
+```powershell
+.\mahoujin-client.exe --config .\mahoujin-client.toml --log-format json --log-level debug
+```
+
 ## 目标机器资源配置
 
 Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，或用 `--client-token` / `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，用子命令生成配置：
@@ -121,7 +157,7 @@ provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
 ```
 
-`client_id`、`host_id`、`listen`、`advertise_url`、`nvidia_smi`、`interval` 都可以省略，默认值通常够用：前两者默认主机名，`listen` 默认 `0.0.0.0:9100`，`advertise_url` 自动推断。只有同一台机器跑多个 client 时才需要显式设置 `host_id`；Server 无法访问自动推断的 agent 地址时再写 `advertise_url`。
+`client_id`、`host_id`、`listen`、`advertise_url`、`nvidia_smi`、`interval` 都可以省略，默认值通常够用：前两者默认主机名，`listen` 默认 `0.0.0.0:9100`，`advertise_url` 自动推断。只有同一台机器跑多个 client 时才需要显式设置 `host_id`；Server 无法访问自动推断的 执行地址时再写 `advertise_url`。
 
 ```powershell
 .\mahoujin-client.exe --config .\mahoujin-client.toml
@@ -133,11 +169,11 @@ base_url = "http://127.0.0.1:8188"
 
 配置文件只需在启动时指定一次，`resources` 是资源声明的唯一来源；修改后重启 client 生效。client 启动日志会逐条打印已声明的资源、provider、管线与自动发现开关。
 
-ComfyUI 资源只写地址即可。Server 在资源首次上线时通过 client agent 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要固定管线或手动控制时，仍可在 `pipelines` 中显式声明；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
+ComfyUI 资源只写地址即可。资源首次上线时 Client 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要固定管线或手动控制时，仍可在 `pipelines` 中显式声明；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
 
-client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和资源列表，同时监听 `listen` 提供带鉴权的资源反向代理；server 通过它访问 ComfyUI。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
+client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和资源列表，同时监听 `listen` 提供带鉴权的执行接口。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 
-Server 必须能访问 `advertise_url`，防火墙需要放行 `listen` 端口。client token 同时用于心跳和 agent，不能访问管理 API。
+Server 必须能访问 `advertise_url`，防火墙需要放行 `listen` 端口。client token 同时用于心跳和执行接口，不能访问管理 API。
 
 ## 快速启动
 
@@ -178,16 +214,18 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. ComfyUI 资源可以只写地址，由 Server 自动发现管线（workflow 必须是 API Format）。也可以手动创建管线，或调用 `POST /api/v1/nodes/{id}/discover` 立即同步。
+1. ComfyUI 资源可以只写地址，由 Client 自动发现管线（workflow 必须是 API Format）。也可以手动创建管线，或调用 `POST /api/v1/nodes/{id}/discover` 立即同步。
 2. 在每台生成机器的 `mahoujin-client.toml` 中声明资源与 `host_id`。ComfyUI 资源省略 `pipelines` 即启用自动管线；需要手动控制时再写 `pipelines`。
 3. 启动 client，资源会出现在“资源节点”页；同时在“客户端”页可以看到在线客户端数、每个客户端的资源/管线数量和 GPU 占用。client 停止后资源与客户端状态自动消失。
-4. 在“任务”中选择管线并提交 JSON input，或通过 HTTP API 提交。
+4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看执行结果。
 
 同一个 server 上的所有 client 共用一个 client token。完整配置、示例和 API 见 [server/README.md](server/README.md)；client 配置字段见 [client/README.md](client/README.md)。
 
 ## 当前 Provider 状态
 
-- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；所有请求经 client agent 转发。手动创建和自动发现均支持图像、3D 和音频管线。自动发现优先识别 3D 输出（`Save3DAdvanced`、`SaveGLB` 等），其次识别音频输出（`SaveAudio`、`SaveAudioAdvanced` 等），其余默认按图像处理。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
+- **HTTP Job** 支持远端异步图像、音频、3D 和视频任务。按池限制并发，未知任务保留单个名额。配置和示例见[接入协议](contracts/pipelines.md)。
+
+- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；上游请求由 Client 执行。手动创建和自动发现均支持图像、3D 和音频管线。自动发现优先识别 3D 输出（`Save3DAdvanced`、`SaveGLB` 等），其次识别音频输出（`SaveAudio`、`SaveAudioAdvanced` 等），其余默认按图像处理。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
 
 ## 验证
 

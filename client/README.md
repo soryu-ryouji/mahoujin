@@ -1,6 +1,6 @@
 # Mahoujin Client
 
-目标机器上的客户端：声明本机可用的 ComfyUI 资源，定期向 server 上报 GPU、CPU 与内存占用以及资源列表，并提供一个带鉴权的资源反向代理，让 server 能访问这些本机服务。不依赖 `server` module。
+Client 持有上游地址、凭据、驱动和权限。每次心跳向 Server 发布资源、管线和类型，并接收固定的执行操作。可以只运行云端网关资源，无需本地 GPU。配置和心跳是两种独立的数据结构。
 
 ## 独立构建与测试
 
@@ -10,7 +10,7 @@ go test ./...
 go build -trimpath -o mahoujin-client.exe ./cmd/mahoujin-client
 ```
 
-Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`，可以单独复制此目录构建；运行契约测试时需要同时保留仓库根目录的 `contracts/`。
+Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`，构建和测试都需要保留同级的 `contracts/` 和 `logging/`。
 
 ## 配置
 
@@ -45,7 +45,7 @@ base_url = "http://127.0.0.1:8188"
 | 字段 | 说明 |
 |---|---|
 | `server_url` | Server HTTP(S) 根地址 |
-| `token` | server 的 client token，心跳与 agent 共用；必须与 server 的 `--client-token` 一致 |
+| `token` | server 的 client token，心跳与 worker 共用；必须与 server 的 `--client-token` 一致 |
 | `[[resources]]` | 本机生成资源列表，见下 |
 
 可省略字段：
@@ -54,14 +54,14 @@ base_url = "http://127.0.0.1:8188"
 |---|---|
 | `client_id` | 主机名。本次 client 进程的唯一标识；改变它会生成新的资源节点 |
 | `host_id` | 主机名。物理主机身份；同一台机器上的多个 client 必须共用同一个值，互斥调度按它生效 |
-| `listen` | `0.0.0.0:9100`，agent 监听地址 |
+| `listen` | `0.0.0.0:9100`，worker 监听地址 |
 | `advertise_url` | 留空时按 `listen` 和 server 地址推断；NAT、跨网段或多网卡导致推断不对时再显式填写 |
 | `nvidia_smi` | 从 PATH 查找 `nvidia-smi` |
 | `interval` | `5s`，范围 2s-10s |
 
 ### 部署拓扑：一台机器一个 client
 
-推荐每台机器只运行一个 `mahoujin-client`。一个 client 可以在 `resources` 里声明多个生成服务，例如两个不同端口的 ComfyUI；它们共用同一个 agent 端口、同一个 `host_id` 和同一份 GPU 心跳。
+推荐每台机器只运行一个 `mahoujin-client`。一个 client 可以在 `resources` 里声明多个生成服务，例如两个不同端口的 ComfyUI；它们共用同一个 worker 端口、同一个 `host_id` 和同一份 GPU 心跳。
 
 不要为了“多跑几个任务”在**同一台机器**上起多个 client：调度器按 `host_id` 串行 GPU 重任务，多个 client 只会重复上报资源、争抢同一块 GPU，不会增加并行度。需要多机并行时，用多台机器，而不是单机多 client。
 
@@ -81,8 +81,8 @@ base_url = "http://127.0.0.1:8188"
 ### server_url、listen、advertise_url 不是重复参数
 
 - `server_url`：client 主动连接 Server 的地址（出站）。
-- `listen`：client 在本机监听的 agent 端口，供 Server 反向访问资源。
-- `advertise_url`：Server 实际用来访问这个 agent 的地址。留空时 client 会通过 UDP 连接 Server 推断本机出口 IP；跨网段、NAT、多网卡或 Server 与 client 不在同一网络时，自动推断可能不对，需要显式写。
+- `listen`：client 在本机监听的 worker 端口，供 Server 反向访问资源。
+- `advertise_url`：Server 实际用来访问这个 worker 的地址。留空时 client 会通过 UDP 连接 Server 推断本机出口 IP；跨网段、NAT、多网卡或 Server 与 client 不在同一网络时，自动推断可能不对，需要显式写。
 - 三者方向不同：`server_url` 是 client → server，`listen`/`advertise_url` 是 server → client。
 
 资源字段：
@@ -90,12 +90,35 @@ base_url = "http://127.0.0.1:8188"
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `id` | 是 | 资源唯一标识，1-64 位字母、数字、点、下划线或连字符；server 用 `client_id + id` 派生节点 ID |
-| `provider` | 是 | 仅支持 `comfyui`，升级前请移除已下线的资源配置 |
+| `provider` | 是 | Client 已安装的驱动，内置 `comfyui` 和 `http-job` |
+| `comfy_api_key_env` | 否 | 付费节点的本机密钥环境变量名，需手动管线和回环地址或 HTTPS，见[示例](../contracts/pipelines.md) |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
 | `name` | 否 | 显示名称，省略时用 `id` |
 | `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 自动发现 workflow |
 | `auto_pipelines` | 否 | 是否让 Server 自动注册管线；省略时的默认值见下 |
-| `enabled` | 否 | 是否参与调度，默认 `true` |
+| `enabled` | 否 | 是否参与调度，默认 `true`。停用后 Client 拒绝调用 |
+| `kinds` | 否 | 开放的产物类型，例如 `["audio"]`。省略时开放该驱动支持的类型，空数组或不支持的值会导致启动失败 |
+| `capacity` | 否 | 默认为 1。HTTP Job 可设 1–128，ComfyUI 固定为 1 且同主机互斥 |
+| `token_env` | 否 | HTTP Job 的 Bearer 密钥环境变量名。HTTPS 或回环 HTTP |
+| `allow_file_upload` | 否 | 允许任务参考文件上传，当前两种驱动默认开启 |
+| `allow_workflow_write` | 否 | 允许写入 ComfyUI workflow，默认关闭，使用付费密钥时不可开启 |
+
+### 开放独立的音频服务
+
+在同一份配置中追加以下资源。启动前在 Client 的环境中设置 `STUDIO_TOKEN`，重启 Client 后在 Server 创建 [voice-preview](../server/examples/http-job-voice.pipeline.json)。每个手动管线名都要先由 Client 声明。`http-job` 必须列出管线，且不支持自动发现。
+
+```toml
+[[resources]]
+id = "studio"
+provider = "http-job"
+base_url = "https://studio.example.com/v1"
+token_env = "STUDIO_TOKEN"
+capacity = 3
+kinds = ["audio"]
+pipelines = ["voice-preview"]
+```
+
+`pipelines` 授权管线名称。手动管线的模型、参数和工作流内容由具备管理权限的 Server 维护，需要限制计费模型时在网关账户设置权限。自动发现的工作流会额外比对来源路径和图内容。
 
 资源只在 client 配置中维护。心跳里的 `resources` 是完整集合：从配置里删掉一个资源，server 会在下一次心跳时移除对应节点；client 停止超过 30 秒，其全部资源也会被移除。正在执行任务的资源会先停用，任务结束后再清理。
 
@@ -110,7 +133,7 @@ provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
 ```
 
-Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 workflow，之后每 5 分钟同步一次。只有 **API Format** 且可执行的 workflow 会自动导入为管线并关联到该资源；UI Format 需要在 ComfyUI 页面重新导出。
+资源首次上线时 Client 读取 ComfyUI 的已保存 workflow，之后每 5 分钟同步一次。只有 **API Format** 且可执行的 workflow 会自动导入为管线并关联到该资源；UI Format 需要在 ComfyUI 页面重新导出。
 
 默认规则：
 
@@ -134,8 +157,8 @@ Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 w
 | `--client-id` | `MAHOUJIN_CLIENT_ID` | 客户端标识 |
 | `--host-id` | `MAHOUJIN_CLIENT_HOST_ID` | 物理主机 `host_id` |
 | `--token` | `MAHOUJIN_CLIENT_TOKEN` | client token |
-| `--listen` | `MAHOUJIN_CLIENT_LISTEN` | agent 监听地址 |
-| `--advertise-url` | `MAHOUJIN_CLIENT_ADVERTISE_URL` | server 访问 agent 的地址 |
+| `--listen` | `MAHOUJIN_CLIENT_LISTEN` | worker 监听地址 |
+| `--advertise-url` | `MAHOUJIN_CLIENT_ADVERTISE_URL` | server 访问 worker 的地址 |
 | `--nvidia-smi` | `MAHOUJIN_NVIDIA_SMI` | `nvidia-smi` 路径 |
 | `--interval` | 无 | 心跳间隔，2-10 秒 |
 | `--once` | 无 | 只采集并上报一次，失败返回非零退出码 |
@@ -144,36 +167,28 @@ Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 w
 
 ## 日志
 
-- 启动时打印实际生效的 server、client_id、host_id、心跳间隔和资源列表。
+- 默认显示 Server 地址和资源声明。`debug` 额外显示主机 ID、监听端口、心跳间隔和执行接口调用。配置见[运行日志](../README.md#运行日志)。
+- 任务接单、完成与取消记录使用 Server 分配的任务 ID。上游地址、请求体和凭据不作为日志字段。
 - 心跳正常时每 5 分钟汇总一条，包含 GPU 利用率、显存、温度以及 CPU / 内存占用，不再每次心跳打印。
 - 心跳失败只在首次、错误变化或持续失败每 5 分钟时提示；恢复后打印一条“心跳恢复”。
-- GPU 采集错误只在错误内容变化时提示，不会每个心跳重复刷屏。
+- GPU 采集错误在状态变化时提示。仅提供云端资源或监控时，GPU 采集失败记录在 `debug`。
 - Server 返回的管线/资源 warning 只在内容变化时打印。
 
-## Agent 与网络
+## 执行接口与网络
 
-配置了 `resources` 时，client 会监听 `--listen` 并在心跳中上报 `agentUrl`：
+`workerUrl` 来自 `advertise_url`。Server 通过[固定操作](../contracts/README.md)调用 Client。Client 只接受带有效 token、绑定标识和已授权操作的请求。HTTP Job 与 ComfyUI 的上游地址、密钥及密钥环境变量名均不进入心跳。
 
-```text
-http://<advertise_url>/agent/v1/resources/<resourceId>/<资源原始路径>
-```
-
-- server 使用 `Authorization: Bearer <client-token>` 访问，其他请求一律 401。
-- 只能访问配置中声明的资源；token 不会转发给 ComfyUI 等下游服务。
-- 方法、路径、查询串、请求体、状态码和流式响应都会保留，因此产物下载和取消请求仍按原协议工作。
-- 未配置 `resources` 时只上报 GPU、CPU 与内存监控，不监听端口，行为与旧版监控客户端一致。
-
-Server 必须能访问 `agentUrl`，所以不要把 `listen` 绑在 `127.0.0.1` 上再让跨机器 server 调用；操作系统防火墙也要放行该端口。HTTP 默认不加密，跨不可信网络时请使用 HTTPS 反向代理或加密组网。
+Server 必须能访问 `workerUrl`，所以不要把 `listen` 绑在 `127.0.0.1` 上再让跨机器 server 调用；操作系统防火墙也要放行该端口。HTTP 默认不加密，跨不可信网络时请使用 HTTPS 反向代理或加密组网。
 
 ## 代码边界
 
-- `cmd/mahoujin-client`：配置解析、进程生命周期、心跳循环、agent 监听。
+- `cmd/mahoujin-client`：配置解析、进程生命周期、心跳循环、worker 监听。
 - `internal/config`：配置文件校验与资源规范化。
 - `internal/resource`：资源 DTO，与心跳契约字段一致。
-- `internal/agent`：带鉴权的资源反向代理。
+- `worker` 和 `provider` 负责鉴权、授权、驱动选择与执行。
 - `internal/metrics`：本地 `nvidia-smi`、CPU 与内存采集（Windows / Linux），不包含 HTTP 逻辑。
 - `internal/transport`：心跳 HTTP 传输。
 - `internal/heartbeat`：client 自己的心跳 DTO，不导入 server 类型。
 - `../contracts`：跨语言、跨项目的版本化协议与双方契约测试样例。
 
-后续可以用其他语言或运行时完整替换此目录，只要继续遵守 `contracts/` 中的心跳 schema 与 agent 转发协议。
+后续可以用其他语言或运行时完整替换此目录，只要继续遵守 `contracts/` 中的心跳 schema 与 执行协议。
