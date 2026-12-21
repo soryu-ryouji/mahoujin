@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mahoujin.local/contracts/pipeline.v1.schema.json",
+  "title": "Mahoujin POST /api/v1/pipelines",
+  "description": "创建管线的请求体。可用 provider 和 kind 组合由 GET /api/v1/providers 提供，config 由相应后端校验。",
+  "type": "object",
+  "required": ["name", "provider", "kind", "config"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" },
+    "provider": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+    "kind": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "maxLength": 500 },
+    "config": { "type": "object", "not": { "required": ["source"] } },
+    "inputSchema": { "$ref": "#/$defs/inputSchema" },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mediaType"],
+        "properties": { "mediaType": { "type": "string", "pattern": "^[^\\s/*;]+/[^\\s/*;]+$" } }
+      }
+    }
+  },
+  "$defs": {
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "object" },
+        "required": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "additionalProperties": { "type": "boolean" },
+        "properties": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/field" }
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["string", "boolean", "integer", "number", "object", "array"] },
+        "description": { "type": "string" },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "enum": { "type": "array", "items": { "type": "string" } }
+      },
+      "dependentSchemas": {
+        "minimum": { "$ref": "#/$defs/numeric" },
+        "maximum": { "$ref": "#/$defs/numeric" },
+        "enum": { "required": ["type"], "properties": { "type": { "const": "string" } } }
+      }
+    },
+    "numeric": {
+      "required": ["type"],
+      "properties": { "type": { "enum": ["integer", "number"] } }
+    }
+  }
+}

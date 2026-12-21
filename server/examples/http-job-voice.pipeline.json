@@ -1,0 +1,22 @@
+{
+  "name": "voice-preview",
+  "provider": "http-job",
+  "kind": "audio",
+  "description": "根据文本生成一段语音",
+  "config": {
+    "model": "example-tts",
+    "parameters": { "format": "mp3" }
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": "string" },
+      "voice": { "type": "string", "enum": ["a", "b"] },
+      "speed": { "type": "number", "minimum": 0.5, "maximum": 2 },
+      "title": { "type": "string" }
+    },
+    "required": ["text", "voice"],
+    "additionalProperties": false
+  },
+  "outputs": [{ "mediaType": "audio/mpeg" }]
+}

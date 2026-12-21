@@ -1,0 +1,5 @@
+{
+  "pipeline": "voice-preview",
+  "input": { "text": "今天的天气很好。", "voice": "a", "speed": 1, "title": "voice-demo" },
+  "maxAttempts": 1
+}
