@@ -1,6 +1,6 @@
 # Mahoujin 架构整改计划：统一使用 ComfyUI 执行生成任务
 
-**状态：待实施。** 基于提交 `8e344fb` 的代码审查。本文是整改清单，不代表当前版本已停用 YuE2。路径和命令均以仓库根目录为起点，完成验收后再勾选。
+**状态：A、B 代码及自动化回归已完成，待实机验收和 C 歌曲需求确认。** 目前保留 ComfyUI / YuE2 双后端，未执行 D、E。本文基于提交 `8e344fb` 的代码审查；路径和命令均以仓库根目录为起点，验收结果见第 8 节。
 
 **目标：保留音频能力，逐步移除 YuE2 独立执行后端。** `provider` 表示调用哪个生成服务，`kind` 表示主要产物类型。`provider=comfyui` 与 `kind=audio` 是有效组合。图片、3D、音效和歌曲可以有不同的命名管线，不需要各自实现一套调度协议。
 
@@ -21,14 +21,14 @@
 
 ## 2. A — 修复部分提交后的主机互斥（P0）
 
-**现象：** ComfyUI 可能返回 HTTP 200，同时包含 `prompt_id` 和非空 `node_errors`。部分输出校验失败不代表其他子图没有入队。当前 `Submit` 丢弃编号并返回 `provider.Safe`，调度器按“远端没有接单”结束本地任务，可能提前释放同一 `hostId`。
+**整改前：** ComfyUI 可能返回 HTTP 200，同时包含 `prompt_id` 和非空 `node_errors`。部分输出校验失败不代表其他子图没有入队。原 `Submit` 丢弃编号并返回 `provider.Safe`，调度器按“远端没有接单”结束本地任务，可能提前释放同一 `hostId`。
 
 **修改入口：** [ComfyUI Submit / Cancel](../server/internal/provider/comfyui/client.go)、[错误分类](../server/internal/provider/provider.go)、[Scheduler.execute / handleExecutionError / reconcileRunning](../server/internal/scheduler/scheduler.go)。
 
-- [ ] 先补回归测试：模拟返回 `{"prompt_id":"p1","node_errors":{"94":{"errors":[{}]}}}`，让 `p1` 保持 running，再提交同主机的任务 B。不能只断言第一个任务返回了错误。
-- [ ] 将“已接受但部分校验失败”与“确定未接受”分开。保留 `prompt_id` 和错误原因；注意 `execute` 目前在提交出错时向错误处理函数传入空编号，只改 `Submit` 的返回值不够。
-- [ ] 有编号时针对该任务取消并确认离队；无法确认时持久化主机锁。已知部分失败的任务不得因重启后读到部分产物而标为成功。复用现有取消与隔离机制，避免在持有提交互斥锁时再次调用会取同一把锁的 `Cancel`。
-- [ ] 未取得编号且无法确定是否接单时按不确定提交处理，不盲目重试。只有确认未接单的错误才能走 `Safe` 或安全重试路径。
+- [x] 先补回归测试：模拟返回 `{"prompt_id":"p1","node_errors":{"94":{"errors":[{}]}}}`，让 `p1` 保持 running，再提交同主机的任务 B。不能只断言第一个任务返回了错误。
+- [x] 将“已接受但部分校验失败”与“确定未接受”分开。`Submit` 同时返回 `prompt_id` 和错误原因；`execute` 将两者一并持久化并交给错误处理函数。
+- [x] 有编号时针对该任务取消并确认离队；无法确认时持久化主机锁。已知部分失败的任务不得因重启后读到部分产物而标为成功。复用现有取消与隔离机制，避免在持有提交互斥锁时再次调用会取同一把锁的 `Cancel`。
+- [x] 未取得编号且无法确定是否接单时按不确定提交处理，不盲目重试。只有确认未接单的错误才能走 `Safe` 或安全重试路径。
 
 **验收：** 扩展 [client_test.go](../server/internal/provider/comfyui/client_test.go) 和 [scheduler_safety_test.go](../server/internal/scheduler/scheduler_safety_test.go)。
 
@@ -41,12 +41,12 @@
 
 ## 3. B — 统一 ComfyUI 音频管线（P1）
 
-**现象：** [自动发现](../server/internal/api/discovery.go) 调用 [PipelineKind](../server/internal/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
+**整改前：** [自动发现](../server/internal/api/discovery.go) 调用 [PipelineKind](../server/internal/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
 
-- [ ] 先用同一份音频工作流分别测试手动创建、更新和自动发现。允许 `comfyui + audio`，保留合法类型、工作流配置、名称以及手动更新时 `provider` / `kind` 不可变的校验。迁移期间 YuE2 仍只接受 `audio`。
-- [ ] 统一三条路径的类型规则。自动识别是推断，不要因为自定义输出节点不在内置名单里就拒绝手动指定的合法类型。保留已有 `3d > audio > image` 推断顺序。
-- [ ] 扩展 [API 集成测试](../server/internal/api/integration_test.go)：经模拟 Agent 提交，模拟 `/history/{id}` 返回 `outputs.*.audio[]`，经 `/view` 下载，断言任务成功、MIME、文件名、内容以及中心下载接口。保留图片和 3D 回归用例。
-- [ ] 更新 [Server 说明](../server/README.md) 和 [管线页面](../web/src/views/PipelinesView.vue) 的过时提示。向用户说明：自动发现的管线下次同步可能被源文件覆盖；长期修改应更新源文件或另建手动管线。
+- [x] 先用同一份音频工作流分别测试手动创建、更新和自动发现。允许 `comfyui + audio`，保留合法类型、工作流配置、名称以及手动更新时 `provider` / `kind` 不可变的校验。迁移期间 YuE2 仍只接受 `audio`。
+- [x] 统一三条路径的类型规则。自动识别是推断，不要因为自定义输出节点不在内置名单里就拒绝手动指定的合法类型。保留已有 `3d > audio > image` 推断顺序。
+- [x] 扩展 [API 集成测试](../server/internal/api/integration_test.go)：经模拟 Agent 提交，模拟 `/history/{id}` 返回 `outputs.*.audio[]`，经 `/view` 下载，断言任务成功、MIME、文件名、内容以及中心下载接口。保留图片和 3D 回归用例。
+- [x] 更新 [Server 说明](../server/README.md) 和 [管线页面](../web/src/views/PipelinesView.vue) 的过时提示。向用户说明：自动发现的管线下次同步可能被源文件覆盖；长期修改应更新源文件或另建手动管线。
 
 ### 实机验收：生成一次短音效
 
@@ -136,8 +136,9 @@ python skills/mahoujin/scripts/test_mahoujin.py
 
 | 验收项 | 提交 / 任务 ID | 结果与遗留问题 |
 |---|---|---|
-| A 主机互斥与重启恢复 | — | 待验证 |
-| B 音频 API、实机生成与下载 | — | 待验证 |
-| C 歌曲需求决策 | — | 待确认 |
+| A 主机互斥与重启恢复 | `f56a4ac` | 模拟测试通过：同机等待、跨机派单、确认离队后放行、队列不可查时隔离、清理中 SQLite 快照恢复及取消超时。实际生成机取消仍待验证。 |
+| B 音频 API 与 Web | `ce4b9c0` | 同一 Stable Audio 模板的手动创建、自动发现、描述编辑、模拟 Agent 生成与中心鉴权下载通过；验证 `sfx-test.mp3`、`audio/mpeg` 和文件内容。第 8 节全部回归命令及 `go -C server vet ./...` 通过（Web 21 项、Skill 6 项）。 |
+| B 实机生成、播放、下载与编辑 | — | 当前环境未配置完整的中心连接参数，尚未提交实机任务。按第 3 节补验并记录任务及产物 ID。 |
+| C 歌曲需求决策 | — | 待确认是否保留带歌词的歌曲生成。现有 Skill 仍提供 `yue2-song` 调用示例，未验证替代歌曲工作流。 |
 | D 存量清理、幂等与主机锁 | — | 待验证 |
 | E 空库、旧库、混合客户端与回滚演练 | — | 待验证 |
