@@ -40,7 +40,7 @@ func (t transfer) progress(state string, added, reused int64) {
 // Retries start exactly at the requested offset, including after partial reads.
 func (t transfer) fetch(ctx context.Context, f bundle.File, offset, n int64, dst io.Writer) error {
 	p := t.pull
-	if p.Source == bundle.Server && p.Mirror != "" && strings.Contains(f.Path, "/") {
+	if p.Mirror != "" && strings.Contains(f.Path, "/") {
 		// Buffer just one bounded chunk: a failed mirror must not leave a
 		// partial prefix in the destination before the Server fallback.
 		var buf bytes.Buffer
@@ -62,7 +62,7 @@ func (t transfer) fetch(ctx context.Context, f bundle.File, offset, n int64, dst
 			p.Mirror = ""
 		}
 	}
-	return t.request(ctx, f, offset, n, dst, p.Source == bundle.Server)
+	return t.request(ctx, f, offset, n, dst, true)
 }
 
 func (t transfer) request(ctx context.Context, f bundle.File, offset, n int64, dst io.Writer, central bool) error {
@@ -79,11 +79,7 @@ func (t transfer) request(ctx context.Context, f bundle.File, offset, n int64, d
 		req.Header.Set("Authorization", "Bearer "+t.clientToken)
 		req.Header.Set("X-Mahoujin-Proof", t.mac("server-blob-v1", p.Token, p.ID, t.id, f.SHA256))
 	} else {
-		peer := p.Source
-		if p.Source == bundle.Server {
-			peer = p.Mirror
-		}
-		req.Header.Set("Authorization", t.proof(p.Token, peer, t.id, f.SHA256, time.Now().Unix()/60))
+		req.Header.Set("Authorization", t.proof(p.Token, p.Mirror, t.id, f.SHA256, time.Now().Unix()/60))
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+n-1))
 	res, err := t.http.Do(req)
@@ -106,10 +102,7 @@ func (t transfer) retry(ctx context.Context, fn func() error) error {
 		}
 		if i == 5 {
 			t.log.Warn("资源直传失败", "error", err)
-			if t.pull.Source == bundle.Server {
-				return problem("Server 缓存下载失败，请检查中心连接和部署授权")
-			}
-			return problem("直传失败，请检查局域网 worker、共享密钥和两机时钟")
+			return problem("Server 缓存下载失败，请检查中心连接和部署授权")
 		}
 		select {
 		case <-ctx.Done():
@@ -202,7 +195,7 @@ func (t transfer) stage(ctx context.Context, f bundle.File) error {
 		if err := t.root.Remove(name); err != nil {
 			return err
 		}
-		if t.pull.Source == bundle.Server && (usingMirror || resumed > 0) {
+		if usingMirror || resumed > 0 {
 			t.progress("downloading", -f.Size, -resumed)
 			t.pull.Mirror = ""
 			return t.stage(ctx, f)
@@ -240,15 +233,22 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	local := *p
 	t := transfer{m, &local, &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{DisableCompression: true, MaxConnsPerHost: 2}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	defer t.http.CloseIdleConnections()
-	candidate := slices.Clone(m.active)
+	// The Server has already merged the complete desired lock. The old
+	// assignment is only a cache for matching, verified blobs.
+	var candidate []installed
+	names := map[string]bool{}
 	files := map[string]bundle.File{}
 	var totalJSON int64
 	var count int
 	for _, b := range p.Manifests {
-		if !m.trusted(p.Source, b) {
+		if !m.trusted(b) {
 			return nil, problem("资源包签名或清单无效，请检查同步密钥")
 		}
-		item := installed{Source: p.Source, Manifest: b}
+		if names[b.Name] {
+			return nil, problem("分配中存在同名资源包：" + b.Name)
+		}
+		names[b.Name] = true
+		item := installed{Manifest: b}
 		for _, f := range b.Pipelines {
 			totalJSON += f.Size
 			count++
@@ -268,27 +268,12 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 			}
 			files[k] = f
 		}
-		i := slices.IndexFunc(candidate, func(old installed) bool { return old.Manifest.Name == b.Name })
-		if i < 0 {
-			candidate = append(candidate, item)
-		} else if candidate[i].Source == p.Source || candidate[i].Manifest.Revision == b.Revision {
-			candidate[i] = item
-		} else {
-			return nil, problem("同名资源包来自不同源")
-		}
+		candidate = append(candidate, item)
 	}
 	if err := checkDependencies(candidate); err != nil {
 		return nil, err
 	}
 	r := m.resources(candidate)[m.index]
-	if len(candidate) > 64 {
-		return nil, problem("合并后的资源包超过 64 个")
-	}
-	if len(r.Definitions) > 64 {
-		return nil, problem("合并后的管线超过 64 条")
-	}
-	// Splitting a previously installed bundle requires upgrading its owner,
-	// not silently removing it or publishing the same pipeline twice.
 	owners := map[string]string{}
 	for _, item := range candidate {
 		for _, p := range item.Manifest.Pipelines {
@@ -298,12 +283,6 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 			owners[p.Path] = item.Manifest.Name
 		}
 	}
-	for _, d := range m.base[m.index].Definitions {
-		if owners[d.Name] != "" {
-			return nil, problem("管线与本机配置重名，请检查 pipeline_files：" + d.Name)
-		}
-		owners[d.Name] = "本机配置"
-	}
 	for _, d := range r.Definitions {
 		if r.Kinds != nil && !slices.Contains(r.Kinds, d.Kind) {
 			return nil, problem("管线类型未授权：" + d.Name)
@@ -312,6 +291,11 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	plugins, err := m.planPlugins(files)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := files[strings.ToLower(m.cfg.Bootstrap.Profile.Portable)]; ok && r.Start != nil {
+		for i := range plugins {
+			plugins[i].python = r.Start.Command[0]
+		}
 	}
 	var missing []bundle.File
 	var needed int64
@@ -374,12 +358,15 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	defs := installedDefinitions(candidate)
 	nodes := requiredNodes(candidate)
 	// A model-only transfer still works without an installed interpreter.
-	start := len(m.cfg.PluginPins) > 0 && (len(defs) > 0 || len(nodes) > 0)
+	start := false
 	for _, f := range files {
 		if !bundle.RuntimePath(f.Path) {
 			continue
 		}
 		if err := m.extractRuntime(ctx, f); err != nil {
+			return nil, err
+		}
+		if err := m.checkPortable(f); err != nil {
 			return nil, err
 		}
 		start = true

@@ -18,12 +18,6 @@ type Node = shared.Node
 type Pipeline = shared.Pipeline
 type PipelineInput = shared.PipelineInput
 type Publication = shared.Publication
-type DiscoveredModel = shared.DiscoveredModel
-type DiscoveredWorkflow = shared.DiscoveredWorkflow
-type NodeSystemStats = shared.NodeSystemStats
-type NodeSystemInfo = shared.NodeSystemInfo
-type NodeDeviceInfo = shared.NodeDeviceInfo
-type NodeDiscovery = shared.NodeDiscovery
 type Capability = shared.Capability
 type InputSchema = shared.InputSchema
 type Property = shared.Property
@@ -98,6 +92,8 @@ type SystemMetrics struct {
 type ClientResource = shared.ClientResource
 
 type ClientHeartbeat struct {
+	Proof     string            `json:"proof,omitempty"`
+	Hello     string            `json:"hello,omitempty"`
 	Sync      *bundle.Inventory `json:"sync,omitempty"`
 	Software  *release.Status   `json:"software,omitempty"`
 	ClientID  string            `json:"clientId"`
@@ -105,7 +101,7 @@ type ClientHeartbeat struct {
 	WorkerURL string            `json:"workerUrl"`
 	System    *SystemMetrics    `json:"system"`
 	GPUs      []GPUMetrics      `json:"gpus"`
-	Resources []ClientResource  `json:"resources"`
+	Resources []ClientResource  `json:"-"` // Projected locally from the assignment.
 }
 
 // ClientMonitor is the latest heartbeat snapshot kept in memory. It is keyed
@@ -124,7 +120,7 @@ type ClientMonitor struct {
 	Resources  []ClientResource  `json:"resources"`
 }
 
-// ClientResourceStatus combines a client-declared resource with the state the
+// ClientResourceStatus combines a Server-assigned resource with the state the
 // server currently knows about it.
 type ClientResourceStatus struct {
 	Capability      Capability `json:"capability"`
@@ -134,7 +130,6 @@ type ClientResourceStatus struct {
 	Name            string     `json:"name"`
 	Provider        Provider   `json:"provider"`
 	Pipelines       []string   `json:"pipelines"`
-	AutoPipelines   bool       `json:"autoPipelines"`
 	Enabled         bool       `json:"enabled"`
 	Health          Health     `json:"health"`
 	Blocked         bool       `json:"blocked"`

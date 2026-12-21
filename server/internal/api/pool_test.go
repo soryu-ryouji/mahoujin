@@ -79,7 +79,7 @@ func TestPoolJobPinnedAcrossRestart(t *testing.T) {
 		jobs := scheduler.New(db, provider.NewRemoteRegistry("client-secret", db), dir, nil)
 		app := New(db, jobs, "secret", "", nil)
 		app.SetClientToken("client-secret")
-		assertStatus(t, performRequest(app, "POST", "/api/v1/client/heartbeat", heartbeat, "client-secret"), 200)
+		seedRoutes(t, db, heartbeat)
 		node, err = db.GetNode(t.Context(), store.NodeID("client-a", "voice"))
 		if err != nil {
 			t.Fatal(err)
@@ -108,8 +108,8 @@ func TestPoolJobPinnedAcrossRestart(t *testing.T) {
 		ids = append(ids, j.ID)
 	}
 	updated := startWorker(t, worker.Resource{ID: "voice", Provider: "http-job", Capacity: 2, BaseURL: upstream.URL, Enabled: true, Definitions: []model.PipelineInput{testDefinition(t, strings.Replace(p, "before", "after", 1))}})
-	assertStatus(t, performRequest(a, "POST", "/api/v1/client/heartbeat", updated, "client-secret"), 200)
-	// After restart the original Client republishes the matching revision.
+	seedRoutes(t, db, updated)
+	// After restart the Server restores the matching revision.
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestPoolUncertainSubmissionRequiresRelease(t *testing.T) {
 	jobs := scheduler.New(db, provider.NewRemoteRegistry("client-secret", db), dir, nil)
 	a := New(db, jobs, "secret", "", nil)
 	a.SetClientToken("client-secret")
-	assertStatus(t, performRequest(a, "POST", "/api/v1/client/heartbeat", heartbeat, "client-secret"), 200)
+	seedRoutes(t, db, heartbeat)
 	node, err := db.GetNode(t.Context(), store.NodeID("client-a", "studio"))
 	if err != nil {
 		t.Fatal(err)
@@ -205,9 +205,8 @@ func TestPoolUncertainSubmissionRequiresRelease(t *testing.T) {
 	}
 }
 
-// An installed third-party Client driver must require no Server registration.
 // The public union for a provider is not the authority for routing a job.
-func TestHeartbeatCapabilityScope(t *testing.T) {
+func TestSchedulerCapabilityScope(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,8 +224,7 @@ func TestHeartbeatCapabilityScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.Publications = []model.Publication{pub}
-		data, _ := json.Marshal(model.ClientHeartbeat{ClientID: id, HostID: id, WorkerURL: "http://localhost:9999", Resources: []model.ClientResource{r}})
-		assertStatus(t, performRequest(app, "POST", "/api/v1/client/heartbeat", string(data), "client-secret"), 200)
+		seedRoutes(t, db, model.ClientHeartbeat{ClientID: id, HostID: id, WorkerURL: "http://localhost:9999", Resources: []model.ClientResource{r}})
 	}
 	beat("sound", "audio", false, true)
 	beat("art", "image", true, true)

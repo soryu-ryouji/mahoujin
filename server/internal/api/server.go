@@ -34,18 +34,16 @@ type API struct {
 	updateDir   string
 	// A small fixed set of locks avoids duplicate inline files on racing retries.
 	// SQLite still enforces uniqueness independently.
-	submissions    [64]sync.Mutex
-	store          *store.Store
-	scheduler      *scheduler.Scheduler
-	token          string
-	clientToken    string
-	webDir         string
-	logger         *slog.Logger
-	handler        http.Handler
-	discoveryMu    sync.Mutex
-	discoveryLocks map[string]chan struct{}
-	discoverySem   chan struct{}
-	monitor        *clientMonitor
+	submissions [64]sync.Mutex
+	agents      [64]sync.Mutex
+	store       *store.Store
+	scheduler   *scheduler.Scheduler
+	token       string
+	clientToken string
+	webDir      string
+	logger      *slog.Logger
+	handler     http.Handler
+	monitor     *clientMonitor
 }
 
 func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir string, logger *slog.Logger) *API {
@@ -54,7 +52,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	}
 	a := &API{
 		store: store, scheduler: scheduler, token: token, webDir: webDir, logger: logger,
-		monitor: newClientMonitor(), discoverySem: make(chan struct{}, 2),
+		monitor: newClientMonitor(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
@@ -66,9 +64,8 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("POST /api/v1/deployments/{id}/cancel", a.handleCancelDeployment)
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
-	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
-	mux.HandleFunc("POST /api/v1/client/heartbeat", a.handleClientHeartbeat)
+	mux.HandleFunc("POST "+bundle.HeartbeatPath, a.handleAgent)
 	mux.HandleFunc("GET "+release.DownloadPath+"{platform}/{digest}", a.handleDownloadUpdate)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)
 	mux.HandleFunc("GET /api/v1/providers", func(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +98,7 @@ func (a *API) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 func (a *API) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/api/v1/client/heartbeat" || strings.HasPrefix(request.URL.Path, release.DownloadPath) || strings.HasPrefix(request.URL.Path, bundle.ServerPrefix) {
+		if request.URL.Path == bundle.HeartbeatPath || strings.HasPrefix(request.URL.Path, release.DownloadPath) || strings.HasPrefix(request.URL.Path, bundle.ServerPrefix) {
 			if !a.authorizeClient(writer, request) {
 				return
 			}

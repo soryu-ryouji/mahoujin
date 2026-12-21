@@ -320,22 +320,6 @@ func (s *Scheduler) CheckNode(ctx context.Context, id string) error {
 	return err
 }
 
-func (s *Scheduler) DiscoverNode(ctx context.Context, id string) (model.NodeDiscovery, error) {
-	node, err := s.store.GetNode(ctx, id)
-	if err != nil {
-		return model.NodeDiscovery{}, err
-	}
-	implementation, err := s.providers.Get(node.Provider)
-	if err != nil {
-		return model.NodeDiscovery{}, err
-	}
-	discoverer, ok := implementation.(provider.Discoverer)
-	if !ok {
-		return model.NodeDiscovery{}, fmt.Errorf("Provider %s 不支持资源发现", node.Provider)
-	}
-	return discoverer.Discover(ctx, node)
-}
-
 func (s *Scheduler) Cancel(ctx context.Context, id string) error {
 	job, err := s.store.GetJob(ctx, id)
 	if err != nil {

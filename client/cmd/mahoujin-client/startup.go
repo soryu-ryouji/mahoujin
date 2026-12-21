@@ -56,8 +56,7 @@ func startResources(ctx context.Context, logger *slog.Logger, options clientConf
 	return pending
 }
 
-// Keep bindings and publications in the heartbeat, but don't trigger discovery
-// during cold start: one failed discovery delays the next attempt by 5 minutes.
+// Do not report readiness during cold start.
 func (p pendingStarts) snapshot(resources []model.ClientResource) []model.ClientResource {
 	if len(p) == 0 {
 		return resources
@@ -98,7 +97,7 @@ func startResource(ctx context.Context, log *slog.Logger, r resource.Resource, w
 	const wsaConnRefused = syscall.Errno(10061)
 	if errors.Is(err, syscall.ECONNREFUSED) || (runtime.GOOS == "windows" && errors.Is(err, wsaConnRefused)) {
 		if err := launch(ctx, log, r.Start, keyEnv); err != nil {
-			log.Warn("本机资源启动失败，请检查 start_dir 和 start_command", "error", err)
+			log.Warn("便携版启动失败，请检查运行时目录及 Python 入口", "error", err)
 			return
 		}
 	} else {

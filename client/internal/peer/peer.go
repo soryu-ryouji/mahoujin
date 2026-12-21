@@ -1,4 +1,4 @@
-// Package peer installs signed ComfyUI bundles from Server or LAN peers.
+// Package peer installs signed ComfyUI Server assignments with optional LAN cache acceleration.
 package peer
 
 import (
@@ -23,7 +23,6 @@ import (
 )
 
 type installed struct {
-	Source      string                `json:"source"`
 	Manifest    bundle.Manifest       `json:"manifest"`
 	Definitions []model.PipelineInput `json:"definitions"`
 }
@@ -44,7 +43,6 @@ type Manager struct {
 	mu           sync.Mutex
 	inventory    bundle.Inventory
 	restoring    bool
-	blobs        map[string]blob
 	grants       []bundle.Grant
 	expires      time.Time
 	active       []installed
@@ -58,39 +56,43 @@ type Manager struct {
 
 func New(ctx context.Context, id, token string, resources []resource.Resource, log *slog.Logger) (*Manager, error) {
 	for i, r := range resources {
-		if r.Sync == nil || !r.Enabled {
-			continue
+		if len(resources) != 1 || r.Sync == nil || r.Sync.Bootstrap == nil || r.Sync.Bootstrap.Profile.ID != r.ID || !r.Enabled || len(r.Definitions) != 0 {
+			return nil, errors.New("执行资源必须来自 Server 运行配置")
 		}
 		s := r.Sync
 		key := os.Getenv(s.KeyEnv)
 		if len(strings.TrimSpace(key)) < 32 || strings.TrimSpace(key) == token {
-			return nil, errors.New("sync.key_env 需指定独立的至少 32 字节共享密钥环境变量")
+			return nil, errors.New("agent.key_env 需指定独立的至少 32 字节共享密钥环境变量")
 		}
-		if s.AcceptServer {
-			if err := os.MkdirAll(s.Root, 0700); err != nil {
-				return nil, err
-			}
+		if err := os.MkdirAll(s.Root, 0700); err != nil {
+			return nil, err
 		}
 		root, err := os.OpenRoot(s.Root)
 		if err != nil {
-			return nil, fmt.Errorf("打开 sync.root: %w", err)
+			return nil, fmt.Errorf("打开 agent.root: %w", err)
 		}
 		m := &Manager{
 			id: id, base: resources, index: i, cfg: s, key: []byte(key), root: root, log: log, cache: map[string]fingerprint{},
 			inventory: bundle.Inventory{
-				Resource: r.ID, AcceptFrom: s.AcceptFrom, AcceptServer: s.AcceptServer,
-				ShareCache: s.ShareCache, RuntimeSHA256: s.RuntimeSHA256, PluginPins: s.PluginPins,
+				Resource: r.ID, AcceptFrom: s.AcceptFrom, ShareCache: s.ShareCache,
+				ProfileID: s.Bootstrap.Profile.Digest(), TrustedCode: s.TrustedCode, ExternalPython: s.PluginPython != "",
 			},
-		}
-		if s.AcceptServer {
-			m.clientToken = token
+			clientToken: token,
 		}
 		// Do not put private manifests, hash caches or partial data in input/,
 		// output/ or an executable custom_nodes directory.
 		m.dir = filepath.Join(".mahoujin", id, r.ID)
 		if err = m.load(ctx); err != nil {
-			root.Close()
-			return nil, fmt.Errorf("同步目录初始化失败: %w", err)
+			if ctx.Err() != nil {
+				root.Close()
+				return nil, fmt.Errorf("同步目录初始化失败: %w", err)
+			}
+			// Never run a partially verified cache. Keep the agent reachable
+			// for a repair plan; the normal no-overwrite checks still apply.
+			m.log.Warn("缓存未通过复查，等待 Server 重新分配", "error", err)
+			m.active = nil
+			m.inventory.Installed = nil
+			m.restoring = false
 		}
 		return m, nil
 	}
@@ -109,20 +111,16 @@ func (m *Manager) ConfigureServer(url string, start func(context.Context) error)
 
 func (m *Manager) mac(fields ...string) string { return bundle.MAC(m.key, fields...) }
 
-func (m *Manager) trusted(source string, b bundle.Manifest) bool {
-	if source == bundle.Server {
-		if !m.cfg.AcceptServer || !m.cfg.PluginPins.Allows(b) {
-			return false
-		}
-	} else if !slices.Contains(m.cfg.AcceptFrom, source) || len(b.Pipelines) == 0 || len(b.RequiredNodes) > 0 || len(b.DependsOn) > 0 || len(b.Plugins()) > 0 {
+func (m *Manager) trusted(b bundle.Manifest) bool {
+	if !m.cfg.PluginPins.Allows(b) || !m.cfg.TrustedCode && len(b.Plugins()) != 0 {
 		return false
 	}
 	for _, f := range b.Files {
-		if bundle.RuntimePath(f.Path) && (source != bundle.Server || f.SHA256 != m.cfg.RuntimeSHA256) {
+		if bundle.RuntimePath(f.Path) && (!m.cfg.TrustedCode || f.SHA256 != m.cfg.RuntimeSHA256 || f.Path != m.cfg.Bootstrap.Profile.Portable) {
 			return false
 		}
 	}
-	return b.Valid() && hmac.Equal([]byte(b.Signature), []byte(m.mac("manifest-v1", source, b.Revision)))
+	return b.Valid() && hmac.Equal([]byte(b.Signature), []byte(m.mac("manifest-v1", bundle.Server, b.Revision)))
 }
 
 func (m *Manager) load(ctx context.Context) error {
@@ -145,9 +143,19 @@ func (m *Manager) load(ctx context.Context) error {
 	if err = json.Unmarshal(raw, &m.active); err != nil {
 		return err
 	}
+	boot := m.cfg.Bootstrap
+	var ids []string
+	for _, it := range m.active {
+		ids = append(ids, it.Manifest.Revision)
+	}
+	if !bundle.SameIDs(ids, boot.Assigned) && !bundle.SameIDs(ids, boot.Activating) {
+		m.log.Warn("忽略未经当前 Server 授权的本地清单，保留文件供后续复用")
+		m.active = nil
+		return nil
+	}
 	for _, item := range m.active {
 		b := item.Manifest
-		if !m.trusted(item.Source, b) || len(item.Definitions) != len(b.Pipelines) {
+		if !m.trusted(b) || len(item.Definitions) != len(b.Pipelines) {
 			return errors.New("已安装资源包未获信任或清单损坏")
 		}
 		for j, p := range item.Definitions {
@@ -161,6 +169,11 @@ func (m *Manager) load(ctx context.Context) error {
 			if err != nil || got != f {
 				return fmt.Errorf("已安装文件缺失或发生变化：%s", f.Path)
 			}
+			if bundle.RuntimePath(f.Path) {
+				if err := m.checkPortable(f); err != nil {
+					return err
+				}
+			}
 		}
 		if err := m.checkInstalledPlugins(b); err != nil {
 			return err
@@ -171,14 +184,11 @@ func (m *Manager) load(ctx context.Context) error {
 	return checkDependencies(m.active)
 }
 
-// Verify the merged set too: replacing a shared dependency alone must not
-// silently break another installed bundle that pins its previous revision.
+// Every activation is a complete Server lock, including dependencies.
 func checkDependencies(items []installed) error {
 	present := make(map[string]bool, len(items))
 	for _, item := range items {
-		if item.Source == bundle.Server {
-			present[item.Manifest.Revision] = true
-		}
+		present[item.Manifest.Revision] = true
 	}
 	for _, item := range items {
 		for _, id := range item.Manifest.DependsOn {
@@ -242,12 +252,16 @@ func (m *Manager) CheckRestored(ctx context.Context) {
 	}()
 }
 
-// WaitForDeployment prevents an existing local runtime from scanning an
-// empty custom_nodes directory before its first plugin deployment. Do not
-// delay previously installed bundles or locally configured pipelines.
-// Called at startup or by the heartbeat owner while no activation can run.
+// A portable installation may start only if its archive is assigned.
 func (m *Manager) WaitForDeployment() bool {
-	return m != nil && len(m.cfg.PluginPins) > 0 && len(m.active) == 0 && len(m.base[m.index].Definitions) == 0 && m.base[m.index].Start != nil
+	for _, it := range m.active {
+		for _, f := range it.Manifest.Files {
+			if bundle.RuntimePath(f.Path) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (m *Manager) Advertise(rs []model.ClientResource) []model.ClientResource {
@@ -256,7 +270,7 @@ func (m *Manager) Advertise(rs []model.ClientResource) []model.ClientResource {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.restoring || m.WaitForDeployment() {
+	if m.restoring {
 		rs = slices.Clone(rs)
 		rs[m.index].Enabled = false
 	}
@@ -266,7 +280,7 @@ func (m *Manager) Advertise(rs []model.ClientResource) []model.ClientResource {
 func (m *Manager) resources(packages []installed) []resource.Resource {
 	rs := slices.Clone(m.base)
 	r := &rs[m.index]
-	r.Definitions = slices.Clone(r.Definitions)
+	r.Definitions = nil
 	for _, p := range packages {
 		r.Definitions = append(r.Definitions, p.Definitions...)
 	}
@@ -290,7 +304,7 @@ func (m *Manager) Status() *bundle.Inventory {
 }
 
 func (m *Manager) fail(err error) {
-	m.log.Warn("局域网部署失败", "error", err)
+	m.log.Warn("资源部署失败", "error", err)
 	msg := "部署失败，请检查本机文件权限和可用空间"
 	var safe problem
 	if errors.As(err, &safe) {
@@ -356,12 +370,10 @@ func (m *Manager) Advance(ctx context.Context, c *bundle.Control, host, token st
 		}
 		m.session = p.Token
 		m.inventory.Status = &bundle.Status{ID: p.ID, State: "checking"}
-		validSource := bundle.LAN(p.Endpoint) && p.Mirror == ""
-		if p.Source == bundle.Server {
-			validSource = m.cfg.AcceptServer && m.serverURL != "" && (p.Mirror == "" || bundle.LAN(p.Endpoint) && slices.Contains(m.cfg.AcceptFrom, p.Mirror))
-		}
-		if !bundle.Name.MatchString(p.ID) || p.Resource != m.inventory.Resource || !validSource || len(p.Manifests) < 1 || len(p.Manifests) > 32 || p.Token == "" {
-			m.fail(problem("部署来源或目标无效"))
+		validSource := m.serverURL != "" &&
+			(p.Mirror == "" && p.Endpoint == "" || bundle.LAN(p.Endpoint) && slices.Contains(m.cfg.AcceptFrom, p.Mirror))
+		if !bundle.Name.MatchString(p.ID) || p.Resource != m.inventory.Resource || !validSource || (len(p.Manifests) == 0) != p.Clear || len(p.Manifests) > 32 || p.Token == "" {
+			m.fail(problem("部署清单、缓存或目标无效"))
 			return nil
 		}
 		job, cancel := context.WithCancel(ctx)
@@ -408,24 +420,6 @@ func (m *Manager) Advance(ctx context.Context, c *bundle.Control, host, token st
 		m.fail(problem("管线名称冲突或不符合本机资源策略"))
 		return nil
 	}
-	// Reject an oversized full announcement before changing either the
-	// active manifest or the HTTP worker (heartbeat limit: 32 MiB).
-	data, err := json.Marshal(w.Resources())
-	if err != nil || len(data) > 26<<20 {
-		m.fail(problem("合并后的管线定义过大"))
-		return nil
-	}
-	// A retry of an already installed revision must not overwrite the
-	// previous distinct release needed for manual rollback.
-	same := slices.EqualFunc(m.active, m.candidate, func(a, b installed) bool {
-		return a.Source == b.Source && a.Manifest.Revision == b.Manifest.Revision
-	})
-	if len(m.active) > 0 && !same {
-		if err = m.writePrivate("previous.json", m.active); err != nil {
-			m.fail(err)
-			return nil
-		}
-	}
 	if err = m.writePrivate("active.json", m.candidate); err != nil {
 		m.fail(err)
 		return nil
@@ -439,6 +433,6 @@ func (m *Manager) Advance(ctx context.Context, c *bundle.Control, host, token st
 	}
 	s.State = "complete"
 	s.Message = ""
-	m.log.Info("局域网资源包已启用", "resource_id", p.Resource, "count", len(m.active))
+	m.log.Info("已启用中心分配的资源包", "resource_id", p.Resource, "count", len(m.active))
 	return w
 }

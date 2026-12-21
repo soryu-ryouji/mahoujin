@@ -15,11 +15,6 @@ func (p PipelineInput) Revision() string {
 	return Pipeline{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: p.Config, InputSchema: p.InputSchema, Outputs: p.Outputs}.Digest()
 }
 
-func (w DiscoveredWorkflow) Publication(provider Provider) (Publication, error) {
-	p := PipelineInput{Name: w.Pipeline, Kind: w.Kind, Provider: provider, Description: w.Description, Config: w.Config, InputSchema: w.InputSchema}
-	return p.Publication()
-}
-
 // Publication equality includes the usage description. Execution revisions
 // deliberately exclude it. Normalize object key order without rounding seeds.
 func (p *PipelineInput) Publication() (Publication, error) {

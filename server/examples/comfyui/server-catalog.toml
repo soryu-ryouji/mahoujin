@@ -1,20 +1,31 @@
 # 由 Server 读取。将本文件和 pipelines/ 一起放在 Server 上，在 mahoujin.toml 设置 catalog_file。
 # 启用后将后台下载所有列出的文件（约 25.9 GiB）；只保留需要且允许分发的包。
 key_env = 'MAHOUJIN_SYNC_KEY'
+# 分发运行时或插件前，在这里填写 Server 持有的目录签名私钥文件。见 docs/server-catalog.md。
+# signing_key_file = 'D:\Keys\mahoujin-catalog.ed25519'
 
-# 这里只声明资源及依赖。等 Client 上线后，在 Web 的客户端卡片选择需要的包。
+# 所有 Agent 通过签名握手取得资源策略。不绑定 Client，不下发任意 URL 或命令。
+# portable 仅在实际分配该归档、且 Agent 信任中心签名公钥 时使用内置启动器。
+[resource]
+id = 'comfyui-main'
+name = 'ComfyUI'
+provider = 'comfyui'
+port = 8188
+kinds = ['image', '3d', 'audio']
+allow_file_upload = true
+portable = 'runtimes/comfyui-0.37.0.7z'
 
 # 单条管线 · Windows NVIDIA 首次装机。只选择需要的入口，依赖会自动加入。
 # 如果已有运行环境，直接选择下方不带 -nvidia 的管线包。
 # 裁剪目录时，也要删掉引用已删除包的组合，或修改其 depends_on。
 [[bundles]]
 name = 'qwen-image-2.1-nvidia'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 
 [[bundles]]
 name = 'stable-audio-nvidia'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['comfyui-nvidia', 'stable-audio']
 
 [[bundles]]
@@ -27,33 +38,33 @@ name = 'trellis2-detail-nvidia'
 version = '1.0.0'
 depends_on = ['comfyui-nvidia', 'trellis2-detail']
 
-# 多条管线组合。保留原入口，已有节点按之前选的组合升级即可。
+# 多条管线组合。依赖相同的模型和运行时只安装一次。
 [[bundles]]
 name = 'trellis2-nvidia'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['comfyui-nvidia', 'trellis2']
 
 [[bundles]]
 name = 'all-nvidia'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['qwen-image-2.1-nvidia', 'stable-audio-nvidia', 'trellis2-nvidia']
 
 [[bundles]]
 name = 'trellis2'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['trellis2-game', 'trellis2-detail']
 
 # 管线包：每个只发布一条管线。仅修改工作流时更新对应 JSON 和本包版本。
 # 已有环境运行 Qwen 时须能加载 UnetLoaderGGUF。
 [[bundles]]
 name = 'qwen-image-2.1'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['qwen-image-2.1-models']
 pipeline_files = ['pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json']
 
 [[bundles]]
 name = 'stable-audio'
-version = '2.0.0'
+version = '1.0.0'
 depends_on = ['stable-audio-models']
 pipeline_files = ['pipelines/audio/stable-audio-sfx.pipeline.json']
 
@@ -69,7 +80,7 @@ version = '1.0.0'
 depends_on = ['trellis2-models']
 pipeline_files = ['pipelines/3d/trellis2-image-to-3d.pipeline.json']
 
-# Windows / NVIDIA。解压到 <sync.root>/runtimes/comfyui-0.37.0/，保留压缩包原有层级。
+# Windows / NVIDIA。解压到 <agent.root>/runtimes/comfyui-0.37.0/，保留压缩包原有层级。
 [[bundles]]
 name = 'comfyui-nvidia'
 version = '0.37.0'

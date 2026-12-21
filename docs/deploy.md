@@ -1,6 +1,8 @@
 # 生成组件下载与节点部署
 
-本文介绍 ComfyUI 及其图像、3D 和音效模型、插件的安装与验收。Mahoujin 自身的构建、配置和调用见 [README](../README.md)、[Client 说明](../client/README.md) 和 [Skill](../skills/mahoujin/SKILL.md)。从双后端版本升级前请先阅读[迁移说明](comfyui-migration.md)。
+> 首次部署请使用 [Server 资源目录](server-catalog.md)。本文供核对模型、制作工作流和验证已有环境使用。正式管线 JSON 只放在 Server。
+
+本文介绍 ComfyUI 及其图像、3D 和音效模型、插件的安装与验收。Mahoujin 自身的构建、配置和调用见 [README](../README.md)、[Client 说明](../client/README.md) 和 [Skill](../skills/mahoujin/SKILL.md)。
 
 ## 1. 组件清单
 
@@ -14,7 +16,7 @@
 | 生成机 | `mahoujin-client` | 与本仓库同版本 | 约 15 MB | 是 |
 | 调度机 | `mahoujin` Server + `web/` | 与本仓库同版本 | 约 20 MB | 是 |
 
-同一台机器可以声明多个 ComfyUI 实例，必须使用同一个 `host_id`；Mahoujin 按 `host_id` 串行调度。装组件、下载模型不占显存，可以并行；开始生成前先看显存。
+每个 Client 管理一个 ComfyUI 实例。同一台机器的 `host_id` 应始终一致，Mahoujin 按 `host_id` 串行调度。
 
 ## 2. ComfyUI 全套组件
 
@@ -38,7 +40,7 @@ Invoke-RestMethod 'http://127.0.0.1:8188/system_stats'
 
 返回 JSON 里的 `comfyui_version` 即实际版本。`run_nvidia_gpu.bat` 默认只监听本机；Mahoujin 的 client 也通过本机地址转发，不需要把 8188 暴露到局域网。
 
-手动验证通过后，可以在 Client 的资源配置中[设置自动启动](../client/README.md#随-client-启动本机资源)，以后只启动 Client 即可，已运行的 ComfyUI 不会重复启动。
+要让 Client 自动启动 ComfyUI，请在 [Server 目录](server-catalog.md)分配含运行时的包。已有 ComfyUI 进程可直接使用该端口，启动器会先探测服务是否就绪。
 
 从源码安装时用 `git clone https://github.com/Comfy-Org/ComfyUI`，再按官方 README 建虚拟环境装依赖。只有便携包无法满足的特殊环境才走这条路。
 
@@ -143,19 +145,13 @@ hf download Comfy-Org/Qwen-Image-2.1 `
 
 ### 2.4 保存 API Format workflow
 
-Mahoujin 自动发现只接受 **API Format**，普通页面导出的 UI Format 不会被执行。
+中心管线 JSON 的 `config.workflow` 使用 **API Format**。
 
 1. 在 ComfyUI 里搭好并跑通工作流。
 2. 打开设置，启用 Dev Mode（不同前端版本菜单名略有差异）。
-3. 菜单 `Workflow` → `Export (API)`，保存到 ComfyUI 的 workflow 目录。
+3. 在 `Workflow` 菜单选择 `Export (API)`，保存为临时文件。
 4. 用文本编辑器确认 JSON 是节点 ID 到 `class_type` 的映射；UI Format 会是 `nodes`、`links` 数组。
-
-client 上线后，Server 首次心跳会读取已保存的 workflow，每 5 分钟同步一次。也可以手动触发：
-
-```powershell
-curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/{节点ID}/discover' `
-  -H 'Authorization: Bearer 管理token'
-```
+5. 参考[正式管线](../server/examples/comfyui/pipelines/)，填写名称、说明、产物类型、输入契约和 `config.workflow`。将管线 JSON 放到 Server，写入 `pipeline_files`，在 Web 给在线 Client 分配对应的 Bundle。
 
 ### 2.5 验收
 
@@ -231,7 +227,7 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 
 另外，官方模板把 Pixal3D 和 TRELLIS.2 画在同一张图里，靠 `ComfySwitchNode` 切换。ComfyUI 会执行图里所有节点，所以合并模板要求两套 UNet（约 11 GB）同时装；8 GB 机器必须裁掉一条分支，只保留 TRELLIS.2 那条（删掉 Pixal3D 条件、Pixal3D UNETLoader、MoGe 节点和对应的 switch）。
 
-然后把工作流按 2.4 导出成 API Format 存进 `workflows\`。Mahoujin 会按输出节点识别管线类型：工作流里含 `Save3DAdvanced`、`SaveGLB`、`SaveGaussianSplat`、`SavePointCloud`、`Preview3D*` 任一节点，自动导入的管线 `kind` 就是 `3d`。
+按 2.4 导出工作流，在中心管线 JSON 中填写 `"kind": "3d"`。参见 [TRELLIS 游戏版](../server/examples/comfyui/pipelines/3d/trellis2-game-3d.pipeline.json)。
 
 3D 任务在 Mahoujin 里的行为：
 
@@ -250,7 +246,7 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 | 游戏档 + meshopt + WebP 1024 | WebP 1024 | 19.8k | 0.78 MB |
 | 游戏档 + Draco + WebP 512 | WebP 512 | 19.8k | 0.37 MB |
 
-游戏档工作流在 ComfyUI 的 `workflows\trellis2-game-3d.json`，相对默认档改了四个参数：
+[游戏档工作流](../server/examples/comfyui/pipelines/3d/trellis2-game-3d.pipeline.json) 相对默认档调整了以下四个参数。
 
 | 参数 | 默认 | 游戏档 | 说明 |
 |---|---|---|---|
@@ -282,8 +278,8 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 
 ## 3. Stable Audio 音效（可选）
 
-1. 按[音效说明](../tools/sfx/README.md)安装 `stable-audio-open-1.0.safetensors` 和 `t5-base.safetensors`，确认加载节点能选择它们。
-2. 将 [API Format 模板](../tools/sfx/comfyui-stable-audio-sfx.workflow.json) 保存到生成机 `ComfyUI/user/default/workflows/stable-audio-sfx.json`，启用自动发现或在控制台手动同步。无需为音频另起服务。
+1. 在中心目录保留 `stable-audio-models`、`stable-audio` 和所需运行时。见[音效说明](../tools/sfx/README.md)。
+2. 在 Web 分配 `stable-audio-nvidia`，已有运行环境可选 `stable-audio`。Client 会验证模型和节点。
 3. 按 [Skill 说明](../skills/mahoujin/SKILL.md) 配置中心地址和管理 token。在仓库根目录执行下列命令；请以目录中的实际名称和说明为准。
 
 ```powershell
@@ -302,12 +298,12 @@ python $cli generate --pipeline comfyui-stable-audio-sfx --input tools/sfx/test.
 - [ ] ComfyUI `/system_stats` 返回版本号。
 - [ ] workflow 需要的 `class_type` 在 `/object_info` 中存在。
 - [ ] workflow 需要的模型文件出现在对应加载节点的选项里。
-- [ ] workflow 以 API Format 保存，Client 能发现并发布为管线。
+- [ ] Server 目录引用正式管线 JSON，Client 已按分配完成校验，管线有在线资源。
 - [ ] 如部署了音效模型，测试任务返回 `succeeded`，中心可下载并播放 `sfx-test.mp3`。
 - [ ] `mahoujin-client` 心跳正常，控制台能看到节点和管线。
 
 ## 5. 版本维护
 
-ComfyUI 升级后重新导出 API Format workflow；模型文件名或目录变化时同步改管线模板。
+更新 ComfyUI 或模型后，在中心同步修改资源清单与管线模板，重新分配受影响的包。
 
 模型和运行库的授权以各自来源仓库为准，对外分发前单独确认。

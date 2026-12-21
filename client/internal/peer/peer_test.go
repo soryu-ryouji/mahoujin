@@ -16,13 +16,17 @@ import (
 	"time"
 
 	"mahoujin/client/internal/resource"
-	"mahoujin/client/worker"
 	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/model"
 )
 
 func manager(t *testing.T, id string, r resource.Resource) *Manager {
 	t.Helper()
+	if r.Sync.Bootstrap == nil {
+		p := bundle.DefaultProfile()
+		p.ID = r.ID
+		r.Sync.Bootstrap = &bundle.Bootstrap{Profile: p}
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	m, err := New(ctx, id, "token", []resource.Resource{r}, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -48,8 +52,8 @@ func TestDeploy(t *testing.T) {
 	defer comfy.Close()
 	base := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: comfy.URL}
 	src := base
-	src.Definitions = []model.PipelineInput{{Name: "demo", Provider: "comfyui", Kind: "image", Description: "demo", Config: json.RawMessage(`{"workflow":{"1":{"class_type":"VAELoader","inputs":{"vae_name":"demo.safetensors"}}}}`)}}
-	src.Sync = &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_PEER_KEY", Bundles: []resource.Bundle{{Name: "assets", Version: "1", Pipelines: []string{"demo"}, Files: []string{name, asset}}}}
+	def := model.PipelineInput{Name: "demo", Provider: "comfyui", Kind: "image", Description: "demo", Config: json.RawMessage(`{"workflow":{"1":{"class_type":"VAELoader","inputs":{"vae_name":"demo.safetensors"}}}}`)}
+	src.Sync = &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_PEER_KEY", ShareCache: true}
 	put := func(root, path, text string) {
 		t.Helper()
 		p := filepath.Join(root, path)
@@ -63,18 +67,30 @@ func TestDeploy(t *testing.T) {
 	put(src.Sync.Root, name, body)
 	put(src.Sync.Root, asset, "png")
 	sender := manager(t, "src", src)
-	w, err := worker.New("src", "source-host", "token", []resource.Resource{src})
+	pub, err := def.Publication()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender.Index(t.Context(), w.Resources())
-	sender.wg.Wait()
-	offers := sender.Status().Offers
-	if len(offers) != 1 {
-		t.Fatal(sender.Status())
+	pipeline, _ := json.Marshal(pub.Definition)
+	file, err := sender.fileInfo(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
 	}
-	manifest := offers[0]
-	file := manifest.Files[0]
+	ref, err := sender.fileInfo(t.Context(), asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := bundle.Manifest{Name: "assets", Version: "1", Pipelines: []bundle.File{{Path: def.Name, Size: int64(len(pipeline)), SHA256: pub.Digest}}, Files: []bundle.File{file, ref}}
+	manifest.Revision = manifest.ID()
+	manifest.Signature = sender.mac("manifest-v1", bundle.Server, manifest.Revision)
+	sender.active = []installed{{Manifest: manifest, Definitions: []model.PipelineInput{def}}}
+	central := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if filepath.Base(r.URL.Path) != pub.Digest {
+			t.Error("expected only central pipeline reads")
+		}
+		http.ServeContent(w, r, "pipeline", time.Time{}, strings.NewReader(string(pipeline)))
+	}))
+	defer central.Close()
 	grant := bundle.Grant{Target: "dest", Token: ticket, Bundles: []string{manifest.Revision}}
 	sender.Advance(t.Context(), &bundle.Control{Grants: []bundle.Grant{grant}}, "", "")
 	now := time.Now()
@@ -102,9 +118,10 @@ func TestDeploy(t *testing.T) {
 		sender.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
-	control := bundle.Control{Pull: &bundle.Pull{Source: "src", Endpoint: srv.URL, Resource: "gpu", ID: "plan", Token: ticket, Manifests: offers}}
+	control := bundle.Control{Pull: &bundle.Pull{Mirror: "src", Endpoint: srv.URL, Resource: "gpu", ID: "plan", Token: ticket, Manifests: []bundle.Manifest{manifest}}}
 	base.Sync = &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_PEER_KEY", AcceptFrom: []string{"src"}}
 	dest := manager(t, "dest", base)
+	dest.ConfigureServer(central.URL, nil)
 	put(base.Sync.Root, filepath.Join(dest.dir, file.SHA256+".part"), body[:4])
 	put(base.Sync.Root, asset, "png")
 	dest.Advance(t.Context(), &control, "host", "token")
@@ -120,7 +137,12 @@ func TestDeploy(t *testing.T) {
 	if live == nil || live.Resources()[0].Publications[0].Digest != manifest.Pipelines[0].SHA256 || dest.Status().Status.State != "complete" {
 		t.Fatal(dest.Status().Status)
 	}
+	if stale := manager(t, "dest", base); len(stale.Resources()[0].Definitions) > 0 {
+		t.Fatal("unassigned cache restored")
+	}
+	base.Sync.Bootstrap.Assigned = []string{manifest.Revision}
 	restored := manager(t, "dest", base)
+	restored.ConfigureServer(central.URL, nil)
 	if len(restored.Resources()[0].Definitions) != 1 {
 		t.Fatal("active bundle did not survive restart")
 	}
@@ -138,7 +160,7 @@ func TestDeploy(t *testing.T) {
 	control.Pull.ID = "retry"
 	restored.Advance(t.Context(), &control, "host", "token")
 	restored.wg.Wait()
-	if s := restored.Status().Status; s.Reused != 14 || downloads.Load() != 1 || requests.Load() != 2 {
+	if s := restored.Status().Status; s.Reused != 14 || downloads.Load() != 1 || requests.Load() != 1 {
 		t.Fatal(s, requests.Load())
 	}
 	// Existing files are never overwritten; a failed attempt keeps the old worker.
@@ -158,7 +180,7 @@ func TestDeploy(t *testing.T) {
 	bad := manifest
 	bad.Version = "2"
 	bad.Revision = bad.ID()
-	if dest.trusted("src", bad) || dest.trusted("other", manifest) {
+	if dest.trusted(bad) {
 		t.Fatal("accepted untrusted manifest")
 	}
 	sender.Advance(t.Context(), nil, "", "")
@@ -179,7 +201,8 @@ func TestCorruptTransferAndCancellation(t *testing.T) {
 		fmt.Fprint(w, "oops")
 	}))
 	defer srv.Close()
-	tr := transfer{m, &bundle.Pull{Endpoint: srv.URL}, srv.Client()}
+	m.ConfigureServer(srv.URL, nil)
+	tr := transfer{m, &bundle.Pull{}, srv.Client()}
 	if err := tr.stage(t.Context(), f); err == nil {
 		t.Fatal("accepted bad digest")
 	}

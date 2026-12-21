@@ -71,11 +71,13 @@ func TestUpdateDistributionAndDrain(t *testing.T) {
 	if err = json.Unmarshal(b, &h); err != nil {
 		t.Fatal(err)
 	}
+	app.SetCatalog(testCatalog(t, h.Sync.Resource, testDefinition(t, `{"name":"test","provider":"comfyui","kind":"image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}`)))
+	h = assignedAgent(t, app, h, 1)
 	h.Software = &release.Status{Platform: platform, Version: "1.9.0", State: "idle"}
 	beat := func(state string, offer, ready bool) {
 		t.Helper()
 		h.Software.State = state
-		body, _ := json.Marshal(h)
+		body := testReport(t, h)
 		resp := performRequest(app, "POST", "/api/v1/client/heartbeat", string(body), "worker")
 		assertStatus(t, resp, 200)
 		var ack struct {
@@ -94,7 +96,7 @@ func TestUpdateDistributionAndDrain(t *testing.T) {
 	if !strings.Contains(clients, `"latestVersion":"1.10.0"`) || !strings.Contains(clients, `"version":"1.9.0"`) {
 		t.Fatal(clients)
 	}
-	n, err := db.GetNode(ctx, store.NodeID(h.ClientID, h.Resources[0].ID))
+	n, err := db.GetNode(ctx, store.NodeID(h.ClientID, h.Sync.Resource))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +142,6 @@ func TestUpdateDistributionAndDrain(t *testing.T) {
 	h.Software.Platform = "linux-amd64"
 	beat("idle", false, false)
 	h.Software.Platform = "../"
-	invalid, _ := json.Marshal(h)
+	invalid := testReport(t, h)
 	assertStatus(t, performRequest(app, "POST", "/api/v1/client/heartbeat", string(invalid), "worker"), 400)
 }

@@ -108,7 +108,7 @@ func hash(ctx context.Context, r io.Reader) (string, error) {
 
 func (m *Manager) fileInfo(ctx context.Context, path string) (bundle.File, error) {
 	var zero bundle.File
-	allowedCode := m.cfg.AcceptServer && (m.cfg.RuntimeSHA256 != "" && bundle.RuntimePath(path) || bundle.PluginName(path) != "" && m.cfg.PluginPins[path] != "")
+	allowedCode := m.cfg.TrustedCode && (m.cfg.RuntimeSHA256 != "" && bundle.RuntimePath(path) || bundle.PluginName(path) != "" && m.cfg.PluginPins[path] != "")
 	if !bundle.ValidPath(path) && !allowedCode {
 		return zero, errors.New("非法共享路径")
 	}

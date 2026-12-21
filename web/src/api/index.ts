@@ -6,7 +6,6 @@ import type {
   Job,
   JobStatus,
   ListResponse,
-  NodeDiscoveryResponse,
   NodeMonitorResponse,
   PipelineCatalogEntry,
   ServerCatalog,
@@ -22,8 +21,8 @@ export const summaryApi = {
 }
 
 export const clientsApi = {
-  deploy: (source: string, target: string, bundles: string[]) =>
-    request<Deployment>('/deployments', { method: 'POST', body: JSON.stringify({ source, target, bundles }) }),
+  deploy: (target: string, bundles: string[], replace = false) =>
+    request<Deployment>('/deployments', { method: 'POST', body: JSON.stringify({ target, bundles, replace }) }),
   cancelDeployment: (id: string) =>
     request<Deployment>(`/deployments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   list: () => request<ListResponse<ClientInfo> & { catalog?: ServerCatalog }>('/clients'),
@@ -36,8 +35,6 @@ export const nodesApi = {
   },
   check: (id: string) =>
     request<ClusterNode>(`/nodes/${encodeURIComponent(id)}/check`, { method: 'POST' }),
-  discover: (id: string) =>
-    request<NodeDiscoveryResponse>(`/nodes/${encodeURIComponent(id)}/discover`, { method: 'POST' }),
   monitor: (id: string) =>
     request<NodeMonitorResponse>(`/nodes/${encodeURIComponent(id)}/monitor`),
 }

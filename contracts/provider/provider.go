@@ -83,10 +83,6 @@ type Provider interface {
 	Cancel(ctx context.Context, node model.Node, remoteJobID string) error
 }
 
-type Discoverer interface {
-	Discover(ctx context.Context, node model.Node) (model.NodeDiscovery, error)
-}
-
 // FileUploader 实现任务输入文件的上传：调度到节点后，把 dataDir 里的文件送到
 // 远端（例如 ComfyUI 的 input 目录），返回远端文件名供 workflow 模板替换。
 type FileUploader interface {
@@ -105,7 +101,6 @@ type Definition struct {
 	Driver         Provider
 	ValidateConfig func(json.RawMessage) error
 	ValidateInput  func(config, input json.RawMessage) error
-	Schema         func(config json.RawMessage) *model.InputSchema
 }
 
 // Only these typed operations cross the Client boundary. URLs and credentials
@@ -123,10 +118,9 @@ type Request struct {
 }
 
 type Response struct {
-	Error     string               `json:"error,omitempty"`
-	Code      string               `json:"code,omitempty"`
-	RemoteID  string               `json:"remoteId,omitempty"`
-	Discovery *model.NodeDiscovery `json:"discovery,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Code     string `json:"code,omitempty"`
+	RemoteID string `json:"remoteId,omitempty"`
 
 	Artifacts []RemoteArtifact `json:"artifacts,omitempty"`
 	FileName  string           `json:"fileName,omitempty"`

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,7 +35,6 @@ import (
 
 const (
 	defaultConfigName        = "mahoujin-client.toml"
-	legacyConfigName         = "mahoujin-client.json"
 	heartbeatStatusInterval  = 5 * time.Minute
 	heartbeatFailureReminder = 5 * time.Minute
 )
@@ -51,6 +51,7 @@ type clientConfig struct {
 	AdvertiseURL string
 	Interval     time.Duration
 	Once         bool
+	Agent        *config.Agent
 	Resources    []resource.Resource
 }
 
@@ -98,7 +99,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	if err != nil {
 		return clientConfig{}, err
 	}
-	resources, err := file.NormalizeResources()
+	agent, err := file.Policy()
 	if err != nil {
 		return clientConfig{}, err
 	}
@@ -166,7 +167,11 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	}
 	serverURL := strings.TrimRight(parsedURL.String(), "/")
 	advertiseValue := ""
-	if len(resources) > 0 {
+	if agent != nil && !*once {
+		key := strings.TrimSpace(os.Getenv(agent.KeyEnv))
+		if len(key) < 32 || key == strings.TrimSpace(*token) {
+			return clientConfig{}, errors.New("Agent 需要独立的至少 32 字节同步密钥环境变量")
+		}
 		advertiseValue = strings.TrimSpace(*advertise)
 		if advertiseValue == "" {
 			advertiseValue, err = detectAdvertiseURL(serverURL, listenValue)
@@ -187,7 +192,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 		logs: *logs, UpdateKey: strings.TrimSpace(file.UpdatePublicKey),
 		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
 		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
-		Interval: *interval, Once: *once, Resources: resources,
+		Interval: *interval, Once: *once, Agent: agent,
 	}, nil
 }
 
@@ -218,33 +223,13 @@ func configPath(arguments []string) string {
 	if executable != "" {
 		executableDir = filepath.Dir(executable)
 	}
-	// Prefer TOML in either location over the legacy JSON name, so a stale
-	// JSON file cannot shadow the new config.
-	for _, name := range []string{defaultConfigName, legacyConfigName} {
-		if path, ok := findConfigFile("", name); ok {
-			return path
-		}
-		// 双击启动或从其他目录调用时，配置文件通常和可执行文件放在一起。
-		if path, ok := findConfigFile(executableDir, name); ok {
-			return path
+	for _, directory := range []string{"", executableDir} {
+		candidate := filepath.Join(directory, defaultConfigName)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate
 		}
 	}
 	return ""
-}
-
-// findConfigFile returns a regular file in directory, or in the current
-// directory when directory is empty. A legacy JSON match is returned so the
-// loader can show a migration error instead of silently starting without a
-// configuration.
-func findConfigFile(directory, name string) (string, bool) {
-	candidate := name
-	if directory != "" {
-		candidate = filepath.Join(directory, name)
-	}
-	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-		return candidate, true
-	}
-	return "", false
 }
 
 func loadConfigFile(path string) (config.File, error) {
@@ -252,9 +237,6 @@ func loadConfigFile(path string) (config.File, error) {
 	path = strings.TrimPrefix(path, "required:")
 	if path == "" {
 		return config.File{}, nil
-	}
-	if strings.EqualFold(filepath.Ext(path), ".json") {
-		return config.File{}, fmt.Errorf("客户端配置已改为 TOML 格式：%s 是旧版 JSON 文件，请参考 %s 改写", path, defaultConfigName)
 	}
 	file, err := config.Load(path)
 	if os.IsNotExist(err) && !required {
@@ -316,7 +298,21 @@ func joinKinds(kinds []model.PipelineKind) string {
 	return strings.Join(names, ", ")
 }
 
+var errReconfigure = errors.New("Server 已更新资源配置")
+
 func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
+	// A session owns one immutable profile. Tear down its HTTP listener and
+	// transfers before binding a replacement. No local definitions are loaded.
+	for ctx.Err() == nil {
+		err := runSession(ctx, logger, &options)
+		if !errors.Is(err, errReconfigure) {
+			return err
+		}
+	}
+	return nil
+}
+
+func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig) error {
 	updater, err := update.New(options.UpdateKey, options.Once, logger)
 	if err != nil {
 		return err
@@ -338,7 +334,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	var advertised []model.ClientResource
 	var pending pendingStarts
 	if len(options.Resources) == 0 {
-		logger.Info("仅上报主机监控", "client_id", options.ClientID, "server", options.ServerURL)
+		logger.Info("上报主机状态，等待 Server 配置", "client_id", options.ClientID, "server", options.ServerURL)
 	} else {
 		handler, err := worker.New(options.ClientID, options.HostID, options.Token, options.Resources)
 		if err != nil {
@@ -351,7 +347,6 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 		active.Store(handler)
 		if !options.Once {
-			syncer.Index(peerCtx, advertised)
 			syncer.CheckRestored(peerCtx)
 		}
 		router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -373,12 +368,12 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			_ = server.Shutdown(shutdown)
 		}()
 		logger.Info("执行服务已启动", "client_id", options.ClientID, "server", options.ServerURL, "worker_url", options.AdvertiseURL)
-		warnUnreachableAdvertise(logger, options)
+		warnUnreachableAdvertise(logger, *options)
 		startupCtx, stopStartup := context.WithCancel(ctx)
 		defer stopStartup()
-		pending = startResources(startupCtx, logger, options, handler, syncer.WaitForDeployment())
+		pending = startResources(startupCtx, logger, *options, handler, syncer.WaitForDeployment())
 		for _, r := range options.Resources {
-			if r.Sync == nil || !r.Sync.AcceptServer || !r.Enabled {
+			if r.Sync == nil || !r.Enabled {
 				continue
 			}
 			started := pending[r.ID]
@@ -401,7 +396,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	}
 	logger.Debug("运行配置", "host_id", options.HostID, "listen", options.Listen, "interval", options.Interval)
 	for _, r := range advertised {
-		fields := []any{"resource_id", r.ID, "provider", r.Provider, "kinds", joinKinds(r.Capability.Kinds), "enabled", r.Enabled, "auto_pipelines", r.AutoPipelines}
+		fields := []any{"resource_id", r.ID, "provider", r.Provider, "kinds", joinKinds(r.Capability.Kinds), "enabled", r.Enabled}
 		if r.Capability.Target == "slots" {
 			fields = append(fields, "capacity", r.Capacity)
 		}
@@ -410,11 +405,11 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			for _, p := range r.Publications {
 				names = append(names, p.Name)
 			}
-			fields = append(fields, "published", strings.Join(names, ", "))
+			fields = append(fields, "pipelines", strings.Join(names, ", "))
 		}
 		logger.Info("资源配置", fields...)
-		if r.Enabled && !r.AutoPipelines && len(r.Publications) == 0 {
-			logger.Warn("未声明管线，无法接收任务", "resource_id", r.ID)
+		if r.Enabled && len(r.Publications) == 0 {
+			logger.Info("等待 Server 分配管线", "resource_id", r.ID)
 		}
 	}
 	httpClient := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -426,8 +421,10 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	lastGPUError := ""
 	lastSystemError := ""
 	lastHeartbeatError := ""
-	compact := compactResources(advertised)
-	resources := advertised
+	var key []byte
+	if options.Agent != nil {
+		key = []byte(os.Getenv(options.Agent.KeyEnv))
+	}
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
 	for {
@@ -471,19 +468,44 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 		payload := heartbeat.Payload{
 			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
-			System: systemMetrics, GPUs: gpus, Resources: syncer.Advertise(pending.snapshot(resources)), Software: updater.Status(),
+			System: systemMetrics, GPUs: gpus, Software: updater.Status(),
 		}
-		if !options.Once {
-			payload.Sync = syncer.Status()
+		if !options.Once && options.Agent != nil {
+			var challenge [32]byte
+			rand.Read(challenge[:])
+			payload.Hello = fmt.Sprintf("%x", challenge)
+			if syncer != nil {
+				payload.Sync = syncer.Status()
+				slot := syncer.Advertise(pending.snapshot(advertised))[0]
+				payload.Sync.Binding = slot.Binding
+				payload.Sync.Ready = slot.Enabled
+			}
+			payload.Proof = bundle.ReportProof(key, payload.ClientID, payload.HostID, payload.WorkerURL, payload.Hello, payload.Sync)
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
+		if heartbeatErr == nil && payload.Hello != "" {
+			switch {
+			case syncer == nil && result.Bootstrap != nil:
+				res, err := options.Agent.Resource(*result.Bootstrap, options.ClientID, payload.Hello)
+				if err != nil {
+					heartbeatErr = err
+					break
+				}
+				options.Resources = []resource.Resource{res}
+				return errReconfigure
+			case syncer != nil && (result.Sync == nil || !result.Sync.Verify(key, options.ClientID, payload.Hello, options.Agent.TrustedKey)):
+				heartbeatErr = errors.New("Server 目录未配置或控制响应签名无效")
+			case syncer != nil && result.Sync.Reconfigure:
+				options.Resources = nil
+				return errReconfigure
+			}
+		}
 		now := time.Now()
 		if ctx.Err() != nil {
 			return nil
 		}
 		if heartbeatErr != nil {
 			syncer.Disconnected()
-			resources = advertised
 			if options.Once {
 				return fmt.Errorf("心跳失败: %w", heartbeatErr)
 			}
@@ -514,17 +536,11 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 				lastFailureLog = time.Time{}
 				lastStatusLog = now
 			}
-			resources = compact
-			if len(result.Warnings) > 0 {
-				resources = advertised
-			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
 			if !options.Once {
 				if next := syncer.Advance(peerCtx, result.Sync, options.HostID, options.Token); next != nil {
 					active.Store(next)
 					advertised = next.Resources()
-					compact = compactResources(advertised)
-					resources = advertised
 				}
 				restart, err := updater.Advance(ctx, options.ServerURL, options.Token, result.Update, result.RestartReady)
 				if err != nil {
@@ -544,18 +560,6 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		case <-ticker.C:
 		}
 	}
-}
-
-func compactResources(advertised []model.ClientResource) []model.ClientResource {
-	compact := make([]model.ClientResource, len(advertised))
-	for i, r := range advertised {
-		compact[i] = r
-		compact[i].Publications = append([]model.Publication(nil), r.Publications...)
-		for j := range compact[i].Publications {
-			compact[i].Publications[j].Definition = nil
-		}
-	}
-	return compact
 }
 
 func logWarnings(logger *slog.Logger, warnings []string, previous string) string {

@@ -3,11 +3,12 @@ package worker
 import (
 	"encoding/json"
 	"io"
-	"mahoujin/contracts/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"mahoujin/contracts/model"
 )
 
 func TestPartnerKeyStaysLocal(t *testing.T) {
@@ -20,7 +21,7 @@ func TestPartnerKeyStaysLocal(t *testing.T) {
 		http.Error(w, "private-credential", 400)
 	}))
 	defer server.Close()
-	w, err := New("c", "h", "token", []Resource{{ID: "node", Provider: "comfyui", Enabled: true, BaseURL: server.URL, ComfyKeyEnv: "LOCAL_COMFY_KEY", Definitions: []model.PipelineInput{{Name: "approved", Kind: "image", Provider: "comfyui", Description: "Test", Config: json.RawMessage(`{"workflow":{"1":{"class_type":"Test","inputs":{}}}}`)}}}})
+	w, err := New("c", "h", "token", []Resource{{ID: "node", Provider: "comfyui", Enabled: true, BaseURL: server.URL, ComfyKeyEnv: "LOCAL_COMFY_KEY", Definitions: []model.PipelineInput{{Name: "approved", Kind: "image", Provider: "comfyui", Description: "Test", InputSchema: &model.InputSchema{Type: "object"}, Config: json.RawMessage(`{"workflow":{"1":{"class_type":"Test","inputs":{}}}}`)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

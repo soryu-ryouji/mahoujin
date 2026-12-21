@@ -1,6 +1,6 @@
 # 在多台 Client 复用 ComfyUI 管线
 
-优先使用 [Server 资源目录](../../../docs/server-catalog.md)：将 [server-catalog.toml](server-catalog.toml) 和 `pipelines/` 放到中心，在 Client 参考 [server-target.toml](server-target.toml) 配置首次装机。链接固定到 GitHub Release / 提交、Hugging Face 提交和 PyPI wheel，未包含模型本体、凭据或任务素材。 `resource.example.toml` 用于手动部署。需要在多台 Client 之间直传时，按[局域网部署指南](../../../docs/lan-deployment.md)配置 [lan-source.toml](lan-source.toml) 和接收端。`models.sha256` 仅供人工核对；直传索引以源机实际文件为准。
+按照[中心部署说明](../../../docs/server-catalog.md)，将 [server-catalog.toml](server-catalog.toml) 和 `pipelines/` 放到中心，在执行机参考[Client 接入配置](../../../client/mahoujin-client.example.toml)设置连接凭据与签名公钥。链接固定到 GitHub Release / 提交、Hugging Face 提交和 PyPI wheel，未包含模型本体、凭据或任务素材。服务器是唯一配置来源；可选[局域网缓存加速](../../../docs/lan-deployment.md)。`models.sha256` 仅供人工核对。
 
 | 管线 | 权重 | 主要产物 |
 |---|---|---|
@@ -11,7 +11,7 @@
 
 ## 给在线 Client 部署
 
-Server 清单不填写机器信息。等 Client 上线，在 Web「客户端 → 资源部署 → Server 目录」按用途选**一个入口**。两列共用同一份正式管线 JSON 和模型包；不需要再手选依赖，也不必向 Client 复制 JSON。
+Server 清单不填写机器信息。等 Client 上线，在 Web「客户端 → 资源部署」按用途选**一个入口**。两列共用同一份正式管线 JSON 和模型包；不需要再手选依赖，也不必向 Client 复制 JSON。
 
 | 用途 | 含运行时（Windows NVIDIA） | 使用已有环境 | 自动包含的模型包 |
 |---|---|---|---|
@@ -21,15 +21,14 @@ Server 清单不填写机器信息。等 Client 上线，在 Web「客户端 →
 | Stable Audio 音效 | `stable-audio-nvidia` | `stable-audio` | `stable-audio-models` |
 
 - 先装游戏版，之后追加高精版，Client 会保留游戏版并复用已校验的 5 个模型。两条一起装选 `trellis2-nvidia` 或 `trellis2`；四条全装可选 `all-nvidia`。只预置权重则选 `*-models`，不会新增管线。
-- 含运行时的入口需要本机授权 `runtime_sha256`。Qwen 首次装机还需要 `plugin_python` 和 `plugin_pins`，Client 在启动前安装 ComfyUI-GGUF 和两个离线 wheel。使用已有环境时须已提供 `UnetLoaderGGUF`，或同批加选授权的 `comfyui-gguf`。详见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
-- **从旧中心清单升级**：先按原入口重新部署，例如旧 `trellis2-nvidia` 选新版同名包，而不是直接加装游戏版。见[升级说明](../../../docs/server-catalog.md#从旧版混合包升级)。独立 Client 直传样例仍使用原来的三个自包含包。
+- 要安装运行时、插件或 wheel，先配置 Server 的 `signing_key_file`，并为 Client 设置 `server_public_key`。Server 从清单生成文件摘要列表。首次装机选 Qwen 时，Client 在启动前安装 ComfyUI-GGUF 和两个离线 wheel。已有环境须提供 `UnetLoaderGGUF`，也可同批选 `comfyui-gguf` 并指定本机 `plugin_python`。见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
 
-## 手工部署
+## 复用已有环境
 
 1. 参考[组件部署](../../../docs/deploy.md)准备环境。样例使用 ComfyUI 0.37.0，Qwen 还需要 ComfyUI-GGUF 的 `UnetLoaderGGUF`。在授权允许的前提下，从可信来源准备所选管线的权重。清单按管线分组，路径相对于 `ComfyUI/models/`。
 2. 校验模型文件，确认 ComfyUI 的 `/object_info` 中有工作流所需的节点及模型选项。不要只凭同名文件判断版本，也不要直接覆盖已有的不同版本。
-3. 将 `pipelines/` 放到目标机 Client 的 TOML 旁。参考 [resource.example.toml](resource.example.toml) 在对应资源中设置 `pipeline_files`，只保留依赖齐备的管线。同一实例不要重复声明资源。保留本机身份、凭据及[启动配置](../../README.md#随-client-启动本机资源)。
-4. 等在途任务结束，重启 Client。通过中心 `GET /api/v1/pipelines` 检查 `onlineResources`，需要参考图时检查 `uploadResources`。同名管线应使用完全相同的定义和说明，见[多机共享规则](../../../contracts/pipelines.md#本地和多机共享)。正式使用前分别跑小任务验证产物；健康检查不执行推理。
+3. 在 `[agent]` 指定 `root` 为 ComfyUI 数据根。确保端口与中心 `[resource]` 相同。`pipelines/` 只在 Server 上配置，Agent 按中心分配领取。
+4. 在 Web 分配所需管线。通过中心 `GET /api/v1/pipelines` 检查 `onlineResources`，需要参考图时检查 `uploadResources`。同名管线应使用完全相同的定义和说明，见[多机共享规则](../../../contracts/pipelines.md#多机共享)。正式使用前分别跑小任务验证产物；健康检查不执行推理。
 
 ## 校验完整模型集
 

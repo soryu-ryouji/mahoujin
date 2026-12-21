@@ -5,18 +5,16 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"mahoujin/client/worker"
 	"net/http"
 	"net/http/httptest"
-
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"mahoujin/client/provider/comfyui"
+	"mahoujin/client/worker"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/scheduler"
@@ -117,19 +115,22 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	}
 }
 
-func startWorker(t *testing.T, resource worker.Resource) string {
+func startWorker(t *testing.T, resource worker.Resource) model.ClientHeartbeat {
 	t.Helper()
+	if resource.Provider == "comfyui" {
+		for i := range resource.Definitions {
+			if err := resource.Definitions[i].PrepareWorkflow(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	exec, err := worker.New("client-a", "host-a", "client-secret", []worker.Resource{resource})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(exec)
 	t.Cleanup(srv.Close)
-	data, err := json.Marshal(model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", WorkerURL: srv.URL, Resources: exec.Resources()})
-	if err != nil || strings.Contains(string(data), resource.BaseURL) {
-		t.Fatal("private endpoint in heartbeat", err)
-	}
-	return string(data)
+	return model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", WorkerURL: srv.URL, Resources: exec.Resources()}
 }
 func testDefinition(t *testing.T, body string) model.PipelineInput {
 	t.Helper()
@@ -143,11 +144,11 @@ func testDefinition(t *testing.T, body string) model.PipelineInput {
 	return p
 }
 
-func newAgentAPI(t *testing.T, auto bool, handler http.HandlerFunc, defs ...model.PipelineInput) (application *API) {
+func newAgentAPI(t *testing.T, handler http.HandlerFunc, defs ...model.PipelineInput) (application *API) {
 	t.Helper()
 	comfy := httptest.NewServer(handler)
 	t.Cleanup(comfy.Close)
-	heartbeat := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: comfy.URL, Enabled: true, Definitions: defs, AutoPipelines: auto})
+	heartbeat := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: comfy.URL, Enabled: true, Definitions: defs})
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +164,7 @@ func newAgentAPI(t *testing.T, auto bool, handler http.HandlerFunc, defs ...mode
 			t.Error(err)
 		}
 	})
-	assertStatus(t, performRequest(application, "POST", "/api/v1/client/heartbeat", heartbeat, "client-secret"), 200)
+	reportWorker(t, application, heartbeat)
 	return application
 }
 
@@ -171,7 +172,7 @@ func newAgentAPI(t *testing.T, auto bool, handler http.HandlerFunc, defs ...mode
 // registers a resource, the server probes and submits through an authenticated
 // Client worker, and artifacts are streamed back through its driver.
 func TestAPIJobThroughClientAgent(t *testing.T) {
-	application := newAgentAPI(t, false, func(writer http.ResponseWriter, request *http.Request) {
+	application := newAgentAPI(t, func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/system_stats":
 			writer.Write([]byte(`{}`))
@@ -233,14 +234,10 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	const audio = "ID3-test-mp3"
-	application := newAgentAPI(t, true, func(w http.ResponseWriter, r *http.Request) {
+	application := newAgentAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /system_stats", "GET /object_info":
 			io.WriteString(w, `{}`)
-		case "GET /api/userdata":
-			io.WriteString(w, `["stable-audio-sfx.json"]`)
-		case "GET /api/userdata/workflows/stable-audio-sfx.json":
-			w.Write(workflow)
 		case "POST /prompt":
 			var payload struct {
 				Prompt map[string]struct {
@@ -263,30 +260,15 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}, testDefinition(t, `{"name":"manual-sfx","provider":"comfyui","kind":"audio","config":{"workflow":`+string(workflow)+`}}`))
+	}, testDefinition(t, `{"name":"comfyui-stable-audio-sfx","provider":"comfyui","kind":"audio","config":{"workflow":`+string(workflow)+`}}`))
 
-	const discovered = "comfyui-stable-audio-sfx"
-	checkAudioPipeline(t, application, "manual-sfx")
-
+	const audioPipeline = "comfyui-stable-audio-sfx"
+	checkAudioPipeline(t, application, audioPipeline)
 	nodeID := store.NodeID("client-a", "comfyui")
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		node, err := application.store.GetNode(t.Context(), nodeID)
-		if err != nil || node.DiscoveryError != "" || time.Now().After(deadline) {
-			t.Fatalf("audio discovery failed: %+v err=%v", node, err)
-		}
-		if slices.Contains(node.DiscoveredPipelines, discovered) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Run("discovered", func(t *testing.T) {
-		checkAudioPipeline(t, application, discovered)
-	})
 	if err := application.scheduler.CheckNode(t.Context(), nodeID); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"pipeline":"` + discovered + `","input":` + string(input) + `}`
+	body := `{"pipeline":"` + audioPipeline + `","input":` + string(input) + `}`
 	response := performRequestWithKey(application, http.MethodPost, "/api/v1/jobs", body, "secret", "sfx-job")
 	assertStatus(t, response, http.StatusAccepted)
 	var job model.Job

@@ -43,7 +43,7 @@ func (s *Store) CreateJob(ctx context.Context, job model.Job) (model.Job, bool, 
 	return s.Enqueue(ctx, job, p)
 }
 
-// Enqueue persists exactly the validated definition, even if discovery updates
+// Enqueue persists exactly the validated definition, even if the catalog updates
 // the pipeline concurrently. Queue scans never materialize workflow blobs.
 func (s *Store) Enqueue(ctx context.Context, job model.Job, p model.Pipeline) (model.Job, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -165,17 +165,13 @@ AND EXISTS (
     AND (nodes.binding='' OR jobs.needs_upload=0 OR json_extract(nodes.capability_json,'$.fileUpload')=1)
     AND nodes.base_url = ? AND nodes.binding = ? AND nodes.enabled = 1 AND nodes.blocked = 0 AND nodes.health = 'online'
     AND (nodes.binding='' OR julianday(nodes.last_heartbeat_at)>=julianday(?) AND
-         EXISTS (SELECT 1 FROM pipeline_publishers pp WHERE pp.name=jobs.pipeline_name
+         EXISTS (SELECT 1 FROM pipeline_routes pp WHERE pp.name=jobs.pipeline_name
                     AND pp.client_id=nodes.client_id AND pp.resource_id=nodes.resource_id AND pp.revision=jobs.pipeline_revision))
-    AND (
-        EXISTS (SELECT 1 FROM json_each(nodes.pipelines_json) WHERE json_each.value = ?)
-        OR (nodes.auto_pipelines = 1 AND EXISTS
-            (SELECT 1 FROM json_each(nodes.discovered_pipelines_json) WHERE json_each.value = ?))
-    )
+    AND EXISTS (SELECT 1 FROM json_each(nodes.pipelines_json) WHERE json_each.value = ?)
 )
 AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = ?)`,
 		node.ID, node.HostID, formatTime(assignedAt), formatTime(assignedAt), id, pipeline,
-		node.ID, node.HostID, node.BaseURL, node.Binding, formatTime(assignedAt.Add(-model.HeartbeatTimeout)), pipeline, pipeline, node.HostID)
+		node.ID, node.HostID, node.BaseURL, node.Binding, formatTime(assignedAt.Add(-model.HeartbeatTimeout)), pipeline, node.HostID)
 	if err != nil {
 		return false, err
 	}

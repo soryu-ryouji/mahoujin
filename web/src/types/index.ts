@@ -6,7 +6,6 @@ export interface ProviderInfo {
   label: string
   target: 'host' | 'slots'
   kinds: PipelineKind[]
-  discovery: boolean
   fileUpload: boolean
   example?: Record<string, unknown>
 }
@@ -33,12 +32,6 @@ export interface ClusterNode {
   workerUrl: string
   pipelines: string[]
   publicationConflicts?: string[]
-  manualPipelines: string[]
-  discoveredPipelines: string[]
-  autoPipelines: boolean
-  lastDiscoveryAttemptAt: string | null
-  lastDiscoveredAt: string | null
-  discoveryError: string
   enabled: boolean
   blocked: boolean
   health: NodeHealth
@@ -48,50 +41,6 @@ export interface ClusterNode {
   lastHeartbeatAt: string | null
   createdAt: string
   updatedAt: string
-}
-
-export interface DiscoveredModel {
-  kind: string
-  names: string[]
-  nodeTypes: string[]
-  inputNames: string[]
-}
-
-export interface DiscoveredWorkflow {
-  name: string
-  path: string
-  format: 'api' | 'ui' | 'unknown'
-  executable: boolean
-  pipeline?: string
-  importStatus: 'pending' | 'imported' | 'updated' | 'existing' | 'conflict' | 'unsupported'
-  message?: string
-}
-
-export interface NodeSystemInfo {
-  os: string
-  ramTotal: number
-  ramFree: number
-  comfyuiVersion: string
-  pythonVersion: string
-  pytorchVersion: string
-  embeddedPython: boolean
-}
-
-export interface NodeDeviceInfo {
-  name: string
-  type: string
-  index: number
-  vramTotal: number
-  vramFree: number
-  torchVramTotal: number
-  torchVramFree: number
-  gpuUtilization: number | null
-}
-
-export interface NodeSystemStats {
-  system: NodeSystemInfo
-  devices: NodeDeviceInfo[]
-  collectedAt: string
 }
 
 export interface GPUMetrics {
@@ -129,7 +78,6 @@ export interface ClientResourceStatus {
   name: string
   provider: Provider
   pipelines: string[]
-  autoPipelines: boolean
   enabled: boolean
   health: NodeHealth
   blocked: boolean
@@ -164,14 +112,18 @@ export interface ResourceBundle {
 }
 
 export interface ServerCatalog {
+  signsCode?: boolean
+  profile?: { id: string; name: string; provider: string; port: number; kinds: string[]; allowFileUpload: boolean; portable?: string }
   offers: ResourceBundle[]
   pipelineDescriptions?: Record<string, string>
   pending?: string[]
 }
 
 export interface Deployment {
+  assigned?: Record<string, string>
+  repair?: boolean
+  replace?: boolean
   id: string
-  source: string
   target: string
   names: string[]
   state: 'queued' | 'checking' | 'downloading' | 'verifying' | 'draining' | 'activating' | 'complete' | 'failed' | 'cancelled'
@@ -184,14 +136,13 @@ export interface Deployment {
 export interface ClientInfo {
   sync?: {
     resource: string
+    profileId?: string
+    ready?: boolean
     acceptFrom?: string[]
-    acceptServer?: boolean
-    runtimeSha256?: string
-    pluginPins?: Record<string, string>
+    trustedCode?: boolean
+    externalPython?: boolean
     shareCache?: boolean
-    offers?: ResourceBundle[]
     installed?: string[]
-    index?: string
   }
   deployment?: Deployment
   software?: ClientSoftware
@@ -209,18 +160,6 @@ export interface ClientInfo {
   resourceCount: number
   pipelineCount: number
   runningJobs: number
-}
-
-export interface NodeDiscoveryResponse {
-  node: ClusterNode
-  system: NodeSystemStats | null
-  models: DiscoveredModel[]
-  workflows: DiscoveredWorkflow[]
-  warnings: string[]
-  monitor: ClientMonitor | null
-  imported: number
-  updated: number
-  existing: number
 }
 
 export interface NodeMonitorResponse {

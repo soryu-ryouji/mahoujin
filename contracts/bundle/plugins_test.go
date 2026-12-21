@@ -28,19 +28,8 @@ func TestPluginLocks(t *testing.T) {
 	if !m.Valid() || !pins.Allows(m) || (PluginPins{zip: a}).Allows(m) || (PluginPins{zip: a, wheel: a}).Allows(m) {
 		t.Fatal("lock mismatch")
 	}
-	inv := Inventory{Resource: "gpu", PluginPins: pins}
-	if inv.Valid() {
-		t.Fatal("non-server pins accepted")
-	}
-	inv.AcceptServer = true
-	if !inv.Valid() {
-		t.Fatal("valid inventory")
-	}
-	m.Pipelines = []File{{"demo", 4, b}}
-	m.Revision = m.ID()
-	inv.Offers = []Manifest{m}
-	if !m.Valid() || inv.Valid() {
-		t.Fatal("peer offered executable content")
+	if (Inventory{Resource: "gpu", Binding: a, ProfileID: b, Installed: []string{a, a}}).Valid() {
+		t.Fatal("duplicate inventory entry")
 	}
 	m.Files = m.Files[:1]
 	m.Revision = m.ID()

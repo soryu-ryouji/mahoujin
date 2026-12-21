@@ -32,9 +32,10 @@ data_dir = "./data"
 # web_dir = "./web"
 
 # 可选：Server 从 GitHub / Hugging Face / PyPI 缓存并分发 ComfyUI、插件、wheel 和模型。
+# 参考 server/examples/comfyui/，启用前只保留需要的资源包。
 # catalog_file = "comfyui/server-catalog.toml"
 
-# GPU 和云端服务均由 mahoujin-client.toml 的 [[resources]] 声明。
+# 未配置 catalog_file 时仅接收监控。资源和管线只由 Server 目录下发。
 `
 
 // runServerSubcommand handles commands that do not start the server. The bool

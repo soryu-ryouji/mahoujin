@@ -15,7 +15,6 @@ const Slots = wire.Slots
 
 type RemoteArtifact = wire.RemoteArtifact
 type Provider = wire.Provider
-type Discoverer = wire.Discoverer
 type FileUploader = wire.FileUploader
 type Descriptor = wire.Descriptor
 type Definition = wire.Definition
@@ -64,7 +63,6 @@ func (r *Registry) catalog(ctx context.Context) (map[model.Provider]Definition, 
 				}
 			}
 			d.FileUpload = d.FileUpload || n.Capability.FileUpload
-			d.Discovery = d.Discovery || n.Capability.Discovery
 		}
 		result[n.Provider] = d
 	}
@@ -86,7 +84,6 @@ func NewRegistry(defs ...Definition) *Registry {
 		if exists || d.Driver == nil || d.ID == "" || len(d.Kinds) == 0 || d.ValidateConfig == nil || (d.Target != Host && d.Target != Slots) {
 			panic(fmt.Sprintf("invalid provider definition: %s", d.ID))
 		}
-		_, d.Discovery = d.Driver.(Discoverer)
 		_, d.FileUpload = d.Driver.(FileUploader)
 		r.entries[d.ID] = d
 	}

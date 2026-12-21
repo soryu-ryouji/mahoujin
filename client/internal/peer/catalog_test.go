@@ -3,6 +3,7 @@ package peer
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -22,6 +23,15 @@ func pinnedZip(t *testing.T, name string) ([]byte, bundle.File) {
 	t.Helper()
 	var data bytes.Buffer
 	zw := zip.NewWriter(&data)
+	if name == "ComfyUI_windows_portable/ComfyUI/main.py" {
+		w, err := zw.Create("ComfyUI_windows_portable/python_embeded/python.exe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("mock")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w, err := zw.Create(name)
 	if err != nil {
 		t.Fatal(err)
@@ -36,15 +46,17 @@ func pinnedZip(t *testing.T, name string) ([]byte, bundle.File) {
 }
 func TestFirstInstallAndCacheFallback(t *testing.T) {
 	t.Setenv("TEST_SYNC", strings.Repeat("k", 32))
-	data, file := pinnedZip(t, "ComfyUI/main.py")
+	data, file := pinnedZip(t, "ComfyUI_windows_portable/ComfyUI/main.py")
 	makeClient := func(id string) *Manager {
-		return manager(t, id, resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Sync: &resource.Sync{Root: filepath.Join(t.TempDir(), "empty"), KeyEnv: "TEST_SYNC", AcceptServer: true, ShareCache: true, AcceptFrom: []string{"first"}, RuntimeSHA256: file.SHA256}})
+		return manager(t, id, resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Start: &resource.Start{}, Sync: &resource.Sync{Root: filepath.Join(t.TempDir(), "empty"), KeyEnv: "TEST_SYNC", TrustedCode: true, ShareCache: true, AcceptFrom: []string{"first"}, RuntimeSHA256: file.SHA256, Bootstrap: &bundle.Bootstrap{Profile: bundle.Profile{ID: "gpu", Portable: file.Path}}}})
 	}
 	first := makeClient("first")
 	pack := bundle.Manifest{Name: "runtime", Version: "v1", Files: []bundle.File{file}}
 	pack.Revision = pack.ID()
 	pack.Signature = first.mac("manifest-v1", bundle.Server, pack.Revision)
-	if first.trusted("first", pack) {
+	peerPack := pack
+	peerPack.Signature = first.mac("manifest-v1", "first", peerPack.Revision)
+	if first.trusted(peerPack) {
 		t.Fatal("accepted executable from peer catalog")
 	}
 	var centralHits, peerHits atomic.Int32
@@ -71,8 +83,15 @@ func TestFirstInstallAndCacheFallback(t *testing.T) {
 	defer mirror.Close()
 	deploy := func(m *Manager, peer bool) {
 		t.Helper()
-		m.ConfigureServer(server.URL, nil)
-		pull := &bundle.Pull{ID: "plan", Source: bundle.Server, Resource: "gpu", Token: "ticket", Manifests: []bundle.Manifest{pack}}
+		started := 0
+		m.ConfigureServer(server.URL, func(context.Context) error {
+			started++
+			return m.checkPortable(file)
+		})
+		if !m.WaitForDeployment() || started != 0 {
+			t.Fatal("runtime started without assignment")
+		}
+		pull := &bundle.Pull{ID: "plan", Resource: "gpu", Token: "ticket", Manifests: []bundle.Manifest{pack}}
 		if peer {
 			pull.Mirror = "first"
 			pull.Endpoint = mirror.URL
@@ -86,7 +105,10 @@ func TestFirstInstallAndCacheFallback(t *testing.T) {
 		if m.Advance(t.Context(), &bundle.Control{Pull: pull, Activate: pull.ID}, "host", "token") == nil {
 			t.Fatal(m.Status())
 		}
-		got, err := os.ReadFile(filepath.Join(m.cfg.Root, "runtimes/test/ComfyUI/main.py"))
+		if started != 1 || m.WaitForDeployment() {
+			t.Fatal("runtime must start exactly once after archive verification")
+		}
+		got, err := os.ReadFile(filepath.Join(m.cfg.Root, "runtimes/test/ComfyUI_windows_portable/ComfyUI/main.py"))
 		if err != nil || string(got) != "mock" {
 			t.Fatal(err)
 		}
@@ -107,7 +129,7 @@ func TestRejectUnpinnedOrUnsafeRuntime(t *testing.T) {
 	for _, name := range []string{"../outside", "C:/bad", "/absolute", "safe/bin"} {
 		data, f := pinnedZip(t, name)
 		root := t.TempDir()
-		m := manager(t, "new", resource.Resource{ID: "gpu", Enabled: true, Sync: &resource.Sync{Root: root, KeyEnv: "TEST_SYNC", AcceptServer: true, RuntimeSHA256: f.SHA256}})
+		m := manager(t, "new", resource.Resource{ID: "gpu", Enabled: true, Sync: &resource.Sync{Root: root, KeyEnv: "TEST_SYNC", TrustedCode: true, RuntimeSHA256: f.SHA256}})
 		if err := m.ensureDir("runtimes"); err != nil {
 			t.Fatal(err)
 		}

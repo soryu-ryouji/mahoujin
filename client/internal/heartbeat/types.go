@@ -2,7 +2,6 @@ package heartbeat
 
 import (
 	"mahoujin/contracts/bundle"
-	"mahoujin/contracts/model"
 	"mahoujin/contracts/release"
 )
 
@@ -25,12 +24,13 @@ type SystemMetrics struct {
 }
 
 type Payload struct {
-	Sync      *bundle.Inventory      `json:"sync,omitempty"`
-	Software  *release.Status        `json:"software,omitempty"`
-	ClientID  string                 `json:"clientId"`
-	HostID    string                 `json:"hostId"`
-	WorkerURL string                 `json:"workerUrl,omitempty"`
-	System    *SystemMetrics         `json:"system,omitempty"`
-	GPUs      []GPUMetrics           `json:"gpus"`
-	Resources []model.ClientResource `json:"resources,omitempty"`
+	Hello     string            `json:"hello,omitempty"`
+	Sync      *bundle.Inventory `json:"sync,omitempty"`
+	Software  *release.Status   `json:"software,omitempty"`
+	ClientID  string            `json:"clientId"`
+	HostID    string            `json:"hostId"`
+	WorkerURL string            `json:"workerUrl,omitempty"`
+	System    *SystemMetrics    `json:"system,omitempty"`
+	GPUs      []GPUMetrics      `json:"gpus"`
+	Proof     string            `json:"proof,omitempty"`
 }

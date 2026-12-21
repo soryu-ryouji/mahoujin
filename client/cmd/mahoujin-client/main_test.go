@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseClientConfig(t *testing.T) {
+	t.Setenv("MAHOUJIN_SYNC_KEY", "")
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "environment-secret")
 	config, err := parseClientConfig([]string{"--server", "http://127.0.0.1:9060", "--client-id", "client-a", "--host-id", "host-a", "--once"})
 	if err != nil {
@@ -32,9 +33,7 @@ func TestParseClientConfig(t *testing.T) {
 func TestParseClientConfigFile(t *testing.T) {
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
 	path := filepath.Join(t.TempDir(), "client.toml")
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "image.json"), []byte(`{"name":"test","provider":"comfyui","kind":"image","description":"test","config":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("s", 32))
 	content := `server_url = "http://127.0.0.1:9060"
 client_id = "client-a"
 host_id = "host-a"
@@ -43,31 +42,8 @@ listen = "0.0.0.0:9100"
 advertise_url = "http://192.168.1.11:9100/"
 interval = "3s"
 
-[[resources]]
-id = "comfyui"
-name = "ComfyUI"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8188/"
-pipeline_files = ["image.json"]
-
-[[resources]]
-id = "comfyui-auto"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8189"
-
-[[resources]]
-id = "comfyui-both"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8190"
-pipeline_files = ["image.json"]
-auto_pipelines = true
-
-[[resources]]
-id = "disabled"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8191"
-pipeline_files = []
-enabled = false
+[agent]
+root = 'data'
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -82,22 +58,8 @@ enabled = false
 	if config.AdvertiseURL != "http://192.168.1.11:9100" || config.Listen != "0.0.0.0:9100" {
 		t.Fatalf("agent address = %#v", config)
 	}
-	if len(config.Resources) != 4 {
-		t.Fatalf("resources = %#v", config.Resources)
-	}
-	if config.Resources[0].ID != "comfyui" || config.Resources[0].BaseURL != "http://127.0.0.1:8188" ||
-		!config.Resources[0].Enabled || config.Resources[0].AutoPipelines {
-		t.Fatalf("manual resource defaults = %#v", config.Resources[0])
-	}
-	if config.Resources[1].ID != "comfyui-auto" || !config.Resources[1].AutoPipelines ||
-		len(config.Resources[1].Definitions) != 0 {
-		t.Fatalf("omitted pipelines must opt into auto discovery: %#v", config.Resources[1])
-	}
-	if !config.Resources[2].AutoPipelines || len(config.Resources[2].Definitions) != 1 {
-		t.Fatalf("explicit autoPipelines must win over the manual default: %#v", config.Resources[2])
-	}
-	if config.Resources[3].Name != "disabled" || config.Resources[3].Enabled || config.Resources[3].AutoPipelines {
-		t.Fatalf("explicit empty pipelines must disable auto discovery: %#v", config.Resources[3])
+	if len(config.Resources) != 0 || config.Agent == nil || config.Agent.Root != filepath.Join(filepath.Dir(path), "data") {
+		t.Fatal("agent must wait for the Server profile")
 	}
 
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "environment-secret")
@@ -113,45 +75,9 @@ enabled = false
 
 func TestParseClientConfigRejectsInvalidInput(t *testing.T) {
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "secret")
-	invalidResource := filepath.Join(t.TempDir(), "invalid.toml")
-	if err := os.WriteFile(invalidResource, []byte(`server_url = "http://127.0.0.1:9060"
-
-[[resources]]
-id = "comfyui"
-provider = "comfyui"
-base_url = "file:///tmp/socket"
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	duplicateResource := filepath.Join(t.TempDir(), "duplicate.toml")
-	if err := os.WriteFile(duplicateResource, []byte(`server_url = "http://127.0.0.1:9060"
-
-[[resources]]
-id = "a"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8188"
-
-[[resources]]
-id = "a"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8189"
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	unknownField := filepath.Join(t.TempDir(), "unknown.toml")
 	if err := os.WriteFile(unknownField, []byte(`server_url = "http://127.0.0.1:9060"
 unknown = 1
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	unknownResourceField := filepath.Join(t.TempDir(), "unknown-resource.toml")
-	if err := os.WriteFile(unknownResourceField, []byte(`server_url = "http://127.0.0.1:9060"
-
-[[resources]]
-id = "comfyui"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8188"
-typo = true
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -159,29 +85,17 @@ typo = true
 	if err := os.WriteFile(advertiseWithPath, []byte(`server_url = "http://127.0.0.1:9060"
 token = "secret"
 advertise_url = "http://127.0.0.1:9100/mahoujin"
-
-[[resources]]
-id = "comfyui"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8188"
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	legacyJSON := filepath.Join(t.TempDir(), "legacy.json")
-	if err := os.WriteFile(legacyJSON, []byte(`{"serverUrl":"http://127.0.0.1:9060"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("s", 32))
 	tests := []struct {
 		name      string
 		arguments []string
 	}{
 		{name: "missing explicit config", arguments: []string{"--config", filepath.Join(t.TempDir(), "absent.toml")}},
-		{name: "invalid resource url", arguments: []string{"--config", invalidResource}},
-		{name: "duplicate resource", arguments: []string{"--config", duplicateResource}},
 		{name: "unknown config field", arguments: []string{"--config", unknownField}},
-		{name: "unknown resource field", arguments: []string{"--config", unknownResourceField}},
 		{name: "advertise url with path", arguments: []string{"--config", advertiseWithPath}},
-		{name: "legacy json config", arguments: []string{"--config", legacyJSON}},
 		{name: "missing server", arguments: []string{"--token", "secret"}},
 		{name: "invalid listen", arguments: []string{"--server", "http://127.0.0.1:9060", "--listen", "not-a-port"}},
 		{name: "interval too short", arguments: []string{"--server", "http://127.0.0.1:9060", "--interval", "500ms"}},
@@ -191,9 +105,6 @@ base_url = "http://127.0.0.1:8188"
 			_, err := parseClientConfig(test.arguments)
 			if err == nil {
 				t.Fatal("parseClientConfig() expected an error")
-			}
-			if test.name == "legacy json config" && !strings.Contains(err.Error(), "TOML") {
-				t.Fatalf("legacy JSON error should mention TOML: %v", err)
 			}
 		})
 	}
@@ -238,12 +149,7 @@ func TestExampleTOMLParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resources, err := file.NormalizeResources()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resources) != 1 || resources[0].ID != "comfyui-main" || !resources[0].AutoPipelines ||
-		len(resources[0].Definitions) != 0 {
-		t.Fatalf("example resources = %#v", resources)
+	if file.Agent != nil {
+		t.Fatal("template should not require a local workload policy")
 	}
 }

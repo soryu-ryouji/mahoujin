@@ -17,6 +17,7 @@ import (
 // HeartbeatResult is the server acknowledgement. Warnings explain resources the
 // server accepted but cannot schedule yet, such as conflicting pipeline definitions.
 type HeartbeatResult struct {
+	Bootstrap    *bundle.Bootstrap `json:"bootstrap,omitempty"`
 	Sync         *bundle.Control   `json:"sync,omitempty"`
 	Update       *release.Manifest `json:"update,omitempty"`
 	RestartReady bool              `json:"restartReady"`
@@ -29,7 +30,7 @@ func PostHeartbeat(ctx context.Context, client *http.Client, serverURL, token st
 	if err != nil {
 		return result, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/api/v1/client/heartbeat", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+bundle.HeartbeatPath, bytes.NewReader(body))
 	if err != nil {
 		return result, err
 	}
@@ -51,7 +52,7 @@ func PostHeartbeat(ctx context.Context, client *http.Client, serverURL, token st
 		}
 		return result, fmt.Errorf("Server HTTP %s", response.Status)
 	}
-	// Selected source manifests may exceed 1 MiB for large inventories.
+	// Selected catalog manifests may exceed 1 MiB for large inventories.
 	// The response never contains model or workflow bytes.
 	limit := int64(1 << 20)
 	if payload.Sync != nil {

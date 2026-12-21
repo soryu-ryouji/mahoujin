@@ -25,7 +25,7 @@ client_token = "替换为节点 token"
 # web_dir = "./web"
 
 # 可选：Server 从 GitHub / Hugging Face / PyPI 缓存并分发 ComfyUI、插件、wheel 和模型。
-# 复制 client/examples/comfyui/ 到本配置旁的 comfyui/，先删掉不需要的资源包。
+# 复制 server/examples/comfyui/ 到本配置旁的 comfyui/，先删掉不需要的资源包。
 # catalog_file = "comfyui/server-catalog.toml"
 
-# GPU 和云端服务均由 mahoujin-client.toml 的 [[resources]] 声明。
+# 未配置 catalog_file 时仅接收监控。资源和管线只由 Server 目录下发。

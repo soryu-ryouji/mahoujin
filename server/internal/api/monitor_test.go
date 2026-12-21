@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"mahoujin/client/provider/comfyui"
+	"mahoujin/contracts/bundle"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
 
-func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
+func TestSignedBootstrapRetiresResourceButMonitorProbeCannot(t *testing.T) {
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +29,12 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(contractExample)
+	var h model.ClientHeartbeat
+	if err := json.Unmarshal(contractExample, &h); err != nil {
+		t.Fatal(err)
+	}
+	application.SetCatalog(testCatalog(t, h.Sync.Resource, testDefinition(t, `{"name":"test","provider":"comfyui","kind":"image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}`)))
+	body := testReport(t, assignedAgent(t, application, h, 1))
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", body, ""), http.StatusUnauthorized)
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", body, "admin-secret"), http.StatusUnauthorized)
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", body, "client-secret"), http.StatusOK)
@@ -90,10 +96,13 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 		t.Fatalf("client view = %#v", client)
 	}
 
-	// A client that reports no resources removes every resource it used to own.
-	empty := map[string]any{"clientId": "client-a", "hostId": "host-a", "workerUrl": "http://192.168.1.11:9100", "gpus": []any{}}
-	encoded, _ := json.Marshal(empty)
-	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", string(encoded), "client-secret"), http.StatusOK)
+	// A metrics-only probe has no authority to change the worker binding.
+	assertStatus(t, performRequest(application, http.MethodPost, bundle.HeartbeatPath, `{"clientId":"client-a","hostId":"host-a"}`, "client-secret"), http.StatusConflict)
+	if n, err := storage.GetNode(t.Context(), node.ID); err != nil || !n.Enabled {
+		t.Fatal(n, err)
+	}
+	h.Sync = nil
+	assertStatus(t, performRequest(application, http.MethodPost, bundle.HeartbeatPath, testReport(t, h), "client-secret"), http.StatusOK)
 	response = performRequest(application, http.MethodGet, "/api/v1/nodes", "", "admin-secret")
 	var remaining struct {
 		Items []model.Node `json:"items"`
@@ -180,8 +189,22 @@ func TestClientsAreKeyedByClientIDAndReportPipelineCounts(t *testing.T) {
 	defer storage.Close()
 	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(comfyui.NewClient())), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
-	first := `{"clientId":"client-a","hostId":"host-shared","workerUrl":"http://127.0.0.1:9100","gpus":[{"index":0,"name":"GPU 0","utilization":10,"memoryTotal":100,"memoryUsed":10,"memoryFree":90,"temperature":40}],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","publications":[{"name":"image","digest":"166359823895783c010ff09701f9155893108808060ce019f8fbc638cc65b0ee","definition":{"name":"image","kind":"image","provider":"comfyui","description":"Test image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}}],"enabled":true}]}`
-	second := `{"clientId":"client-b","hostId":"host-shared","workerUrl":"http://127.0.0.1:9101","gpus":[{"index":0,"name":"GPU 0","utilization":20,"memoryTotal":100,"memoryUsed":20,"memoryFree":80,"temperature":41}],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","publications":[{"name":"image","digest":"166359823895783c010ff09701f9155893108808060ce019f8fbc638cc65b0ee","definition":{"name":"image","kind":"image","provider":"comfyui","description":"Test image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}},{"name":"audio","digest":"17f4fbb1f8d374a51dd155f2dc407a071f5dd3d09b7a10aed8904a5bc21bc81d","definition":{"name":"audio","kind":"audio","provider":"comfyui","description":"Test audio","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}}],"enabled":true},{"id":"secondary","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","enabled":false}]}`
+	application.SetCatalog(testCatalog(t, "comfyui",
+		testDefinition(t, `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}`),
+		testDefinition(t, `{"name":"audio","kind":"audio","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}`)))
+	report := func(id string, n int, usage float64) string {
+		var h model.ClientHeartbeat
+		raw, err := os.ReadFile("../../../contracts/client-heartbeat.v1.example.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+		h.ClientID, h.HostID, h.GPUs[0].Utilization = id, "host-shared", &usage
+		return testReport(t, assignedAgent(t, application, h, n))
+	}
+	first, second := report("client-a", 1, 10), report("client-b", 2, 20)
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", first, "client-secret"), http.StatusOK)
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", second, "client-secret"), http.StatusOK)
 
@@ -201,7 +224,7 @@ func TestClientsAreKeyedByClientIDAndReportPipelineCounts(t *testing.T) {
 	if client := byID["client-a"]; !client.Online || client.ResourceCount != 1 || client.PipelineCount != 1 || *client.GPUs[0].Utilization != 10 {
 		t.Fatalf("client-a = %#v", client)
 	}
-	if client := byID["client-b"]; !client.Online || client.ResourceCount != 2 || client.PipelineCount != 2 || *client.GPUs[0].Utilization != 20 {
+	if client := byID["client-b"]; !client.Online || client.ResourceCount != 1 || client.PipelineCount != 2 || *client.GPUs[0].Utilization != 20 {
 		t.Fatalf("client-b = %#v", client)
 	}
 	if monitor := application.monitor.snapshot("client-a", time.Now()); monitor == nil || *monitor.GPUs[0].Utilization != 10 {

@@ -43,7 +43,7 @@ useResourcePolling(pipelines.load)
         </div>
       </div>
       <ErrorState v-if="pipelines.error" :message="pipelines.error" @retry="pipelines.load" />
-      <LoadingState v-if="pipelines.loading && !pipelines.loaded" label="正在读取 Client 发布的管线…" />
+      <LoadingState v-if="pipelines.loading && !pipelines.loaded" label="正在读取中心管线目录…" />
       <div v-else-if="filtered.length" class="responsive-table-wrap">
         <table class="data-table responsive-table pipeline-table">
           <thead><tr><th>管线 / 使用说明</th><th>类型</th><th>执行资源</th><th>版本</th><th>更新时间</th><th class="align-right">详情</th></tr></thead>
@@ -63,7 +63,7 @@ useResourcePolling(pipelines.load)
         </table>
       </div>
       <EmptyState v-else-if="pipelines.items.length" title="没有匹配的管线" description="尝试调整搜索关键词或生成类型。" :icon="Search"><button class="button button--secondary button--small" @click="search = ''; kind = ''">清除筛选</button></EmptyState>
-      <EmptyState v-else-if="!pipelines.error" title="等待 Client 发布管线" description="在 Client 的资源配置中指定 pipeline_files，或启用 ComfyUI 自动发现。" :icon="Workflow" />
+      <EmptyState v-else-if="!pipelines.error" title="暂无已确认管线" description="请在 Server 目录中声明管线，再到「客户端」为在线 Agent 分配并等待验证。" :icon="Workflow" />
     </section>
 
     <AppModal :open="!!current" :title="current?.pipeline.name ?? '使用说明'" @close="selected = ''">
@@ -72,7 +72,7 @@ useResourcePolling(pipelines.load)
         <section class="detail-section"><h3>执行资源</h3><p>{{ current.detail || current.label }}</p></section>
         <section class="detail-section"><h3>输入参数</h3>
           <pre v-if="current.pipeline.inputSchema">{{ JSON.stringify(current.pipeline.inputSchema, null, 2) }}</pre>
-          <p v-else>Client 未声明输入约束</p>
+          <p v-else>此管线未声明输入约束</p>
         </section>
         <section class="detail-section"><h3>产物</h3><p>{{ current.pipeline.outputs?.map(o => o.mediaType).join('、') || '由执行后端决定' }}</p></section>
         <section class="detail-section"><h3>调用版本</h3><code>{{ current.pipeline.revision }}</code></section>

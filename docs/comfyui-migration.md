@@ -1,6 +1,6 @@
 # Mahoujin 架构整改计划：统一使用 ComfyUI 执行生成任务
 
-> 本文记录早期 YuE2 迁移工作。当前的资源声明与执行流程见 [v1 执行协议](../contracts/README.md)和[管线文档](../contracts/pipelines.md)。
+> 本文记录早期 YuE2 迁移工作。下文的历史接入步骤已停用。当前流程见 [Server 资源目录](server-catalog.md)和[执行协议](../contracts/README.md)。
 
 
 **状态：E 代码已完成，只使用 ComfyUI 执行新任务。** 旧环境升级前请先执行第 5 节的存量核查。若还有未完成的 YuE2 任务，使用过渡版本 `1b36418` 处理，不能直接切换。本文基于提交 `8e344fb` 的代码审查；路径和命令均以仓库根目录为起点，验收结果见第 8 节。
@@ -44,7 +44,7 @@
 
 ## 3. B — 统一 ComfyUI 音频管线（P1）
 
-**整改前：** [自动发现](../server/internal/api/discovery.go) 调用 [PipelineKind](../client/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
+**整改前：** 当时的自动发现接口 调用 [PipelineKind](../client/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
 
 - [x] 先用同一份音频工作流分别测试手动创建、更新和自动发现。允许 `comfyui + audio`，保留合法类型、工作流配置、名称以及手动更新时 `provider` / `kind` 不可变的校验。此后 D 阶段已停止 YuE2 新单。
 - [x] 统一三条路径的类型规则。自动识别是推断，不要因为自定义输出节点不在内置名单里就拒绝手动指定的合法类型。保留已有 `3d > audio > image` 推断顺序。
@@ -122,7 +122,7 @@ JOIN jobs AS j ON j.id = b.job_id WHERE j.provider = 'yue2';
 ## 7. F — 后续独立改进（不作为下线前提）
 
 - [ ] **固定排队任务的工作流。** 当前 [创建任务](../server/internal/api/server.go) 只记录管线名等信息，[派单时](../server/internal/scheduler/scheduler.go) 再拿最新配置。先考虑在入队时保存不可变的工作流快照，后续再做版本去重。验收：A 入队后将工作流从 v1 改为 v2，重启后 A 仍执行 v1，新任务执行 v2。
-- [ ] **多机共享逻辑管线。** [自动发现同步](../server/internal/store/discovery.go) 目前按来源节点和路径区分，同名可能带哈希后缀。短期在兼容节点显式声明同一管线名；长期按工作流内容、输入契约和模型依赖确认兼容后再关联。验收：两台兼容主机可接同名任务，同名但不兼容的工作流不会被合并。
+- [ ] **多机共享逻辑管线。** 当时的自动发现同步 目前按来源节点和路径区分，同名可能带哈希后缀。短期在兼容节点显式声明同一管线名；长期按工作流内容、输入契约和模型依赖确认兼容后再关联。验收：两台兼容主机可接同名任务，同名但不兼容的工作流不会被合并。
 - [ ] **管理工作流资产。** 将可复用模板、样例输入、模型与节点依赖说明逐步整理到 `workflows/<kind>/<name>/`。先从 `tools/sfx/` 试点，迁移时同步更新脚本、文档和本文的验收路径。参数表单和新产物类型另行评估。
 
 ## 8. 回归命令与验收记录

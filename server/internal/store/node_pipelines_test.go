@@ -10,66 +10,42 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-func TestAutoPipelinesBecomeEffectiveAndClearWhenDisabled(t *testing.T) {
-	storage, err := Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
+func TestRestartRequiresConfirmedRoutes(t *testing.T) {
 	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	now := time.Now()
-	discoveredAt := now.Add(-time.Minute)
-	node := model.Node{
-		ID: NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
-		BaseURL: "http://127.0.0.1:8188", HostID: "host-a",
-		ClientID: "client-a", ResourceID: "comfyui", WorkerURL: "http://127.0.0.1:9100",
-		ManualPipelines: []string{"manual"}, DiscoveredPipelines: []string{"auto", "manual"},
-		AutoPipelines: true, LastDiscoveredAt: &discoveredAt, Enabled: true, Health: model.HealthOnline,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if err := storage.CreateNode(ctx, node); err != nil {
-		t.Fatal(err)
-	}
-	created, err := storage.GetNode(ctx, node.ID)
+	def := model.PipelineInput{Name: "image", Provider: "comfyui", Kind: "image", Description: "central", Config: []byte(`{"workflow":{}}`)}
+	pub, err := def.Publication()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(created.Pipelines, []string{"manual", "auto"}) ||
-		!slices.Equal(created.ManualPipelines, []string{"manual"}) ||
-		!slices.Equal(created.DiscoveredPipelines, []string{"auto", "manual"}) {
-		t.Fatalf("effective pipelines = %#v", created)
+	h := model.ClientHeartbeat{ClientID: "A", HostID: "host", WorkerURL: "http://localhost:9000", Resources: []model.ClientResource{{ID: "gpu", Provider: def.Provider, Capability: model.Capability{Target: "host"}, Enabled: true, Publications: []model.Publication{pub}}}}
+	nodes, _, err := db.ApplyHeartbeat(ctx, &h, now)
+	if err != nil || len(nodes) != 1 || !slices.Equal(nodes[0].Pipelines, []string{"image"}) {
+		t.Fatal(nodes, err)
 	}
-
-	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: "auto", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Config: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	job := model.Job{ID: "job-auto", IdempotencyKey: "job-auto", Pipeline: "auto",
-		Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Input: []byte(`{}`),
-		Status: model.JobQueued, MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}
-	if _, _, err := storage.CreateJob(ctx, job); err != nil {
-		t.Fatal(err)
-	}
-	if claimed, err := storage.ClaimJob(ctx, job.ID, created, "auto", now); err != nil || !claimed {
-		t.Fatalf("auto pipeline claim = %v, %v", claimed, err)
-	}
-	if err := storage.FinishJob(ctx, job.ID, model.JobSucceeded, ""); err != nil {
-		t.Fatal(err)
-	}
-
-	// A heartbeat that opts out of auto discovery keeps manual pipelines only.
-	heartbeat := model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", Resources: []model.ClientResource{{Capability: model.Capability{Target: "host", Kinds: []model.PipelineKind{"image"}}, Capacity: 1, Binding: "v1",
-		ID: "comfyui", Name: "PC A", Provider: model.ProviderComfyUI,
-		Pipelines: []string{"manual"}, AutoPipelines: false, Enabled: true,
-	}}}
-	if _, err := storage.SyncClientResources(ctx, heartbeat, "http://127.0.0.1:9100", now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := storage.GetNode(ctx, node.ID)
+	job, _, err := db.CreateJob(ctx, model.Job{ID: "job", IdempotencyKey: "job", Pipeline: def.Name, Provider: def.Provider, Kind: def.Kind, Status: model.JobQueued, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.AutoPipelines || !slices.Equal(updated.Pipelines, []string{"manual"}) ||
-		len(updated.DiscoveredPipelines) != 0 || updated.LastDiscoveredAt != nil {
-		t.Fatalf("opt-out did not clear discovered pipelines: %#v", updated)
+	if err = db.BlockHost(ctx, "host", "job", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.ResetAgentRoutes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	node, err := db.GetNode(ctx, nodes[0].ID)
+	if err != nil || node.Enabled || node.LastHeartbeatAt != nil || len(node.Pipelines) != 0 || !node.Blocked {
+		t.Fatal(node, err)
+	}
+	if _, err = db.GetPipeline(ctx, def.Name); err != ErrNotFound {
+		t.Fatal("stale pipeline available", err)
+	}
+	if snapshot, err := db.GetRevision(ctx, job.PipelineRevision); err != nil || snapshot.Name != def.Name {
+		t.Fatal("job lost its immutable snapshot", err)
 	}
 }

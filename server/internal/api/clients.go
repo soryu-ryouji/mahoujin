@@ -18,8 +18,7 @@ type clientAggregate struct {
 }
 
 // listClientViews builds the per-client view used by the console. Online
-// clients come from the heartbeat monitor, so a client that declares no
-// resources is still visible instead of disappearing from the resource list.
+// clients include unassigned agents and monitor-only processes.
 func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.ClientView, error) {
 	nodes, err := a.store.ListNodes(ctx)
 	if err != nil {
@@ -136,8 +135,8 @@ func clientResourceStatuses(group *clientAggregate, runningByNode map[string]mod
 		for _, node := range group.nodes {
 			status := model.ClientResourceStatus{
 				Capability: node.Capability, Capacity: node.Capacity, InUse: node.InUse, ID: node.ResourceID, Name: node.Name, Provider: node.Provider,
-				Pipelines: append([]string{}, node.Pipelines...), AutoPipelines: node.AutoPipelines,
-				Enabled: node.Enabled, Health: node.Health, Blocked: node.Blocked, StatusMessage: node.StatusMessage,
+				Pipelines: append([]string{}, node.Pipelines...),
+				Enabled:   node.Enabled, Health: node.Health, Blocked: node.Blocked, StatusMessage: node.StatusMessage,
 			}
 			if job, ok := runningByNode[node.ID]; ok {
 				status.Busy = true
@@ -154,8 +153,8 @@ func clientResourceStatuses(group *clientAggregate, runningByNode map[string]mod
 		for _, resource := range group.monitor.Resources {
 			resources = append(resources, model.ClientResourceStatus{
 				Capability: resource.Capability, Capacity: resource.Capacity, ID: resource.ID, Name: resource.Name, Provider: resource.Provider,
-				Pipelines: append([]string{}, resource.Pipelines...), AutoPipelines: resource.AutoPipelines,
-				Enabled: resource.Enabled, Health: health,
+				Pipelines: append([]string{}, resource.Pipelines...),
+				Enabled:   resource.Enabled, Health: health,
 			})
 			addPipelines(resource.Pipelines)
 		}

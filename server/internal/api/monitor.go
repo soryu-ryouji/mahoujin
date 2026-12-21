@@ -7,16 +7,15 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/release"
 	"mahoujin/server/internal/model"
-	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/store"
 )
 
@@ -25,11 +24,8 @@ const (
 	// monitorRetention keeps a disconnected client visible as offline for a
 	// while instead of making it vanish as soon as its heartbeat expires.
 	monitorRetention        = 5 * time.Minute
-	maxClientResources      = 32
 	maxPipelinesPerResource = 64
 )
-
-var providerPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 type clientMonitor struct {
 	mu      sync.RWMutex
@@ -159,12 +155,7 @@ func (a *API) authorizeClient(writer http.ResponseWriter, request *http.Request)
 	return true
 }
 
-func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Request) {
-	var heartbeat model.ClientHeartbeat
-	if err := decodeJSON(writer, request, &heartbeat); err != nil {
-		a.handleError(writer, err)
-		return
-	}
+func (a *API) applyHeartbeat(writer http.ResponseWriter, request *http.Request, heartbeat model.ClientHeartbeat, bootstrap *bundle.Bootstrap, reconfigure bool) {
 	heartbeat.ClientID = strings.TrimSpace(heartbeat.ClientID)
 	heartbeat.HostID = strings.TrimSpace(heartbeat.HostID)
 	if !namePattern.MatchString(heartbeat.ClientID) || !namePattern.MatchString(heartbeat.HostID) {
@@ -191,44 +182,9 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	if heartbeat.GPUs == nil {
 		heartbeat.GPUs = []model.GPUMetrics{}
 	}
-	if len(heartbeat.Resources) > maxClientResources {
-		a.handleError(writer, invalid("单个 client 上报的资源不能超过 %d 个", maxClientResources))
-		return
-	}
-	resources, err := normalizeClientResources(heartbeat.Resources)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	draining := false
-	if inv := heartbeat.Sync; inv != nil {
-		if !inv.Valid() || !slices.ContainsFunc(resources, func(r model.ClientResource) bool {
-			return r.ID == inv.Resource && r.Provider == "comfyui" && !r.AutoPipelines
-		}) {
-			a.handleError(writer, invalid("无效的同步资源或清单"))
-			return
-		}
-		// Check digests before ApplyHeartbeat strips the publications. A
-		// manifest must describe the exact local pipeline being published.
-		for _, r := range resources {
-			if r.ID != inv.Resource {
-				continue
-			}
-			published := make(map[string]string, len(r.Publications))
-			for _, p := range r.Publications {
-				published[p.Name] = p.Digest
-			}
-			for _, offer := range inv.Offers {
-				for _, p := range offer.Pipelines {
-					if published[p.Path] != p.SHA256 {
-						a.handleError(writer, invalid("资源包与已发布管线不匹配"))
-						return
-					}
-				}
-			}
-		}
-		draining = inv.Status != nil && inv.Status.State == "draining"
-	}
+	resources := heartbeat.Resources
+	inv := heartbeat.Sync
+	draining := inv != nil && inv.Status != nil && inv.Status.State == "draining"
 	var update *release.Manifest
 	paused := false
 	if software := heartbeat.Software; software != nil {
@@ -270,8 +226,8 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	ready := false
-	if paused || draining {
-		ready, err = a.store.CanRestartClient(request.Context(), heartbeat.ClientID)
+	if paused || draining || reconfigure {
+		ready, err = a.store.CanRestartClient(request.Context(), heartbeat.ClientID, heartbeat.HostID)
 		if err != nil {
 			a.handleError(writer, err)
 			return
@@ -286,74 +242,17 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		a.handleError(writer, err)
 		return
 	}
-	a.maybeAutoDiscover(nodes)
-	writeJSON(writer, http.StatusOK, map[string]any{
-		"sync":    control,
-		"monitor": monitor, "resources": nodes, "warnings": warnings, "update": update, "restartReady": paused && ready,
-	})
-}
-
-var bindingPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
-
-func normalizeClientResources(input []model.ClientResource) ([]model.ClientResource, error) {
-	resources := make([]model.ClientResource, 0, len(input))
-	seen := make(map[string]bool, len(input))
-	for _, resource := range input {
-		resource.ID = strings.TrimSpace(resource.ID)
-		resource.Name = strings.TrimSpace(resource.Name)
-		resource.Provider = model.Provider(strings.ToLower(strings.TrimSpace(string(resource.Provider))))
-		if !namePattern.MatchString(resource.ID) {
-			return nil, invalid("资源 id %q 需为 1-64 位字母、数字、点、下划线或连字符", resource.ID)
-		}
-		if seen[resource.ID] {
-			return nil, invalid("资源 id %s 重复", resource.ID)
-		}
-		seen[resource.ID] = true
-		if resource.Name == "" {
-			resource.Name = resource.ID
-		}
-		if len([]rune(resource.Name)) > 100 {
-			return nil, invalid("资源名称不能超过 100 个字符")
-		}
-		if !providerPattern.MatchString(string(resource.Provider)) {
-			return nil, invalid("资源 %s 的 provider 无效：%s", resource.ID, resource.Provider)
-		}
-		cap := resource.Capability
-		if !bindingPattern.MatchString(resource.Binding) || cap.ID != resource.Provider || strings.TrimSpace(cap.Label) == "" || len(cap.Label) > 100 ||
-			len(cap.Kinds) == 0 || len(cap.Kinds) > 32 || cap.Discovery != resource.AutoPipelines ||
-			(cap.Target != provider.Host && cap.Target != provider.Slots) || resource.Capacity < 1 || resource.Capacity > 128 || (cap.Target == provider.Host && resource.Capacity != 1) {
-			return nil, invalid("资源 %s 的能力声明、绑定或并发数无效", resource.ID)
-		}
-		for i, k := range cap.Kinds {
-			if !namePattern.MatchString(string(k)) || slices.Contains(cap.Kinds[:i], k) {
-				return nil, invalid("资源 %s 的类型声明无效", resource.ID)
-			}
-		}
-		if len(resource.Publications) > maxPipelinesPerResource {
-			return nil, invalid("资源 %s 关联的管线不能超过 %d 个", resource.ID, maxPipelinesPerResource)
-		}
-		seenPipelines := map[string]bool{}
-		for _, pub := range resource.Publications {
-			if !namePattern.MatchString(pub.Name) || seenPipelines[pub.Name] || !bindingPattern.MatchString(pub.Digest) {
-				return nil, invalid("资源 %s 发布的管线 %s 名称重复、无效或摘要无效", resource.ID, pub.Name)
-			}
-			seenPipelines[pub.Name] = true
-			if p := pub.Definition; p != nil {
-				if p.Name != pub.Name || p.Provider != resource.Provider || !slices.Contains(cap.Kinds, p.Kind) {
-					return nil, invalid("管线 %s 与资源 %s 的名称、后端或类型不匹配", pub.Name, resource.ID)
-				}
-				expected, err := p.Publication()
-				if err != nil {
-					return nil, invalid("管线 %s: %v", pub.Name, err)
-				}
-				if expected.Digest != pub.Digest {
-					return nil, invalid("管线 %s 的发布摘要不匹配", pub.Name)
-				}
-			}
-		}
-		resources = append(resources, resource)
+	if reconfigure && a.catalog != nil {
+		control = &bundle.Control{Reconfigure: ready && !paused}
 	}
-	return resources, nil
+	if control != nil && a.catalog != nil && heartbeat.Hello != "" {
+		a.catalog.SignControl(control, heartbeat.ClientID, heartbeat.Hello)
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{
+		"bootstrap": bootstrap,
+		"sync":      control,
+		"monitor":   monitor, "resources": nodes, "warnings": warnings, "update": update, "restartReady": paused && ready,
+	})
 }
 
 func normalizeWorkerURL(value string) (string, error) {

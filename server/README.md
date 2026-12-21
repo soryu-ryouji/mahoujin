@@ -1,6 +1,6 @@
 # Mahoujin Server
 
-Go 实现的中心调度器。生成资源由各机器的 `mahoujin-client` 配置并上报，Server 负责调度、调用 Client、保存产物和分发已签名的 Client 更新。普通提交客户端只需 HTTP，不需要安装本项目组件。
+Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目录统一控制，`mahoujin-client` 只上报执行状态，Server 负责调度、调用 Client、保存产物和分发已签名的 Client 更新。普通提交客户端只需 HTTP，不需要安装本项目组件。
 
 ## 运行配置
 
@@ -56,7 +56,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-在 Server TOML 顶层配置 `catalog_file = 'comfyui/server-catalog.toml'`，按[中心目录与首次部署](../docs/server-catalog.md)填写 GitHub、Hugging Face、PyPI wheel 文件链接和相对安装路径。插件和 Python 依赖还需目标本机的 `plugin_pins` 授权。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仍可使用[独立直传](../docs/lan-deployment.md)。
+在 Server TOML 顶层配置 `catalog_file = 'comfyui/server-catalog.toml'`，按[中心目录与首次部署](../docs/server-catalog.md)填写 GitHub、Hugging Face、PyPI wheel 文件链接和相对安装路径。分发运行时、插件和 Python 依赖须设置目录的 `signing_key_file`，并在 Client 配置对应的 `server_public_key`。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
 
 ## Client 版本
 
@@ -64,36 +64,16 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 
 ## 资源模型
 
-节点（生成资源）不再由 server 手工注册：
-
-1. 每台机器的 `mahoujin-client` 在配置文件中声明 `resources`；ComfyUI 资源只需要 `id`、`provider` 和 `base_url`。
-2. client 每次心跳把完整资源列表连同 `workerUrl`、`autoPipelines` 上报给 server。
-3. server 用 `clientId + resourceId` 派生稳定节点 ID，节点 `baseUrl` 指向 Client 的固定执行接口。
-4. Client 通过 `publications` 发布本地管线文件。启用自动发现的资源首次上线及之后每 5 分钟同步工作流，也可调用 `POST /api/v1/nodes/{id}/discover` 请求 Client 立即扫描。
-5. 管线名称、说明和执行配置由 Client 提供。同名同内容共享，定义或说明冲突时保留已有版本并提示。心跳超过 15 秒未更新时对应资源停止接单，无在线资源的管线置灰。最后一个发布者主动撤回或改名时移除旧名，任务快照继续保留。
-6. 健康检查、workflow 发现、提交、轮询、取消、产物下载都由 Client 驱动完成。
-7. 资源从心跳中消失时立即移除；client 超过 30 秒无心跳时移除其全部资源。仍有运行中任务的资源先停用并标记离线，任务结束后清理。
-8. Server 按 `clientId` 在内存中保留最近一次心跳快照。Web 的“客户端”页据此展示在线数、每个客户端的资源/管线数量和 GPU 占用；心跳过期后标记离线，停止超过 5 分钟的记录自动移除。没有声明资源的 client 也会显示。
+1. Client 通过 `POST /api/v1/client/heartbeat` 主动握手，获取签名执行配置。目录只配置资源和依赖，机器通过心跳动态接入。
+2. 管理员为在线 `clientId` 分配 Bundle。默认追加，精确替换需 `replace: true`。Server 在 SQLite 中同时保存完整计划和上次成功分配的清单锁，失败和取消不会提交新锁。
+3. 只有安装回执与中心分配完全一致时才按当前策略派单。Server 启动时清理临时路由，等待重新确认。分配、任务和不可变快照保留。节点 ID 由 `clientId + resourceId` 派生。
+4. Agent 负责检查本机环境、提交、轮询、取消和产物下载。心跳超过 15 秒时停止派单，超过 30 秒清理空闲节点；在途任务保留恢复路由。在线管理视图保留近期心跳。
 
 ## 首次配置
 
-### 管线契约与远端资源池
+### 1. 在 Server 声明管线
 
-见[接入协议](../contracts/pipelines.md)。支持后端发现、输入校验、任务版本快照、共享模板和 Client 上报的 `http-job` 资源。下文的工作流与 GPU 互斥规则针对 ComfyUI。
-
-### 1. 在 Client 发布管线
-
-在执行机的 TOML 同目录放置 [comfyui-txt2img.pipeline.json](examples/comfyui-txt2img.pipeline.json)，调整工作流和 `description` 后在资源中配置文件路径。
-
-```toml
-[[resources]]
-id = "comfyui-main"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8188"
-pipeline_files = ["comfyui-txt2img.pipeline.json"]
-```
-
-也可省略 `pipeline_files`，由 Client 自动发现本地 API Format 工作流。两种方式同时使用时显式开启 `auto_pipelines = true`。文件发布的更改在重启 Client 后生效，详见 [Client 配置](../client/README.md)。
+将正式 JSON 和 `server-catalog.toml` 放到中心，配置 `catalog_file`，在两端设置 `MAHOUJIN_SYNC_KEY`。参考[执行策略和分配](../docs/server-catalog.md)。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
 
 ### 2. 读取目录
 
@@ -110,39 +90,17 @@ curl.exe 'http://127.0.0.1:8080/api/v1/clients' -H 'Authorization: Bearer 你的
 curl.exe 'http://127.0.0.1:8080/api/v1/nodes' -H 'Authorization: Bearer 你的token'
 ```
 
-Web 控制台的“客户端”页按 `clientId` 显示在线数、资源数、管线数和 GPU 利用率/显存占用；即使一个资源都没声明，只要心跳正常也会出现在这里。`GET /api/v1/clients` 返回同样的数据。
+Web 控制台的“客户端”页按 `clientId` 显示在线状态、已分配资源、管线、部署进度和 GPU 指标。仅上报监控的 Client 也会显示。`GET /api/v1/clients` 返回同样的数据。
 
-client 启动后资源最多一个探测周期（10 秒）内变为 `online`。`workerUrl` 是 Client 的执行地址，上游私有地址留在 Client；`lastHeartbeatAt` 用于判断上报是否新鲜。停止 client 后资源会自动消失，无需手工删除。
+管线启用后等待下一个探测周期确认 `online`。`workerUrl` 是 Client 的执行地址，上游私有地址留在 Client；`lastHeartbeatAt` 用于判断上报是否新鲜。停止 client 后资源会自动消失，无需手工删除。
 
-`GET /api/v1/nodes` 中与自动发现相关的字段：
+### 4. 验证分配
 
-- `autoPipelines`：该资源是否启用 ComfyUI workflow 自动发现。
-- `pipelines`：当前可调度的并集（文件发布 + 自动发现）。
-- `manualPipelines`、`discoveredPipelines`：文件发布和自动发现的两部分。
-- `publicationConflicts` 列出因同名冲突而未被接受的管线。
-- `lastDiscoveryAttemptAt`、`lastDiscoveredAt`、`discoveryError`：最近一次发现尝试、最近一次成功和错误信息。
-
-### 4. 发现模型并同步 workflow（自动或手动）
-
-启用自动发现的 ComfyUI 资源会在首次心跳和之后每 5 分钟自动执行一次；也可以对单个资源手动触发：
-
-```powershell
-curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/discover' `
-  -H 'Authorization: Bearer 你的token'
-```
-
-ComfyUI 的发现操作Client 访问 `/object_info`，并读取 `workflows/` 中保存的 JSON workflow。响应包含：
-
-- `models`：按 `kind` 分类的模型名称，以及对应的 `nodeTypes`、`inputNames`，便于确定 checkpoint、LoRA、VAE 等参数值。
-- `workflows`：远端路径、格式、是否可执行、导入状态和对应的 Mahoujin 管线名称。
-- `imported`、`updated`、`existing`：本次新建、更新和未变化的管线数量。
-- `warnings` 包括同名内容冲突或个别文件无法读取等提示。
-
-只有 API Format 工作流可执行。UI Format 会标记为 `unsupported`，需要在 ComfyUI 中重新导出。Client 按工作流相对路径命名，根据文件名和模板参数生成说明。完整扫描确认源文件消失时撤回该资源的发布。
+`GET /api/v1/clients` 的 `deployment.assigned` 是上次已确认的完整锁，`sync.installed` 是本次实际库存。`GET /api/v1/nodes` 的 `pipelines` 是有效调度集合。Agent 检查 ComfyUI `/object_info` 只验证 Server 下发的节点和模型，不导入任何本地工作流。
 
 ### UI Format 转换预览
 
-Server 不会在发现阶段自动把 UI Format 变成可调度管线，避免对复杂 workflow 误转换。需要转换时使用预览工具：
+制作中心管线前，可以用预览工具将 UI Format 转换为 API Format。
 
 ```powershell
 cd server
@@ -155,7 +113,7 @@ go run ./cmd/workflow-convert `
 - 工具读取 ComfyUI 的 `/object_info` 过滤前端专用字段，支持新版 UI 的 `widgets_values_named`、`Reroute` 和 `PrimitiveNode`；旧版 UI 缺少 `widgets_values_named` 时会报错，请直接导出 API Format。
 - `mute`/`bypass` 节点会直接报错，不会生成可能错误的执行图。
 - `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
-- 转换结果确认无误后，保存到 ComfyUI 的 `user/default/workflows/`，下次发现会作为 API Format 自动导入。
+- 将确认好的 API Format 对象写入中心管线 JSON 的 `config.workflow`，在 `pipeline_files` 中引用该 JSON。
 
 ### 5. 提交任务
 
@@ -189,15 +147,14 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `GET /api/v1/clients` | 客户端列表：在线状态、资源/管线数量、GPU 占用、资源明细 |
 | `GET /api/v1/nodes` | 资源列表 |
 | `POST /api/v1/nodes/{id}/check` | 立即通过 Client 执行接口 健康检查并返回最新资源 |
-| `POST /api/v1/nodes/{id}/discover` | 立即通过 Client 执行接口 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `GET /api/v1/client/updates/{platform}/{sha256}` | 下载对应平台当前发布的 Client，仅接受 Client token |
 | `GET /api/v1/catalog` | 获取 Server 缓存的资源包、按管线摘要索引的用途说明 `pipelineDescriptions` 及未就绪原因 |
-| `POST /api/v1/deployments` | 部署所选资源包，`source = "@server"` 使用中心目录，进度见 `GET /api/v1/clients` |
+| `POST /api/v1/deployments` | 向在线 Client 追加或替换中心分配。`replace: true` 配合 `bundles: []` 清空分配 |
 | `POST /api/v1/deployments/{id}/cancel` | 取消尚未开始激活的资源包部署 |
-| `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
+| `POST /api/v1/client/heartbeat` | Client 握手、回报实际状态、领取签名配置及分配计划 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
-| `GET /api/v1/pipelines` | 全部 Client 发布的只读管线目录，含说明、版本、输入输出契约与资源状态 |
+| `GET /api/v1/pipelines` | 中心已确认的只读管线目录，含说明、版本、输入输出契约与资源状态 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
 | `GET /api/v1/jobs?status=queued&limit=100` | 查询任务，limit 为 1-500 |
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |
@@ -256,4 +213,4 @@ go test -race ./...
 
 Windows 下 `-race` 需要启用 CGO 并安装 C 编译器（例如 GCC/MinGW）；纯 Go SQLite 驱动本身不需要 CGO，正常构建和测试不受影响。
 
-测试包含同机串行、多机并行、重复恢复、提交不确定隔离、取消失败隔离、ComfyUI 协议、历史错误、模板大整数、API 幂等、心跳资源注册/移除、client 失联清理、自动发现管线关联与心跳触发，以及经 Client 执行接口 的任务全链路（含鉴权与产物回传）。
+测试包含同机串行、多机并行、重复恢复、提交不确定隔离、取消失败隔离、ComfyUI 协议、历史错误、模板大整数、API 幂等、签名心跳、Client 失联清理、中心分配和恢复，以及经 Client 执行接口的任务全链路（含鉴权与产物回传）。

@@ -40,16 +40,13 @@ func TestPublishedPipelineLifecycle(t *testing.T) {
 				h.Resources[0].Publications[0].Definition = nil
 			}
 		}
-		body, err := json.Marshal(h)
-		if err != nil {
-			t.Fatal(err)
+		if status == 409 {
+			if _, _, err := db.ApplyHeartbeat(ctx, &h, time.Now()); !errors.Is(err, store.ErrDefinitionRequired) {
+				t.Fatal(err)
+			}
+			return ""
 		}
-		resp := performRequest(app, "POST", "/api/v1/client/heartbeat", string(body), "worker")
-		assertStatus(t, resp, status)
-		if strings.Contains(resp.Body.String(), "private-model") {
-			t.Fatal("heartbeat echoed configuration")
-		}
-		return resp.Body.String()
+		return strings.Join(seedRoutes(t, db, h), ",")
 	}
 	get := func(name string) model.Pipeline {
 		t.Helper()

@@ -28,6 +28,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".mahoujin-deps"))
 )
 
 type pluginPlan struct {
+	python  string
 	name    string
 	archive bundle.File
 	wheels  []bundle.File
@@ -35,8 +36,8 @@ type pluginPlan struct {
 
 func (p pluginPlan) dest() string { return filepath.Join("custom_nodes", p.name) }
 
-// The whole plugin (including all wheels) is one local approval and one
-// installation. Detect conflicts before downloading potentially large models.
+// The whole plugin (including all wheels) is pinned in the signed profile.
+// Detect conflicts before downloading potentially large models.
 func (m *Manager) planPlugins(files map[string]bundle.File) ([]pluginPlan, error) {
 	var plans []pluginPlan
 	for _, f := range files {
@@ -57,12 +58,13 @@ func (m *Manager) planPlugins(files map[string]bundle.File) ([]pluginPlan, error
 				p.wheels = append(p.wheels, file)
 			}
 		}
-		if !m.cfg.AcceptServer || m.cfg.PluginPins[f.Path] != f.SHA256 {
-			return nil, problem("插件未获本机授权：" + name)
+		if !m.cfg.TrustedCode || m.cfg.PluginPins[f.Path] != f.SHA256 {
+			return nil, problem("插件未获签名授权：" + name)
 		}
 		if _, err := m.hasPlugin(name); err != nil {
 			return nil, err
 		}
+		p.python = m.cfg.PluginPython
 		plans = append(plans, p)
 	}
 	return plans, nil
@@ -203,7 +205,7 @@ func (m *Manager) installPlugins(ctx context.Context, plans []pluginPlan) error 
 // pip receives only a locally generated hash lock. Never consume upstream
 // requirements.txt, install.py, pip options, indexes or source distributions.
 func (m *Manager) installWheels(ctx context.Context, p pluginPlan, work, target string) error {
-	if !filepath.IsAbs(m.cfg.PluginPython) {
+	if !filepath.IsAbs(p.python) {
 		return problem("请在本机配置 plugin_python")
 	}
 	var lines []string
@@ -239,7 +241,7 @@ func (m *Manager) installWheels(ctx context.Context, p pluginPlan, work, target 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	// Avoid deep repo-<commit> paths during installation on Windows.
-	cmd := exec.CommandContext(ctx, m.cfg.PluginPython, "-I", "-B", "-m", "pip",
+	cmd := exec.CommandContext(ctx, p.python, "-I", "-B", "-m", "pip",
 		"--isolated", "--disable-pip-version-check", "--no-input", "--no-cache-dir",
 		"install", "--no-index", "--no-deps", "--only-binary=:all:", "--no-compile",
 		"--require-hashes", "--target", "deps", "-r", "wheels.lock")

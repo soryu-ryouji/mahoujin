@@ -113,9 +113,6 @@ func (c *Remote) rpc(ctx context.Context, n model.Node, op string, in Request) (
 		if op == "check" {
 			timeout = 8 * time.Second
 		}
-		if op == "discover" {
-			timeout = 90 * time.Second
-		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -126,17 +123,6 @@ func (c *Remote) rpc(ctx context.Context, n model.Node, op string, in Request) (
 func (c *Remote) Check(ctx context.Context, n model.Node) error {
 	_, err := c.rpc(ctx, n, "check", Request{})
 	return err
-}
-
-func (c *Remote) Discover(ctx context.Context, n model.Node) (model.NodeDiscovery, error) {
-	res, err := c.rpc(ctx, n, "discover", Request{})
-	if err != nil {
-		return model.NodeDiscovery{}, err
-	}
-	if res.Discovery == nil {
-		return model.NodeDiscovery{}, errors.New("Client 未返回发现结果")
-	}
-	return *res.Discovery, nil
 }
 
 func (c *Remote) Submit(ctx context.Context, n model.Node, p model.Pipeline, input []byte, id string) (string, error) {

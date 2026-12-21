@@ -116,7 +116,14 @@ useResourcePolling(clients.load)
       <span>所有客户端均离线，资源已停止派单；恢复心跳后会自动继续。</span>
     </section>
 
-    <section v-if="clients.catalog.offers.length || clients.catalog.pending?.length" class="panel" aria-label="中心缓存">
+    <section v-if="clients.catalog.profile || clients.catalog.offers.length || clients.catalog.pending?.length" class="panel" aria-label="中心缓存">
+      <div v-if="clients.catalog.profile" class="filter-bar">
+        <strong>Server 执行配置 · {{ clients.catalog.profile.name }}</strong>
+        <span class="tag">{{ clients.catalog.profile.provider }} :{{ clients.catalog.profile.port }}</span>
+        <span class="tag">{{ clients.catalog.profile.kinds.join(' / ') }}</span>
+        <span class="tag">{{ clients.catalog.signsCode ? '已启用代码签名' : '未配置代码签名' }}</span>
+        <span class="tag">{{ clients.catalog.profile.allowFileUpload ? '允许文件上传' : '禁止文件上传' }}</span>
+      </div>
       <div class="filter-bar">
         <strong>Server 资源缓存 · 已就绪 {{ clients.catalog.offers.length }}</strong>
         <span v-for="m in clients.catalog.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
@@ -165,7 +172,7 @@ useResourcePolling(clients.load)
           </div>
 
           <div class="client-card__body">
-            <ClientBundles v-if="client.sync || client.deployment" :client="client" :peers="clients.items" :catalog="clients.catalog" @refresh="clients.load(true)" />
+            <ClientBundles v-if="client.sync || client.deployment" :client="client" :catalog="clients.catalog" @refresh="clients.load(true)" />
             <section class="client-block">
               <div class="client-block__title">
                 <span><Cpu :size="13" />GPU 占用</span>
@@ -220,7 +227,7 @@ useResourcePolling(clients.load)
                   <UsageBar :value="systemMemoryPercent(client.system)" :title="`内存占用 ${percentLabel(systemMemoryPercent(client.system))}`" />
                 </div>
               </div>
-              <p v-else class="client-block__empty"><TriangleAlert :size="13" />该 client 未上报 CPU / 内存：可能是旧版客户端，或当前平台不支持采集。</p>
+              <p v-else class="client-block__empty"><TriangleAlert :size="13" />该 Client 暂无 CPU 和内存指标。</p>
             </section>
 
             <section class="client-block">
@@ -233,7 +240,7 @@ useResourcePolling(clients.load)
                   <div class="client-resource__head">
                     <div class="client-resource__identity">
                       <strong>{{ resource.name }}</strong>
-                      <span>{{ resource.capability.label || providerLabel(resource.provider) }} · <code>{{ resource.id }}</code> · {{ resource.capability.kinds.join(' / ') }}<template v-if="resource.capability.target === 'slots'"> · 槽位 {{ resource.inUse }}/{{ resource.capacity }}</template><template v-if="resource.autoPipelines"> · 自动发现</template></span>
+                      <span>{{ resource.capability.label || providerLabel(resource.provider) }} · <code>{{ resource.id }}</code> · {{ resource.capability.kinds.join(' / ') }}<template v-if="resource.capability.target === 'slots'"> · 槽位 {{ resource.inUse }}/{{ resource.capacity }}</template></span>
                     </div>
                     <StatusBadge v-if="client.online" :status="resourceStatus(resource)" :label="resourceStatusLabel(resource)" />
                     <StatusBadge v-else status="disabled" label="客户端离线" />
@@ -241,12 +248,11 @@ useResourcePolling(clients.load)
                   <div v-if="resource.pipelines.length" class="tag-list" :class="{ 'tag-list--muted': !client.online || !resourceAvailable(resource) }">
                     <span v-for="pipeline in resource.pipelines" :key="pipeline" class="tag">{{ pipeline }}</span>
                   </div>
-                  <p v-else-if="resource.autoPipelines" class="client-resource__none">等待自动发现管线</p>
-                  <p v-else class="client-resource__none">未声明管线</p>
+                  <p v-else class="client-resource__none">等待中心分配或验证</p>
                   <p v-if="resource.statusMessage" class="client-resource__message">{{ resource.statusMessage }}</p>
                 </div>
               </div>
-              <p v-else class="client-block__empty">该客户端没有声明资源，只上报心跳、GPU 与主机监控。</p>
+              <p v-else class="client-block__empty">正在监控，尚未同步执行配置。请检查中心目录与同步密钥。</p>
             </section>
           </div>
         </article>
@@ -262,7 +268,7 @@ useResourcePolling(clients.load)
       <EmptyState
         v-else-if="!clients.error"
         title="等待客户端连接"
-        description="在目标机器运行 mahoujin-client --config mahoujin-client.toml。配置里的 resources 声明资源与管线；只上报 GPU 的客户端也会显示在这里。"
+        description="在目标机器运行 mahoujin-client --config mahoujin-client.toml。执行配置由 Server 下发；只上报监控的客户端也会显示在这里。"
         :icon="MonitorSmartphone"
       />
     </section>

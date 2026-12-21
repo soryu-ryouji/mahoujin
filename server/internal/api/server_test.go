@@ -36,8 +36,7 @@ func TestAuthenticationPublicationAndIdempotentJobs(t *testing.T) {
 
 	nodeBody := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", Enabled: true, BaseURL: "http://localhost:8188", Definitions: []model.PipelineInput{testDefinition(t, `{"name":"character-image","kind":"image","provider":"comfyui","description":"test","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`)}})
 	application.SetClientToken("client-secret")
-	response = performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", nodeBody, "client-secret")
-	assertStatus(t, response, http.StatusOK)
+	reportWorker(t, application, nodeBody)
 	response = performRequest(application, http.MethodGet, "/api/v1/nodes", "", "secret")
 	var nodeList struct {
 		Items []model.Node `json:"items"`
@@ -101,7 +100,7 @@ func TestAuthenticationPublicationAndIdempotentJobs(t *testing.T) {
 	}
 }
 
-func TestInvalidClientPublicationsRejected(t *testing.T) {
+func TestWorkerRejectsInvalidDefinitions(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"voice","provider":"comfyui","kind":"audio","config":{}}`,
 		`{"name":"voice","provider":"comfyui","kind":"video","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}`,

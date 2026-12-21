@@ -14,11 +14,11 @@ import (
 	"mahoujin/contracts/bundle"
 )
 
-// A runtime is executable code, unlike model files. Only the locally pinned
+// A runtime is executable code, unlike model files. Only the Server-signed
 // archive can be unpacked, into a fresh version directory, never over an
 // existing installation. Never execute a script or command from a manifest.
 func (m *Manager) extractRuntime(ctx context.Context, item bundle.File) error {
-	if !m.cfg.AcceptServer || !bundle.RuntimePath(item.Path) || item.SHA256 != m.cfg.RuntimeSHA256 {
+	if !m.cfg.TrustedCode || !bundle.RuntimePath(item.Path) || item.SHA256 != m.cfg.RuntimeSHA256 {
 		return problem("未授权的 ComfyUI 运行时")
 	}
 	// --base-directory uses the data root even on a pristine machine.
@@ -61,6 +61,29 @@ func (m *Manager) extractRuntime(ctx context.Context, item bundle.File) error {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(m.cfg.Root, dest))
+}
+
+// Validate the fixed launcher paths even after a restart. A catalog cannot
+// select an arbitrary existing interpreter via a matching directory name.
+func (m *Manager) checkPortable(f bundle.File) error {
+	dir := filepath.FromSlash(strings.TrimSuffix(f.Path, filepath.Ext(f.Path)))
+	marker, err := m.open(filepath.Join(dir, ".mahoujin-runtime"))
+	if err != nil {
+		return problem("运行时缺少安装标记")
+	}
+	data, err := io.ReadAll(io.LimitReader(marker, 65))
+	marker.Close()
+	if err != nil || string(data) != f.SHA256 {
+		return problem("运行时安装标记与授权不匹配")
+	}
+	for _, name := range []string{"python_embeded/python.exe", "ComfyUI/main.py"} {
+		file, err := m.open(filepath.Join(dir, "ComfyUI_windows_portable", name))
+		if err != nil {
+			return problem("便携运行时缺少安全的 Python 或 ComfyUI 入口")
+		}
+		file.Close()
+	}
+	return nil
 }
 
 // Never rely on the file timestamp cache to authorize executable content.

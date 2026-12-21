@@ -118,6 +118,9 @@ func run(logger *slog.Logger, options commandOptions) error {
 		return fmt.Errorf("监听 %s 失败：%w", options.address, err)
 	}
 	defer listener.Close()
+	if err := database.ResetAgentRoutes(context.Background()); err != nil {
+		return fmt.Errorf("隔离旧资源路由: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if resources != nil {

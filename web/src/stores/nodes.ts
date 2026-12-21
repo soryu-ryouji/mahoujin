@@ -36,17 +36,11 @@ export const useNodesStore = defineStore('nodes', () => {
     return node
   }
 
-  async function discover(id: string) {
-    const result = await nodesApi.discover(id)
-    replace(result.node)
-    return result
-  }
-
   async function unblock(hostId: string) {
     const updatedNodes = await hostsApi.unblock(hostId)
     for (const node of updatedNodes) replace(node)
     return updatedNodes
   }
 
-  return { items, loading, error, loaded, hasItems, load, check, discover, unblock }
+  return { items, loading, error, loaded, hasItems, load, check, unblock }
 })

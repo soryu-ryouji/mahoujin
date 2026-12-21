@@ -25,6 +25,7 @@ import (
 func main() {
 	key := flag.String("key", "", "构建机私钥文件路径")
 	init := flag.Bool("init-key", false, "首次创建签名密钥并打印公钥")
+	catalog := flag.Bool("init-catalog-key", false, "创建独立的 Server 目录签名密钥并打印公钥")
 	version := flag.String("version", "", "发布版本，例如 1.0.1")
 	platform := flag.String("platform", runtime.GOOS+"-"+runtime.GOARCH, "目标平台")
 	out := flag.String("out", "", "Server 的 client-updates 目录或本地暂存目录")
@@ -34,8 +35,10 @@ func main() {
 		os.Exit(2)
 	}
 	var err error
-	if *init {
-		err = keygen(*key)
+	if *catalog {
+		err = keygen(*key, "server_public_key")
+	} else if *init {
+		err = keygen(*key, "update_public_key")
 	} else {
 		err = publish(*key, *version, *platform, *out)
 	}
@@ -45,7 +48,7 @@ func main() {
 	}
 }
 
-func keygen(path string) error {
+func keygen(path, field string) error {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
@@ -59,7 +62,7 @@ func keygen(path string) error {
 		err = e
 	}
 	if err == nil {
-		fmt.Printf("update_public_key = %q\n", base64.StdEncoding.EncodeToString(pub))
+		fmt.Printf("%s = %q\n", field, base64.StdEncoding.EncodeToString(pub))
 	}
 	return err
 }

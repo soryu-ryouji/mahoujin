@@ -14,7 +14,7 @@ import (
 
 func TestReplayAndRevisionAfterPipelineReplacement(t *testing.T) {
 	p := `{"name":"demo","kind":"audio","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"audio":"{{audio}}","text":"v1"}}}}}`
-	a := newAgentAPI(t, false, http.NotFound, testDefinition(t, p))
+	a := newAgentAPI(t, http.NotFound, testDefinition(t, p))
 	pipeline, err := a.store.GetPipeline(t.Context(), "demo")
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestReplayAndRevisionAfterPipelineReplacement(t *testing.T) {
 	}
 	first := post(body, "inline", 202)
 	updated := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: "http://localhost:8188", Enabled: true, Definitions: []model.PipelineInput{testDefinition(t, strings.Replace(p, "v1", "v2", 1))}})
-	assertStatus(t, performRequest(a, "POST", "/api/v1/client/heartbeat", updated, "client-secret"), 200)
+	reportWorker(t, a, updated)
 	if replay := post(body, "inline", 200); replay.ID != first.ID || string(replay.Input) != string(first.Input) {
 		t.Fatal("not a replay")
 	}
@@ -52,8 +52,8 @@ func TestReplayAndRevisionAfterPipelineReplacement(t *testing.T) {
 }
 
 func TestConcurrentInlineReplayCreatesOneFile(t *testing.T) {
-	const pipeline = `{"name":"ref","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"inputs":{"image":"{{image}}"}}}}}`
-	a := newAgentAPI(t, false, http.NotFound, testDefinition(t, pipeline))
+	const pipeline = `{"name":"ref","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"LoadImage","inputs":{"image":"{{image}}"}}}}}`
+	a := newAgentAPI(t, http.NotFound, testDefinition(t, pipeline))
 	const body = `{"pipeline":"ref","input":{"image":"data:image/png;base64,AA=="}}`
 	results := make(chan int, 12)
 	for range 12 {

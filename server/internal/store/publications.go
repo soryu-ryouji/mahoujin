@@ -5,20 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"mahoujin/server/internal/model"
 )
 
-var ErrDefinitionRequired = errors.New("请重新上报完整管线定义")
+var ErrDefinitionRequired = errors.New("中心目录缺少管线定义")
 
 type publisherKey struct{ resource, name string }
 
-// Only explicit heartbeat declarations can withdraw a publication. Never
-// infer withdrawals from the ephemeral nodes table or a failed request.
+// Only the Server projection of an acknowledged assignment creates routes.
 func syncPublications(ctx context.Context, tx *sql.Tx, beat *model.ClientHeartbeat, now time.Time, warnings *[]string) error {
-	rows, err := tx.QueryContext(ctx, "SELECT resource_id,name,digest,discovered FROM pipeline_publishers WHERE client_id=?", beat.ClientID)
+	rows, err := tx.QueryContext(ctx, "SELECT resource_id,name,digest FROM pipeline_routes WHERE client_id=?", beat.ClientID)
 	if err != nil {
 		return err
 	}
@@ -27,17 +25,8 @@ func syncPublications(ctx context.Context, tx *sql.Tx, beat *model.ClientHeartbe
 	for rows.Next() {
 		var key publisherKey
 		var digest string
-		var discovered bool
-		if err := rows.Scan(&key.resource, &key.name, &digest, &discovered); err != nil {
+		if err := rows.Scan(&key.resource, &key.name, &digest); err != nil {
 			return err
-		}
-		if discovered && slices.ContainsFunc(beat.Resources, func(r model.ClientResource) bool {
-			return r.ID == key.resource && r.AutoPipelines && !slices.ContainsFunc(r.Publications, func(p model.Publication) bool { return p.Name == key.name })
-		}) {
-			continue
-		}
-		if discovered {
-			digest = ""
 		}
 		previous[key] = digest
 	}
@@ -63,7 +52,7 @@ func syncPublications(ctx context.Context, tx *sql.Tx, beat *model.ClientHeartbe
 				if pub.Definition == nil {
 					return ErrDefinitionRequired
 				}
-				status, err := publish(ctx, tx, beat.ClientID, r.ID, pub, false, now)
+				status, err := publish(ctx, tx, beat.ClientID, r.ID, pub, now)
 				if err != nil {
 					return err
 				}
@@ -86,30 +75,28 @@ func syncPublications(ctx context.Context, tx *sql.Tx, beat *model.ClientHeartbe
 
 func withdraw(ctx context.Context, tx *sql.Tx, client string, previous map[publisherKey]string) error {
 	for key := range previous {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM pipeline_publishers WHERE client_id=? AND resource_id=? AND name=?",
+		if _, err := tx.ExecContext(ctx, "DELETE FROM pipeline_routes WHERE client_id=? AND resource_id=? AND name=?",
 			client, key.resource, key.name); err != nil {
 			return err
 		}
 		// Jobs reference immutable pipeline_revisions, not this catalog row.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pipelines WHERE name=?
-AND NOT EXISTS (SELECT 1 FROM pipeline_publishers WHERE name=pipelines.name)`, key.name); err != nil {
+AND NOT EXISTS (SELECT 1 FROM pipeline_routes WHERE name=pipelines.name)`, key.name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func publish(ctx context.Context, tx *sql.Tx, client, resource string, pub model.Publication, discovered bool, now time.Time) (string, error) {
+func publish(ctx context.Context, tx *sql.Tx, client, resource string, pub model.Publication, now time.Time) (string, error) {
 	p, digest := pub.Definition, pub.Digest
 	status := "existing"
 	var current string
 	var other bool
-	// A heartbeat replaces all file declarations of this Client together.
-	// Discovery refreshes one resource at a time and must respect its peers.
+	// Other active routes for the same name must agree on its definition.
 	err := tx.QueryRowContext(ctx, `SELECT digest,
-EXISTS(SELECT 1 FROM pipeline_publishers WHERE name=? AND
-    (client_id<>? OR (resource_id<>? AND (discovered=1 OR ?=1))))
-FROM pipeline_publishers WHERE name=? LIMIT 1`, p.Name, client, resource, discovered, p.Name).Scan(&current, &other)
+EXISTS(SELECT 1 FROM pipeline_routes WHERE name=? AND client_id<>?)
+FROM pipeline_routes WHERE name=? LIMIT 1`, p.Name, client, p.Name).Scan(&current, &other)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
@@ -132,21 +119,21 @@ outputs_json=excluded.outputs_json,updated_at=excluded.updated_at`, p.Name, p.Ki
 			return "", err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO pipeline_publishers(client_id,resource_id,name,digest,revision,discovered)
-VALUES(?,?,?,?,?,?) ON CONFLICT(client_id,resource_id,name) DO UPDATE SET digest=excluded.digest,revision=excluded.revision,discovered=excluded.discovered`,
-		client, resource, p.Name, digest, p.Revision(), discovered)
+	_, err = tx.ExecContext(ctx, `INSERT INTO pipeline_routes(client_id,resource_id,name,digest,revision)
+VALUES(?,?,?,?,?) ON CONFLICT(client_id,resource_id,name) DO UPDATE SET digest=excluded.digest,revision=excluded.revision`,
+		client, resource, p.Name, digest, p.Revision())
 	return status, err
 }
 
 // Conflicts are diagnostic only. They never count as a publisher or keep a
-// withdrawn pipeline alive. File declarations and scans refresh independently.
-func replaceConflicts(ctx context.Context, tx *sql.Tx, nodeID string, discovered bool, names []string) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM pipeline_conflicts WHERE node_id=? AND discovered=?", nodeID, discovered); err != nil {
+// withdrawn pipeline alive.
+func replaceConflicts(ctx context.Context, tx *sql.Tx, nodeID string, names []string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM pipeline_conflicts WHERE node_id=?", nodeID); err != nil {
 		return err
 	}
 	for _, name := range names {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO pipeline_conflicts(node_id,discovered,name)
-SELECT ?,?,name FROM pipelines WHERE name=?`, nodeID, discovered, name); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pipeline_conflicts(node_id,name)
+SELECT ?,name FROM pipelines WHERE name=?`, nodeID, name); err != nil {
 			return err
 		}
 	}

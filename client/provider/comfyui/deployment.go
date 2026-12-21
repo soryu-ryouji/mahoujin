@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -71,4 +73,56 @@ func CheckDeployment(ctx context.Context, baseURL string, defs []model.PipelineI
 		}
 	}
 	return nil
+}
+
+const maxObjectInfoBytes = 64 << 20
+
+type objectInfoInput struct {
+	Required map[string]json.RawMessage `json:"required"`
+	Optional map[string]json.RawMessage `json:"optional"`
+}
+
+type objectInfoNode struct {
+	Input objectInfoInput `json:"input"`
+}
+
+func (c *Client) readRemote(ctx context.Context, node model.Node, route string, limit int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint(node, route), nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.httpClient().Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, responseError(response)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("响应超过 %d 字节", limit)
+	}
+	return body, nil
+}
+
+func stringOptions(raw json.RawMessage) []string {
+	var tuple []json.RawMessage
+	if err := json.Unmarshal(raw, &tuple); err != nil || len(tuple) == 0 {
+		return nil
+	}
+	var values []any
+	if err := json.Unmarshal(tuple[0], &values); err != nil {
+		return nil
+	}
+	options := make([]string, 0, len(values))
+	for _, value := range values {
+		if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+			options = append(options, text)
+		}
+	}
+	return options
 }

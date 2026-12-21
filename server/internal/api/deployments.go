@@ -21,96 +21,55 @@ type deploymentQueue struct {
 	tickets map[string]string
 }
 
-func (a *API) source(req bundle.Request) (*model.ClientMonitor, []bundle.Manifest, error) {
-	if req.Source == bundle.Server {
-		packs, err := a.catalog.Select(req.Bundles)
-		if err != nil {
-			return nil, nil, invalid("%s", err)
-		}
-		return &model.ClientMonitor{ClientID: bundle.Server}, packs, nil
-	}
-	s := a.monitor.snapshot(req.Source, time.Now())
-	if s == nil || s.Stale || s.Sync == nil || !bundle.LAN(s.WorkerURL) {
-		return nil, nil, invalid("源 Client 未上线或没有可直连的局域网 worker 地址")
-	}
-	var selected []bundle.Manifest
-	for i, id := range req.Bundles {
-		j := slices.IndexFunc(s.Sync.Offers, func(m bundle.Manifest) bool { return m.Revision == id })
-		if j < 0 || slices.Contains(req.Bundles[:i], id) {
-			return nil, nil, invalid("资源包不存在、重复或版本已变更")
-		}
-		// A same-name conflict excludes the source publication from the
-		// scheduler. Never propagate that rejected definition to more peers.
-		for _, f := range s.Sync.Offers[j].Pipelines {
-			if !slices.ContainsFunc(s.Resources, func(r model.ClientResource) bool {
-				return r.ID == s.Sync.Resource && slices.Contains(r.Pipelines, f.Path)
-			}) {
-				return nil, nil, invalid("资源包包含未发布或冲突的管线")
-			}
-		}
-		selected = append(selected, s.Sync.Offers[j])
-	}
-	return s, selected, nil
-}
-
 func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	var req bundle.Request
 	if err := decodeJSON(w, r, &req); err != nil {
 		a.handleError(w, err)
 		return
 	}
-	if req.Source == req.Target || len(req.Bundles) == 0 || len(req.Bundles) > 32 {
-		a.handleError(w, invalid("需要不同的源和目标 Client，选择 1–32 个资源包"))
+	clear := req.Replace && req.Bundles != nil && len(req.Bundles) == 0
+	if (!clear && len(req.Bundles) == 0) || len(req.Bundles) > 32 {
+		a.handleError(w, invalid("请选择 1–32 个资源包，清空分配须明确设置 replace 并传入空数组"))
 		return
 	}
 	t := a.monitor.snapshot(req.Target, time.Now())
-	if t == nil || t.Stale || t.Sync == nil {
-		a.handleError(w, invalid("目标未上线或未开启同步"))
+	if a.catalog == nil || t == nil || t.Stale || t.Sync == nil || t.Sync.ProfileID != a.catalog.Profile().Digest() {
+		a.handleError(w, invalid("目标未上线或尚未完成 Server 配置同步"))
 		return
 	}
-	var selected []bundle.Manifest
-	// The local trust list is also the administrator's preference order.
-	// Pin a single source that can supply every requested revision.
-	sources := t.Sync.AcceptFrom
-	if t.Sync.AcceptServer {
-		sources = append([]string{bundle.Server}, sources...)
+	selected, err := a.catalog.Select(req.Bundles)
+	if err != nil {
+		a.handleError(w, invalid("%s", err))
+		return
 	}
-	for _, id := range sources {
-		if id == req.Target || (req.Source != "" && req.Source != id) {
-			continue
-		}
-		candidate := req
-		candidate.Source = id
-		_, packs, err := a.source(candidate)
-		if err == nil {
-			req, selected = candidate, packs
-			break
-		}
-		if req.Source != "" {
-			a.handleError(w, err)
+	a.deployments.Lock()
+	defer a.deployments.Unlock()
+	old, err := a.store.Deployment(r.Context(), req.Target)
+	if err != nil {
+		a.handleError(w, err)
+		return
+	}
+	if old.Active() && old.ProfileID == t.Sync.ProfileID {
+		writeError(w, 409, "deploying", "目标已有部署任务")
+		return
+	}
+	if old.ProfileID == "" || old.Resource != t.Sync.Resource {
+		old.Assigned = nil
+	}
+	if !req.Replace && len(old.Assigned) > 0 {
+		selected, err = a.catalog.Merge(old.Assigned, selected)
+		if err != nil {
+			a.handleError(w, invalid("%s", err))
 			return
 		}
-	}
-	if len(selected) == 0 {
-		a.handleError(w, invalid("没有能提供全部所选版本的受信任在线源"))
-		return
 	}
 	d, err := newDeployment(req, t.Sync, selected)
 	if err != nil {
 		a.handleError(w, err)
 		return
 	}
-	a.deployments.Lock()
-	defer a.deployments.Unlock()
-	plans, err := a.store.Deployments(r.Context())
-	if err != nil {
-		a.handleError(w, err)
-		return
-	}
-	if old, ok := plans[d.Target]; ok && old.Active() {
-		writeError(w, 409, "deploying", "目标已有部署任务")
-		return
-	}
+	d.Assigned = old.Assigned
+	delete(a.deployments.tickets, old.ID)
 	if err := a.store.SaveDeployment(r.Context(), d); err != nil {
 		a.handleError(w, err)
 		return
@@ -125,22 +84,29 @@ func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.
 	for i, m := range selected {
 		req.Bundles[i] = m.Revision
 	}
-	d := bundle.Deployment{Request: req, Resource: inv.Resource, Status: bundle.Status{ID: ids.New("deploy"), State: "queued"}}
+	d := bundle.Deployment{Request: req, Resource: inv.Resource, Names: []string{}, ProfileID: inv.ProfileID, Status: bundle.Status{ID: ids.New("deploy"), State: "queued"}}
+	var hasRuntime, needsPython bool
+	var pipelineBytes int64
 	paths := map[string]bundle.File{}
 	for _, m := range selected {
 		d.Names = append(d.Names, m.Name+"@"+m.Version)
-		if (req.Source != bundle.Server && len(m.Plugins()) != 0) || !inv.PluginPins.Allows(m) {
-			return d, invalid("目标未授权资源包 %s 的插件或 Python 依赖，请核对 plugin_pins", m.Name)
-		}
 		for _, p := range m.Pipelines {
 			if slices.Contains(d.Pipelines, p.Path) || len(d.Pipelines) >= maxPipelinesPerResource {
 				return d, invalid("所选管线重复或超出单资源上限：%s", p.Path)
 			}
+			pipelineBytes += p.Size
+			if pipelineBytes > 16<<20 {
+				return d, invalid("管线定义合计超过 16 MiB")
+			}
 			d.Pipelines = append(d.Pipelines, p.Path)
 		}
 		for _, f := range m.Files {
-			if bundle.RuntimePath(f.Path) && (req.Source != bundle.Server || inv.RuntimeSHA256 != f.SHA256) {
-				return d, invalid("目标未授权该运行时 SHA-256")
+			if bundle.RuntimePath(f.Path) || bundle.PluginName(f.Path) != "" {
+				if !inv.TrustedCode {
+					return d, invalid("资源包 %s 包含可执行代码，须配置中心签名密钥和 Agent 的 server_public_key", m.Name)
+				}
+				hasRuntime = hasRuntime || bundle.RuntimePath(f.Path)
+				needsPython = needsPython || strings.HasSuffix(f.Path, ".whl")
 			}
 			key := strings.ToLower(f.Path)
 			if old, ok := paths[key]; ok {
@@ -153,6 +119,9 @@ func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.
 			d.Total += f.Size
 		}
 	}
+	if needsPython && !hasRuntime && !inv.ExternalPython {
+		return d, invalid("安装 wheel 需要同时分配便携运行时或配置本机 plugin_python")
+	}
 	return d, nil
 }
 
@@ -161,7 +130,7 @@ func (a *API) SetCatalog(c *catalog.Catalog) { a.catalog = c }
 func (a *API) catalogMirror(d bundle.Deployment) *model.ClientMonitor {
 	now := time.Now()
 	t := a.monitor.snapshot(d.Target, now)
-	if t == nil || t.Stale || t.Sync == nil || !t.Sync.AcceptServer || t.Sync.Resource != d.Resource {
+	if t == nil || t.Stale || t.Sync == nil || t.Sync.ProfileID != d.ProfileID || t.Sync.Resource != d.Resource {
 		return nil
 	}
 	for _, id := range t.Sync.AcceptFrom {
@@ -169,11 +138,11 @@ func (a *API) catalogMirror(d bundle.Deployment) *model.ClientMonitor {
 			continue
 		}
 		p := a.monitor.snapshot(id, now)
-		if p == nil || p.Stale || p.Sync == nil || !bundle.LAN(p.WorkerURL) {
+		if p == nil || p.Stale || p.Sync == nil || !p.Sync.ShareCache || p.Sync.ProfileID != d.ProfileID || !bundle.LAN(p.WorkerURL) {
 			continue
 		}
 		if slices.ContainsFunc(d.Bundles, func(rev string) bool {
-			return p.Sync.ShareCache && slices.Contains(p.Sync.Installed, rev) || slices.ContainsFunc(p.Sync.Offers, func(m bundle.Manifest) bool { return m.Revision == rev })
+			return slices.Contains(p.Sync.Installed, rev)
 		}) {
 			return p
 		}
@@ -200,9 +169,9 @@ func (a *API) handleCatalogBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, d := range plans {
-		if d.ID == id && d.Source == bundle.Server && d.Active() {
+		if d.ID == id && d.Active() {
 			t := a.monitor.snapshot(d.Target, time.Now())
-			if t != nil && !t.Stale && t.Sync != nil && t.Sync.Resource == d.Resource && t.Sync.AcceptServer {
+			if t != nil && !t.Stale && t.Sync != nil && t.Sync.Resource == d.Resource && t.Sync.ProfileID == d.ProfileID {
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 				a.catalog.Serve(w, r, d, ticket, digest)
 				return
@@ -242,31 +211,63 @@ func (a *API) handleCancelDeployment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, ready, updating bool) (*bundle.Control, error) {
-	if mon.Sync == nil {
+	if mon.Sync == nil || a.catalog == nil || mon.Sync.ProfileID != a.catalog.Profile().Digest() {
 		return nil, nil
 	}
 	q := &a.deployments
 	q.Lock()
 	defer q.Unlock()
-	plans, err := a.store.Deployments(ctx)
-	if err != nil {
-		return nil, err
+	var plans map[string]bundle.Deployment
+	if mon.Sync.ShareCache {
+		var err error
+		plans, err = a.store.Deployments(ctx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		current, err := a.store.Deployment(ctx, mon.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		plans = map[string]bundle.Deployment{mon.ClientID: current}
 	}
 	if q.tickets == nil {
 		q.tickets = map[string]string{}
 	}
-	// Heartbeats only deliver existing plans. Joining the network is not
-	// a request to install anything, even on a completely empty Client.
+	// Rebuild only the last acknowledged lock. A failed/cancelled change
+	// must not strand a new disk or cause an unsuccessful repair to loop.
+	d := plans[mon.ClientID]
+	// Persist retirement before issuing another plan. A later rollback of
+	// the profile must never revive a pending change or its download grant.
+	if d.Active() && d.ProfileID != mon.Sync.ProfileID {
+		d.State, d.Message = "cancelled", "中心执行配置已更改，已取消未完成的部署"
+		if err := a.store.SaveDeployment(ctx, d); err != nil {
+			return nil, err
+		}
+		delete(q.tickets, d.ID)
+		plans[mon.ClientID] = d
+	}
+	if d.ProfileID != "" && d.Resource == mon.Sync.Resource && len(d.Assigned) > 0 &&
+		!d.Active() && (d.State == "complete" || !d.Repair) && mon.Sync.Status == nil && !updating &&
+		(d.ProfileID != mon.Sync.ProfileID || !bundle.SameIDs(d.AssignedIDs(), mon.Sync.Installed)) {
+		req := bundle.Request{Target: d.Target, Bundles: d.AssignedIDs()}
+		if packs, e := a.catalog.Select(req.Bundles); e == nil && len(packs) == len(req.Bundles) {
+			if repair, e := newDeployment(req, mon.Sync, packs); e == nil {
+				repair.Assigned, repair.Repair = d.Assigned, true
+				if err := a.store.SaveDeployment(ctx, repair); err != nil {
+					return nil, err
+				}
+				plans[d.Target] = repair
+			}
+		}
+	}
 	var out bundle.Control
 	for _, d := range plans {
-		if !d.Active() {
+		if !d.Active() || d.ProfileID != mon.Sync.ProfileID {
 			continue
 		}
-		var mirror *model.ClientMonitor
-		if d.Source == bundle.Server {
-			mirror = a.catalogMirror(d)
-		}
-		if mon.ClientID != d.Source && mon.ClientID != d.Target && (mirror == nil || mirror.ClientID != mon.ClientID) {
+		mirror := a.catalogMirror(d)
+		if mon.ClientID != d.Target && (mirror == nil || mirror.ClientID != mon.ClientID) {
 			continue
 		}
 		if q.tickets[d.ID] == "" {
@@ -275,13 +276,6 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 		ticket := q.tickets[d.ID]
 		if mirror != nil && mon.ClientID == mirror.ClientID {
 			out.Grants = append(out.Grants, bundle.Grant{Token: ticket, Target: d.Target, Bundles: d.Bundles})
-			continue
-		}
-		if mon.ClientID == d.Source {
-			target := a.monitor.snapshot(d.Target, time.Now())
-			if target != nil && !target.Stale && target.Sync != nil && target.Sync.Resource == d.Resource && slices.Contains(target.Sync.AcceptFrom, d.Source) {
-				out.Grants = append(out.Grants, bundle.Grant{Token: ticket, Target: d.Target, Bundles: d.Bundles})
-			}
 			continue
 		}
 		old := d.Status
@@ -294,35 +288,38 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 				d.Status = *st
 			}
 		} else if old.State == "activating" && inv.Status == nil {
-			// A restart can occur after writing active.json but before the
-			// completion heartbeat. Do not require a now-offline source again.
-			d.State = "complete"
-			for _, id := range d.Bundles {
-				if !slices.Contains(inv.Installed, id) {
-					d.State = "queued"
-					break
-				}
+			// A restart may follow an atomic switch but precede its ACK.
+			if bundle.SameIDs(inv.Installed, d.Bundles) {
+				d.State = "complete"
+			} else {
+				d.State = "queued"
 			}
 		}
-		source, selected, err := a.source(d.Request)
+		selected, err := a.catalog.Select(d.Bundles)
 		switch {
-		case inv.Resource != d.Resource || !(d.Source == bundle.Server && inv.AcceptServer || slices.Contains(inv.AcceptFrom, d.Source)):
+		case inv.Resource != d.Resource:
 			d.State = "failed"
 			d.Message = "目标同步配置已改变"
+		case d.State == "complete" && err != nil:
+			// Cache rebuilds can outlive a Server restart. Reissue the exact
+			// plan when ready and leave it cancellable if a version was removed.
+			d.State, d.Message = "queued", "等待中心缓存就绪或重新分配指定版本"
 		case d.State == "complete":
+			if !inv.Ready {
+				d.State, d.Message = "queued", "等待执行机重新验证已安装资源"
+				break
+			}
+			if !bundle.SameIDs(inv.Installed, d.Bundles) {
+				d.State = "failed"
+				d.Message = "目标清单与分配版本不一致"
+				break
+			}
 			for _, name := range d.Pipelines {
 				if !slices.ContainsFunc(mon.Resources, func(r model.ClientResource) bool {
 					return r.ID == inv.Resource && slices.Contains(r.Pipelines, name)
 				}) {
 					d.State = "failed"
-					d.Message = "已安装，但目标未成功发布管线：" + name
-					break
-				}
-			}
-			for _, id := range d.Bundles {
-				if !slices.Contains(inv.Installed, id) {
-					d.State = "failed"
-					d.Message = "目标未确认安装清单"
+					d.Message = "已安装，但中心未能启用管线：" + name
 					break
 				}
 			}
@@ -332,9 +329,9 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 			d.Message = "等待 Client 更新"
 		case err != nil:
 			d.State = "queued"
-			d.Message = "等待源节点或指定版本上线"
+			d.Message = "等待中心缓存就绪或重新分配指定版本"
 		default:
-			out.Pull = &bundle.Pull{ID: d.ID, Source: d.Source, Resource: d.Resource, Endpoint: source.WorkerURL, Token: ticket, Manifests: selected}
+			out.Pull = &bundle.Pull{Clear: d.Replace && len(selected) == 0, ID: d.ID, Resource: d.Resource, Token: ticket, Manifests: selected}
 			if mirror != nil {
 				out.Pull.Mirror = mirror.ClientID
 				out.Pull.Endpoint = mirror.WorkerURL
@@ -342,6 +339,12 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 			if d.State == "draining" && ready {
 				out.Activate = d.ID
 				d.State = "activating"
+			}
+		}
+		if d.State == "complete" {
+			d.Assigned = make(map[string]string, len(selected))
+			for _, m := range selected {
+				d.Assigned[m.Name] = m.Revision
 			}
 		}
 		if d.Status != old {

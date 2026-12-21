@@ -19,13 +19,12 @@ SELECT p.name,p.provider,p.kind,p.description,p.input_schema,p.outputs_json,p.up
        COALESCE(n.enabled,0),COALESCE(n.health,'offline'),
        COALESCE(json_extract(n.capability_json,'$.fileUpload'),0),
        EXISTS(SELECT 1 FROM host_blocks WHERE host_id=n.host_id),
-       EXISTS(SELECT 1 FROM json_each(CASE WHEN pp.discovered=1 THEN n.discovered_pipelines_json
-                                         ELSE n.pipelines_json END) WHERE value=p.name),
+       EXISTS(SELECT 1 FROM json_each(n.pipelines_json) WHERE value=p.name),
        CASE WHEN n.host_id<>'' THEN
            EXISTS(SELECT 1 FROM jobs WHERE host_id=n.host_id AND status='running')
        ELSE (SELECT count(*) FROM jobs WHERE node_id=n.id AND (status='running' OR slot_held=1)) >= COALESCE(n.capacity,1)
        END
-FROM pipeline_publishers pp JOIN pipelines p ON p.name=pp.name
+FROM pipeline_routes pp JOIN pipelines p ON p.name=pp.name
 LEFT JOIN nodes n ON n.client_id=pp.client_id AND n.resource_id=pp.resource_id
 ORDER BY p.name,pp.client_id,pp.resource_id`)
 	if err != nil {
@@ -63,7 +62,7 @@ ORDER BY p.name,pp.client_id,pp.resource_id`)
 			r.Status = "blocked"
 		case health != string(model.HealthOnline):
 			r.Status = health
-		case !active: // Waiting for Client confirmation after a partial scan.
+		case !active: // Route is not active on the current binding.
 			r.Status = "unknown"
 		default:
 			r.Status = "online"

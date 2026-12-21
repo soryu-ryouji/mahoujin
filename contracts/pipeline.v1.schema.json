@@ -1,17 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mahoujin.local/contracts/pipeline.v1.schema.json",
-  "title": "Mahoujin Client pipeline file v1",
-  "description": "Client 发布的单个管线定义。description 向 Agent 说明用途和调用方法，config 由本地驱动校验。",
+  "title": "Mahoujin Server catalog pipeline v1",
+  "description": "Server 目录中的单条 ComfyUI 管线。中心校验模板和输入契约，执行机验证节点和模型。",
   "type": "object",
   "required": ["name", "provider", "kind", "description", "config"],
   "additionalProperties": false,
   "properties": {
     "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" },
-    "provider": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
-    "kind": { "type": "string", "minLength": 1 },
+    "provider": { "const": "comfyui" },
+    "kind": { "enum": ["image", "3d", "audio"] },
     "description": { "type": "string", "minLength": 1, "maxLength": 500 },
-    "config": { "type": "object", "not": { "required": ["source"] } },
+    "config": {
+      "type": "object",
+      "required": ["workflow"],
+      "not": { "required": ["source"] },
+      "properties": {
+        "workflow": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["class_type", "inputs"],
+            "properties": {
+              "class_type": { "type": "string", "minLength": 1 },
+              "inputs": { "type": "object" }
+            }
+          }
+        }
+      }
+    },
     "inputSchema": { "$ref": "#/$defs/inputSchema" },
     "outputs": {
       "type": "array",

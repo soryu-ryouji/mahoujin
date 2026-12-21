@@ -1,4 +1,4 @@
-// Package bundle defines the opt-in LAN deployment protocol. No absolute paths,
+// Package bundle defines Server-managed deployments. No absolute paths,
 // executable commands or peer credentials belong in a manifest.
 package bundle
 
@@ -19,7 +19,7 @@ import (
 )
 
 const Prefix = "/worker/v1/blobs/"
-const Server = "@server" // not a legal Client ID
+const Server = "@server" // Domain for the catalog manifest MAC.
 const ServerPrefix = "/api/v1/client/blobs/"
 
 func MAC(key []byte, fields ...string) string {
@@ -31,8 +31,7 @@ func MAC(key []byte, fields ...string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Only a locally pinned Server archive may be extracted. Ordinary peer
-// file declarations are still limited to ValidPath.
+// Only an authorized catalog archive may be extracted.
 func RuntimePath(p string) bool {
 	base, ok := strings.CutPrefix(p, "runtimes/")
 	ext := path.Ext(base)
@@ -165,56 +164,49 @@ type Status struct {
 }
 
 type Inventory struct {
-	Resource      string     `json:"resource"`
-	AcceptFrom    []string   `json:"acceptFrom,omitempty"`
-	AcceptServer  bool       `json:"acceptServer,omitempty"`
-	ShareCache    bool       `json:"shareCache,omitempty"`
-	RuntimeSHA256 string     `json:"runtimeSha256,omitempty"`
-	PluginPins    PluginPins `json:"pluginPins,omitempty"`
-	Offers        []Manifest `json:"offers,omitempty"`
-	Installed     []string   `json:"installed,omitempty"`
-	Index         string     `json:"index,omitempty"`
-	Status        *Status    `json:"status,omitempty"`
+	ProfileID  string   `json:"profileId,omitempty"`
+	Binding    string   `json:"binding,omitempty"`
+	Ready      bool     `json:"ready,omitempty"`
+	Resource   string   `json:"resource"`
+	AcceptFrom []string `json:"acceptFrom,omitempty"`
+
+	TrustedCode    bool     `json:"trustedCode,omitempty"`
+	ExternalPython bool     `json:"externalPython,omitempty"`
+	ShareCache     bool     `json:"shareCache,omitempty"`
+	Installed      []string `json:"installed,omitempty"`
+	Status         *Status  `json:"status,omitempty"`
 }
 
 func (v Inventory) Valid() bool {
-	if !v.PluginPins.Valid() || (len(v.PluginPins) > 0 && !v.AcceptServer) {
+	if !Name.MatchString(v.Resource) || !Digest.MatchString(v.Binding) || !Digest.MatchString(v.ProfileID) || len(v.AcceptFrom) > 64 || len(v.Installed) > 32 {
 		return false
 	}
-	if v.RuntimeSHA256 != "" && (!v.AcceptServer || !Digest.MatchString(v.RuntimeSHA256)) || v.ShareCache && !v.AcceptServer {
-		return false
-	}
-	if !Name.MatchString(v.Resource) || len(v.AcceptFrom) > 64 || len(v.Offers) > 32 || len(v.Installed) > 64 || len(v.Index) > 256 {
-		return false
-	}
-	for _, s := range v.AcceptFrom {
-		if !Name.MatchString(s) {
+	for i, id := range v.AcceptFrom {
+		if !Name.MatchString(id) || slices.Contains(v.AcceptFrom[:i], id) {
 			return false
 		}
 	}
-	for _, s := range v.Installed {
-		if !Digest.MatchString(s) {
+	for i, id := range v.Installed {
+		if !Digest.MatchString(id) || slices.Contains(v.Installed[:i], id) {
 			return false
 		}
-	}
-	seen := map[string]bool{}
-	for _, m := range v.Offers {
-		if !m.Valid() || seen[m.Name] || len(m.Pipelines) == 0 || len(m.RequiredNodes) > 0 || len(m.DependsOn) > 0 || slices.ContainsFunc(m.Files, func(f File) bool { return !ValidPath(f.Path) }) {
-			return false
-		}
-		seen[m.Name] = true
 	}
 	s := v.Status
 	return s == nil || (Name.MatchString(s.ID) && s.Done >= 0 && s.Reused >= 0 && s.Reused <= s.Done && len(s.Message) <= 512 && slices.Contains([]string{"checking", "downloading", "verifying", "draining", "complete", "failed"}, s.State))
 }
 
 type Request struct {
-	Source  string   `json:"source"`
+	Replace bool `json:"replace,omitempty"`
+
 	Target  string   `json:"target"`
 	Bundles []string `json:"bundles"` // immutable manifest IDs
 }
 
 type Deployment struct {
+	// The previous confirmed lock survives failed, cancelled and pending changes.
+	Assigned  map[string]string `json:"assigned,omitempty"`
+	Repair    bool              `json:"repair,omitempty"`
+	ProfileID string            `json:"profileId,omitempty"`
 	Request
 	Status
 	Resource  string   `json:"resource"`
@@ -223,8 +215,17 @@ type Deployment struct {
 	Total     int64    `json:"total"`
 }
 
+func (d Deployment) AssignedIDs() []string {
+	var ids []string
+	for _, id := range d.Assigned {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (d Deployment) Active() bool {
-	return d.State != "complete" && d.State != "failed" && d.State != "cancelled"
+	return d.State != "" && d.State != "complete" && d.State != "failed" && d.State != "cancelled"
 }
 
 type Grant struct {
@@ -234,8 +235,9 @@ type Grant struct {
 }
 
 type Pull struct {
-	ID        string     `json:"id"`
-	Source    string     `json:"source"`
+	Clear bool   `json:"clear,omitempty"`
+	ID    string `json:"id"`
+
 	Resource  string     `json:"resource"`
 	Endpoint  string     `json:"endpoint"`
 	Mirror    string     `json:"mirror,omitempty"`
@@ -244,7 +246,10 @@ type Pull struct {
 }
 
 type Control struct {
-	Grants   []Grant `json:"grants,omitempty"`
-	Pull     *Pull   `json:"pull,omitempty"`
-	Activate string  `json:"activate,omitempty"`
+	Signature   string  `json:"signature,omitempty"`
+	Reconfigure bool    `json:"reconfigure,omitempty"`
+	Proof       string  `json:"proof,omitempty"`
+	Grants      []Grant `json:"grants,omitempty"`
+	Pull        *Pull   `json:"pull,omitempty"`
+	Activate    string  `json:"activate,omitempty"`
 }

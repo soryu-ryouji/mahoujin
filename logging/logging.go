@@ -198,11 +198,6 @@ func (h *console) appendField(fields []string, prefix string, a slog.Attr) []str
 	}
 	if a.Value.Kind() == slog.KindBool {
 		switch a.Key {
-		case "auto_pipelines":
-			if !a.Value.Bool() {
-				return fields
-			}
-			return append(fields, "自动发现")
 		case "enabled":
 			if a.Value.Bool() {
 				return fields

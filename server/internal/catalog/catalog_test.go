@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BurntSushi/toml"
 	"mahoujin/contracts/bundle"
 )
 
@@ -24,31 +24,29 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 func TestCatalogExampleAndOrigins(t *testing.T) {
 	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
-	c, err := Load("../../../client/examples/comfyui/server-catalog.toml", t.TempDir())
+	c, err := Load("../../examples/comfyui/server-catalog.toml", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(c.cfg.Bundles) != 16 || len(c.pipelines) != 4 {
 		t.Fatal("missing example packs")
 	}
-	var target struct {
-		Resources []struct {
-			Sync struct {
-				Pins bundle.PluginPins `toml:"plugin_pins"`
-			}
-		}
+	pins := c.Profile().PluginPins
+	if c.Profile().Portable == "" || !bundle.Digest.MatchString(c.Profile().RuntimeSHA256) {
+		t.Fatal("missing portable authorization")
 	}
-	if _, err := toml.DecodeFile("../../../client/examples/comfyui/server-target.toml", &target); err != nil {
-		t.Fatal(err)
-	}
-	pins := target.Resources[0].Sync.Pins
 	if !pins.Valid() || len(pins) != 3 {
 		t.Fatal("missing example pins")
 	}
 	var plugins int
 	for _, m := range c.templates {
 		if !pins.Allows(m) {
-			t.Fatalf("example Client pins do not match %s", m.Name)
+			t.Fatalf("derived catalog hashes do not match %s", m.Name)
+		}
+		for _, f := range m.Files {
+			if bundle.RuntimePath(f.Path) && (f.Path != c.Profile().Portable || f.SHA256 != c.Profile().RuntimeSHA256) {
+				t.Fatal("portable profile mismatch")
+			}
 		}
 		plugins += len(m.Plugins())
 	}
@@ -56,7 +54,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 		t.Fatal("unmatched plugin pins")
 	}
 
-	list, err := os.ReadFile("../../../client/examples/comfyui/models.sha256")
+	list, err := os.ReadFile("../../examples/comfyui/models.sha256")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +81,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 
 func TestExamplePipelineSelections(t *testing.T) {
 	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
-	c, err := Load("../../../client/examples/comfyui/server-catalog.toml", t.TempDir())
+	c, err := Load("../../examples/comfyui/server-catalog.toml", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,5 +279,64 @@ func TestBadDownloadsNeverBecomeReady(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(c.dir, s.SHA256)); !os.IsNotExist(err) {
 			t.Fatal("published a corrupt file")
 		}
+	}
+}
+
+func TestCatalogSigningAndProfileValidation(t *testing.T) {
+	dir := t.TempDir()
+	key := strings.Repeat("k", 32)
+	t.Setenv("TEST_CATALOG_KEY", key)
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := filepath.Join(dir, "private.key")
+	if err := os.WriteFile(seed, priv.Seed(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `key_env='TEST_CATALOG_KEY'
+signing_key_file='private.key'
+[resource]
+portable='runtimes/test.zip'
+[[bundles]]
+name='runtime'
+version='1'
+[[bundles.files]]
+url='https://github.com/org/repo/releases/download/test/portable.zip'
+path='runtimes/test.zip'
+sha256='` + strings.Repeat("a", 64) + `'
+`
+	load := func(raw string) (*Catalog, error) {
+		file := filepath.Join(dir, "catalog.toml")
+		if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(file, dir)
+	}
+	c, err := load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := strings.Repeat("f", 64)
+	boot := c.Bootstrap("target", nonce, bundle.Deployment{})
+	if !c.Snapshot().SignsCode || !boot.Verify([]byte(key), "target", nonce, pub) || boot.Profile.RuntimeSHA256 != strings.Repeat("a", 64) {
+		t.Fatal("bad signed profile")
+	}
+	m := c.templates[0]
+	c.ready[m.Name] = m
+	if _, err := c.Publications([]string{m.Revision}, false); err == nil {
+		t.Fatal("untrusted executable activated")
+	}
+	if _, err := c.Publications([]string{m.Revision}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(strings.Replace(cfg, "test.zip", "other.zip", 1)); err == nil {
+		t.Fatal("mismatched runtime path")
+	}
+	if err := os.WriteFile(seed, []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(cfg); err == nil {
+		t.Fatal("accepted shared sync key as private key")
 	}
 }

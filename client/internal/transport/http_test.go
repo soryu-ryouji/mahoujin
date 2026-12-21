@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"mahoujin/client/internal/heartbeat"
-	"mahoujin/contracts/model"
+	"mahoujin/contracts/bundle"
 )
 
 func TestHeartbeatContractExample(t *testing.T) {
@@ -41,7 +41,7 @@ func TestHeartbeatContractExample(t *testing.T) {
 func TestPostHeartbeat(t *testing.T) {
 	utilization := 42.0
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/api/v1/client/heartbeat" || request.Header.Get("Authorization") != "Bearer secret" {
+		if request.URL.Path != bundle.HeartbeatPath || request.Header.Get("Authorization") != "Bearer secret" {
 			t.Errorf("unexpected request: %s, %s", request.URL.Path, request.Header.Get("Authorization"))
 		}
 		var payload heartbeat.Payload
@@ -51,17 +51,16 @@ func TestPostHeartbeat(t *testing.T) {
 		if payload.HostID != "host-a" || len(payload.GPUs) != 1 || *payload.GPUs[0].Utilization != utilization {
 			t.Errorf("payload = %#v", payload)
 		}
-		if len(payload.Resources) != 1 || payload.Resources[0].ID != "comfyui" || payload.WorkerURL != "http://192.168.1.11:9100" ||
-			!payload.Resources[0].AutoPipelines {
-			t.Errorf("resources = %#v, workerUrl = %q", payload.Resources, payload.WorkerURL)
+		if payload.Sync == nil || payload.Sync.Resource != "comfyui" || payload.WorkerURL != "http://192.168.1.11:9100" {
+			t.Errorf("sync = %#v, workerUrl = %q", payload.Sync, payload.WorkerURL)
 		}
 		writer.Write([]byte(`{"resources":[],"warnings":["管线 image 不存在"]}`))
 	}))
 	defer server.Close()
 	payload := heartbeat.Payload{
 		ClientID: "client-a", HostID: "host-a", WorkerURL: "http://192.168.1.11:9100",
-		GPUs:      []heartbeat.GPUMetrics{{Index: 0, Utilization: &utilization}},
-		Resources: []model.ClientResource{{ID: "comfyui", Name: "ComfyUI", Provider: "comfyui", AutoPipelines: true, Enabled: true}},
+		GPUs: []heartbeat.GPUMetrics{{Index: 0, Utilization: &utilization}},
+		Sync: &bundle.Inventory{Resource: "comfyui"},
 	}
 	result, err := PostHeartbeat(context.Background(), server.Client(), server.URL, "secret", payload)
 	if err != nil {

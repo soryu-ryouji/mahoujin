@@ -59,11 +59,6 @@ CREATE TABLE IF NOT EXISTS nodes (
     binding TEXT NOT NULL DEFAULT '',
     last_heartbeat_at TEXT,
     pipelines_json TEXT NOT NULL,
-    discovered_pipelines_json TEXT NOT NULL DEFAULT '[]',
-    auto_pipelines INTEGER NOT NULL DEFAULT 0,
-    last_discovery_attempt_at TEXT,
-    last_discovered_at TEXT,
-    discovery_error TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL,
     blocked INTEGER NOT NULL DEFAULT 0,
     health TEXT NOT NULL,
@@ -96,22 +91,20 @@ CREATE TABLE IF NOT EXISTS pipeline_revisions (
     revision TEXT PRIMARY KEY,
     snapshot TEXT NOT NULL
 );
--- Unlike nodes, publishers survive heartbeat expiry and server restarts.
-CREATE TABLE IF NOT EXISTS pipeline_publishers (
+-- Keep confirmed routes visible during transient disconnections.
+CREATE TABLE IF NOT EXISTS pipeline_routes (
     client_id TEXT NOT NULL,
     resource_id TEXT NOT NULL,
     name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
-    discovered INTEGER NOT NULL,
     digest TEXT NOT NULL,
     revision TEXT NOT NULL,
     PRIMARY KEY(client_id, resource_id, name)
 );
-CREATE INDEX IF NOT EXISTS pipeline_publishers_name ON pipeline_publishers(name);
+CREATE INDEX IF NOT EXISTS pipeline_routes_name ON pipeline_routes(name);
 CREATE TABLE IF NOT EXISTS pipeline_conflicts (
     node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-    discovered INTEGER NOT NULL,
     name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
-    PRIMARY KEY(node_id, discovered, name)
+    PRIMARY KEY(node_id, name)
 );
 CREATE TABLE IF NOT EXISTS jobs (
     pipeline_revision TEXT NOT NULL REFERENCES pipeline_revisions(revision),

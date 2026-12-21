@@ -5,17 +5,16 @@ import { clientsApi } from '../api'
 import type { ClientInfo, Deployment, ResourceBundle, ServerCatalog } from '../types'
 import { errorMessage, formatBytes } from '../utils/format'
 
-const props = defineProps<{ client: ClientInfo; peers: ClientInfo[]; catalog?: ServerCatalog }>()
+const props = defineProps<{ client: ClientInfo; catalog: ServerCatalog }>()
 const emit = defineEmits<{ refresh: [] }>()
-const source = ref(props.client.sync?.acceptServer ? '@server' : '')
+const mode = ref<'add' | 'replace'>('add')
+const confirmed = ref(false)
 function blockedBy(m: ResourceBundle) {
-  const sync = props.client.sync
-  if (m.files?.some(f => f.path.startsWith('runtimes/') && f.sha256 !== sync?.runtimeSha256)) return 'runtime_sha256'
-  const plugins = m.files?.filter(f => f.path.startsWith('plugins/')) ?? []
-  const dirs = new Set(plugins.map(f => f.path.split('/')[1]))
-  const pins = Object.keys(sync?.pluginPins ?? {}).filter(path => dirs.has(path.split('/')[1]))
-  if (pins.length !== plugins.length || plugins.some(f => sync?.pluginPins?.[f.path] !== f.sha256)) return 'plugin_pins'
-  return ''
+  const code = m.files?.some(f => f.path.startsWith('runtimes/') || f.path.startsWith('plugins/'))
+  if (!code || props.client.sync?.trustedCode) return ''
+  return props.catalog.signsCode === false
+    ? '请在 Server 资源目录设置 signing_key_file'
+    : '请在执行机配置中心签名公钥 server_public_key'
 }
 const selected = ref<string[]>([])
 const busy = ref(false)
@@ -26,14 +25,8 @@ const labels: Record<Deployment['state'], string> = {
 }
 const plan = computed(() => props.client.deployment)
 const active = computed(() => plan.value && !['complete', 'cancelled', 'failed'].includes(plan.value.state))
-const sources = computed(() => props.peers.filter(p => p.online && p.clientId !== props.client.clientId &&
-  props.client.sync?.acceptFrom?.includes(p.clientId) && p.sync?.offers?.length))
-const offers = computed(() => {
-  if (source.value === '@server') return props.client.sync?.acceptServer ? props.catalog?.offers ?? [] : []
-  if (source.value !== '*') return sources.value.find(p => p.clientId === source.value)?.sync?.offers ?? []
-  const all = sources.value.flatMap(p => p.sync?.offers ?? [])
-  return [...new Map(all.map(m => [m.id, m])).values()]
-})
+const offers = computed(() => props.catalog.offers)
+const assigned = computed(() => Object.entries(plan.value?.assigned ?? {}))
 const installedOffers = computed(() => {
   const ids = new Set(props.client.sync?.installed)
   return offers.value.filter(m => ids.has(m.id))
@@ -52,7 +45,7 @@ const choices = computed(() => {
       if (!pack) { reason = '等待依赖缓存就绪'; return }
       packs.set(id, pack)
       const key = blockedBy(pack)
-      if (key && !reason) reason = `${pack.name}：请在本机核对并配置 ${key}`
+      if (key && !reason) reason = `${pack.name}：${key}`
       pack.dependsOn?.forEach(include)
     }
     include(m.id)
@@ -60,7 +53,7 @@ const choices = computed(() => {
     const dependencies = closure.filter(pack => pack.id !== m.id)
     const pipelines = closure.flatMap(pack => pack.pipelines)
     const runtime = closure.some(pack => pack.files?.some(f => f.path.startsWith('runtimes/')))
-    const description = source.value === '@server' && pipelines.length === 1
+    const description = pipelines.length === 1
       ? props.catalog?.pipelineDescriptions?.[pipelines[0].sha256] : undefined
     return { m, dependencies, pipelines, runtime, description, reason }
   })
@@ -70,7 +63,6 @@ const choices = computed(() => {
 const groups = computed(() => {
   const all = choices.value
   if (!all.length) return []
-  if (source.value !== '@server') return [{ title: '客户端资源包', items: all, open: true }]
   const fresh = all.filter(c => c.pipelines.length === 1 && c.runtime)
   const existing = all.filter(c => c.pipelines.length === 1 && !c.runtime)
   const preferFresh = fresh.some(c => !c.reason) || !existing.length
@@ -80,7 +72,7 @@ const groups = computed(() => {
     { title: '单条管线 · 含运行时', items: fresh, open: preferFresh },
     { title: '单条管线 · 使用已有环境', items: existing, open: !preferFresh },
     { title: '多管线组合', items: multi, open: !fresh.length && !existing.length },
-    { title: '基础资源 · 不发布管线', items: files, open: files.length === all.length },
+    { title: '基础资源 · 不含管线', items: files, open: files.length === all.length },
   ].filter(g => g.items.length)
 })
 const picked = computed(() => choices.value.filter(c => !c.reason && selected.value.includes(c.m.id)))
@@ -90,6 +82,14 @@ function toggle(id: string) {
 }
 const preview = computed(() => {
   const packs = picked.value.flatMap(c => [c.m, ...c.dependencies])
+  const kept: string[] = [], removed: string[] = [], missing: string[] = []
+  for (const [name, id] of assigned.value) {
+    if (packs.some(m => m.name === name)) continue
+    if (mode.value === 'replace') { removed.push(name); continue }
+    const current = offers.value.find(m => m.id === id)
+    if (current) { kept.push(name); packs.push(current) }
+    else missing.push(name)
+  }
   const files = new Map(packs.flatMap(m => (m.files ?? []).map(f => [f.path, f] as const)))
   const known = new Map(installedOffers.value.flatMap(m => (m.files ?? []).map(f => [f.path, f.sha256] as const)))
   let total = 0, reusable = 0
@@ -98,16 +98,28 @@ const preview = computed(() => {
     if (known.get(f.path) === f.sha256) reusable += f.size
   }
   const dependencies = offers.value.filter(m => included.value.has(m.id)).map(m => m.name)
-  return { total, reusable, dependencies }
+  const paths = [...files.keys()]
+  const needsPython = paths.some(path => path.endsWith('.whl'))
+    && !paths.some(path => path.startsWith('runtimes/')) && !props.client.sync?.externalPython
+  const issue = packs.map(blockedBy).find(Boolean)
+    || (needsPython ? '安装 wheel 需要同时分配便携运行时或配置本机 plugin_python。' : '')
+  return { total, reusable, dependencies, kept, removed, missing, issue }
 })
-watch(source, () => { selected.value = []; error.value = '' })
+watch([() => props.client.clientId, () => plan.value?.id], () => {
+  mode.value = 'add'
+  selected.value = []
+})
+watch([mode, selected, () => picked.value.map(c => c.m.id).join(','), () => preview.value.removed.join(',')], () => { confirmed.value = false; error.value = '' })
 async function submit(cancelId?: string) {
+  if (!cancelId && (preview.value.issue || preview.value.missing.length
+    || (preview.value.removed.length && !confirmed.value) || (!picked.value.length && mode.value !== 'replace'))) return
   busy.value = true
   error.value = ''
   try {
     if (cancelId) await clientsApi.cancelDeployment(cancelId)
-    else await clientsApi.deploy(source.value === '*' ? '' : source.value, props.client.clientId, picked.value.map(c => c.m.id))
+    else await clientsApi.deploy(props.client.clientId, picked.value.map(c => c.m.id), mode.value === 'replace')
     selected.value = []
+    mode.value = 'add'
     emit('refresh')
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -121,36 +133,29 @@ async function submit(cancelId?: string) {
   <section class="client-block bundles">
     <div class="client-block__title">
       <span><Package :size="13" />资源部署</span>
-      <span>共享 {{ client.sync?.offers?.length ?? 0 }} · 已装 {{ client.sync?.installed?.length ?? 0 }}</span>
+      <span>已分配 {{ assigned.length }} · 已装 {{ client.sync?.installed?.length ?? 0 }}</span>
     </div>
-    <p v-if="client.sync?.index" class="client-block__empty">{{ client.sync.index }}</p>
-    <div v-if="client.sync?.offers?.length" class="tag-list">
-      <span v-for="m in client.sync.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
-    </div>
+    <p v-if="assigned.length">当前分配：{{ assigned.map(([name]) => name).join('、') }}</p>
+    <p v-else-if="!active">尚未分配管线，上线不会自动安装。</p>
     <div v-if="plan" class="plan" aria-live="polite">
-      <strong>{{ active && !client.online ? '等待客户端重新上线' : labels[plan.state] }}</strong> · {{ plan.source === '@server' ? 'Server' : plan.source }} → {{ plan.names.join('、') }}
+      <strong>{{ active && !client.online ? '等待客户端重新上线' : labels[plan.state] }}</strong> · {{ plan.repair ? '恢复中心分配' : 'Server' }} → {{ plan.names?.join('、') || '清空分配' }}
       <progress v-if="active && plan.total" :max="plan.total" :value="plan.done" aria-label="部署进度" />
       <p>{{ formatBytes(plan.done) }} / {{ formatBytes(plan.total) }} · 已复用 {{ formatBytes(plan.reused) }}</p>
       <p v-if="plan.message">{{ plan.message }}</p>
       <button v-if="active && plan.state !== 'activating'" class="button button--secondary button--small" :disabled="busy" @click="submit(plan.id)">取消部署</button>
     </div>
-    <template v-if="client.online && (client.sync?.acceptServer || client.sync?.acceptFrom?.length) && !active">
-      <p v-if="!sources.length && !client.sync.acceptServer" class="client-block__empty">等待受信任的源客户端上线并完成索引</p>
-      <template v-else>
-        <select v-model="source" class="select" aria-label="选择资源来源" :disabled="busy">
-          <option v-if="client.sync.acceptServer" value="@server">Server 目录（优先使用可信缓存）</option>
-          <option v-else value="">从其他客户端部署…</option>
-          <option v-if="sources.length > 1" value="*">由 Server 自动选源</option>
-          <option v-for="peer in sources" :key="peer.clientId" :value="peer.clientId">{{ peer.clientId }}</option>
+    <template v-if="client.online && client.sync && !active">
+        <select v-if="assigned.length" v-model="mode" class="select" aria-label="分配方式" :disabled="busy">
+          <option value="add">追加或升级（保留其他已分配包）</option>
+          <option value="replace">替换分配（只保留所选包及依赖）</option>
         </select>
-        <p v-if="source === '@server' && !offers.length">等待 Server 配置并缓存资源包。</p>
-        <p v-if="source === '*'">按信任顺序选择能提供全部所选版本的在线源。</p>
+        <p v-if="!offers.length">等待 Server 配置并缓存资源包。</p>
         <details v-for="group in groups" :key="group.title" :open="group.open">
           <summary>{{ group.title }} · {{ group.items.length }}</summary>
           <label v-for="{ m, pipelines, runtime, description, dependencies, reason } in group.items" :key="m.id">
             <input type="checkbox" :value="m.id" :checked="selected.includes(m.id) || included.has(m.id)"
               :disabled="busy || !!reason || included.has(m.id)" @change="toggle(m.id)" />
-            <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }}
+            <span>{{ m.name }} · {{ m.version }}
               <b v-if="client.sync.installed?.includes(m.id)">已安装</b>
               <b v-else-if="pipelines.length === 1 && installedPipelines.has(pipelines[0].sha256)">管线已装</b>
               <small v-if="included.has(m.id)">随所选资源包自动部署</small>
@@ -162,13 +167,16 @@ async function submit(cancelId?: string) {
             </span>
           </label>
         </details>
-        <template v-if="picked.length">
-          <p>已选：{{ picked.map(c => c.m.name).join('、') }}</p>
+        <template v-if="picked.length || mode === 'replace'">
+          <p>已选：{{ picked.map(c => c.m.name).join('、') || '无，清空分配' }}</p>
+          <p v-if="preview.kept.length">保留：{{ preview.kept.join('、') }}</p>
+          <p v-if="preview.missing.length" class="blocked">旧版本未就绪，请一并升级或替换：{{ preview.missing.join('、') }}</p>
+          <label v-if="preview.removed.length" class="blocked"><input v-model="confirmed" type="checkbox" />确认撤下 {{ preview.removed.join('、') }}，不删除本机文件或终止服务。</label>
+          <p v-if="preview.issue" class="blocked" role="alert">{{ preview.issue }}</p>
           <p v-if="preview.dependencies.length">自动包含：{{ preview.dependencies.join('、') }}</p>
           <p>文件合计 {{ formatBytes(preview.total) }}<template v-if="preview.reusable">，预计复用 {{ formatBytes(preview.reusable) }}</template>（不含管线 JSON）。Client 会核验并跳过相同文件，激活前暂停派单并等待在途任务结束。</p>
-          <button class="button button--primary button--small" :disabled="busy" @click="submit()">部署到 {{ client.sync.resource }}</button>
+          <button class="button button--primary button--small" :disabled="busy || !!preview.issue || !!preview.missing.length || (!!preview.removed.length && !confirmed)" @click="submit()">{{ picked.length ? '部署到' : '清空分配' }} {{ client.sync.resource }}</button>
         </template>
-      </template>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
   </section>

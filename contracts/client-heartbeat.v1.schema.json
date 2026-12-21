@@ -2,47 +2,30 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mahoujin.local/contracts/client-heartbeat.v1.schema.json",
   "title": "Mahoujin Client Heartbeat v1",
-  "description": "The client owns generation resources. Each heartbeat is authoritative: resources omitted from it are removed by the server. Pipelines are published from files or discovered by the client when autoPipelines is true.",
+  "description": "Agent telemetry and installation status. The Server owns the resource profile and pipeline assignments.",
   "type": "object",
   "$defs": {
     "sha256": { "type":"string", "pattern":"^[0-9a-f]{64}$" },
-    "bundleFile": {
-      "type":"object", "additionalProperties":false, "required":["path","size","sha256"],
-      "properties":{
-        "path":{"type":"string","minLength":1,"maxLength":240},
-        "size":{"type":"integer","minimum":1,"maximum":274877906944},
-        "sha256":{"$ref":"#/$defs/sha256"}
-      }
-    },
-    "manifest": {
-      "type":"object", "additionalProperties":false,
-      "required":["id","name","version","pipelines","files","signature"],
-      "properties":{
-        "id":{"$ref":"#/$defs/sha256"},"signature":{"$ref":"#/$defs/sha256"},
-        "name":{"$ref":"#/properties/clientId"},"version":{"$ref":"#/properties/clientId"},
-        "pipelines":{"type":"array","minItems":1,"maxItems":64,"items":{"$ref":"#/$defs/bundleFile"}},
-        "files":{"type":["array","null"],"maxItems":256,"items":{"$ref":"#/$defs/bundleFile"}}
-      }
-    },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})([.](0|[1-9][0-9]{0,8})){2}$" }
   },
   "additionalProperties": false,
   "required": ["clientId", "hostId", "gpus"],
-  "if": {"required":["resources"],"properties":{"resources":{"minItems":1}}},
-  "then": {"required":["workerUrl"]},
+  "dependentRequired": { "sync":["hello","proof","workerUrl"], "hello":["proof"], "proof":["hello"] },
   "properties": {
+    "hello": {"$ref":"#/$defs/sha256"},
+    "proof": {"$ref":"#/$defs/sha256"},
     "sync": {
-      "type":"object", "additionalProperties":false, "required":["resource"],
+      "type":"object", "additionalProperties":false, "required":["resource","binding","profileId"],
       "properties":{
         "resource":{"$ref":"#/properties/clientId"},
-        "acceptFrom":{"type":"array","maxItems":64,"items":{"$ref":"#/properties/clientId"}},
-        "acceptServer":{"type":"boolean"},
+        "acceptFrom":{"type":"array","maxItems":64,"uniqueItems":true,"items":{"$ref":"#/properties/clientId"}},
+        "binding":{"$ref":"#/$defs/sha256"},
+        "profileId":{"$ref":"#/$defs/sha256"},
+        "ready":{"type":"boolean"},
+        "trustedCode":{"type":"boolean"},
+        "externalPython":{"type":"boolean"},
         "shareCache":{"type":"boolean"},
-        "runtimeSha256":{"$ref":"#/$defs/sha256"},
-        "pluginPins":{"type":"object","maxProperties":256,"additionalProperties":{"$ref":"#/$defs/sha256"}},
-        "offers":{"type":"array","maxItems":32,"items":{"$ref":"#/$defs/manifest"}},
-        "installed":{"type":"array","maxItems":64,"items":{"$ref":"#/$defs/sha256"}},
-        "index":{"type":"string","maxLength":256},
+        "installed":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"$ref":"#/$defs/sha256"}},
         "status":{
           "type":"object","additionalProperties":false,"required":["id","state","done","reused"],
           "properties":{
@@ -78,7 +61,7 @@
     "workerUrl": {
       "type": "string",
       "pattern": "^https?://",
-      "description": "Client worker base URL reachable from the server. Required when resources is non-empty."
+      "description": "Client worker base URL reachable from the server. Required for a configured agent."
     },
     "system": {
       "type": "object",
@@ -122,67 +105,6 @@
               { "type": "null" }
             ]
           }
-        }
-      }
-    },
-    "resources": {
-      "type": "array",
-      "maxItems": 32,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["id", "provider", "binding", "capacity", "capability", "enabled"],
-        "if": {"properties":{"capability":{"properties":{"target":{"const":"host"}}}}},
-        "then": {"properties":{"capacity":{"const":1}}},
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 100
-          },
-          "provider": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-            "description": "Client 公开的执行驱动标识，与 capability.id 一致。"
-          },
-          "binding": {"type":"string","pattern":"^[a-f0-9]{64}$"},
-          "capacity": {"type":"integer","minimum":1,"maximum":128},
-          "capability": {
-            "type":"object", "additionalProperties":false,
-            "required":["id","label","target","kinds","discovery","fileUpload"],
-            "properties":{
-              "id":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,31}$"},
-              "label":{"type":"string","minLength":1,"maxLength":100},
-              "target":{"enum":["host","slots"]},
-              "kinds":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"}},
-              "discovery":{"type":"boolean"},
-              "fileUpload":{"type":"boolean"},
-              "example":{"type":"object"}
-            }
-          },
-          "publications": {
-            "type": "array",
-            "maxItems": 64,
-            "description": "由当前资源发布的管线，先发完整定义，确认后可省略 definition。",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["name", "digest"],
-              "properties": {
-                "name": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$" },
-                "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-                "definition": { "$ref": "pipeline.v1.schema.json" }
-              }
-            }
-          },
-          "autoPipelines": {
-            "type": "boolean",
-            "description": "启用后，Client 还可通过自动发现发布本机可执行的工作流。"
-          },
-          "enabled": { "type": "boolean" }
         }
       }
     }

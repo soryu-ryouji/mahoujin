@@ -1,77 +1,22 @@
-# Mahoujin client 配置（TOML）
-# 复制本文件为 mahoujin-client.toml，按实际环境修改。
-
-# 必填：Server HTTP(S) 根地址。
-server_url = "http://192.168.0.10:8080"
-
-# 必填：与 Server 的 --client-token / MAHOUJIN_CLIENT_TOKEN 一致。
+# Mahoujin Agent。所有执行资源和管线由 Server 下发。
+server_url = "http://127.0.0.1:8080"
 token = "替换为 server 的 client token"
-
-# 日志格式可选 console、json，级别可选 debug、info、warn、error。
-# log_format = "console"
-# log_level = "info"
-
-# 可选：client 进程标识，默认主机名。
-# 只跑一个 client 时不需要填写 client_id / host_id。
-# client_id = "gpu-pc-01"
+# client_id = "gpu-pc-01"   # 默认主机名，需稳定且唯一
 # host_id = "gpu-pc-01"
-
-# 可选：worker 监听地址，默认 0.0.0.0:9100。
 # listen = "0.0.0.0:9100"
-
-# 可选：Server 反向访问 worker 的地址；留空自动推断。
-# 跨网段、NAT 或多网卡时再填写。
 # advertise_url = "http://192.168.1.11:9100"
-
-# 可选：nvidia-smi 路径和心跳间隔。
 # nvidia_smi = "nvidia-smi"
 # interval = "5s"
-
-# 可选。填入构建端生成的 Ed25519 公钥即可启用自动更新，需同目录的 updater。
 # update_public_key = "..."
+# log_level = "info"
+# log_format = "console"
 
-# 资源列表。一台机器可以声明多个 [[resources]]。
-[[resources]]
-id = "comfyui-main"                  # 必填：资源唯一标识
-name = "GPU PC 01 / ComfyUI"         # 可选：显示名称
-provider = "comfyui"                 # 必填：comfyui 或 http-job
-base_url = "http://127.0.0.1:8188"   # 必填：资源在本机的地址
-
-# 可选：随 Client 启动本机资源。已运行则复用，--once 和停用的资源不启动。
-# Windows 便携版示例：改好安装路径后取消下面两行的注释。端口须与 base_url 一致。
-# start_dir = 'D:\Tools\ComfyUI'
-# start_command = ['.\python_embeded\python.exe', '-s', 'ComfyUI\main.py', '--windows-standalone-build', '--disable-auto-launch', '--listen', '127.0.0.1', '--port', '8188']
-
-# 可选。每个 JSON 文件定义一条管线，路径相对于此 TOML 文件。
-# pipeline_files = ["character-image.pipeline.json"]
-
-# ComfyUI 省略 pipeline_files 时自动发现。指定文件列表（包括 []）时默认关闭。
-# auto_pipelines = true
-
-# 可选：是否参与调度，默认 true。
-# enabled = true
-
-# 可选。省略 kinds 时开放驱动支持的所有类型。
-# kinds = ["image", "audio", "3d"]
-# allow_file_upload = true
-
-# 可选：局域网接收端，取消注释前需在本资源设置 auto_pipelines = false。
-# 共享端完整配置见 examples/comfyui/lan-source.toml。同步密钥与 token 分开配置。
-# 运行时与插件需额外的本机授权；plugin_python 和 plugin_pins 见 examples/comfyui/server-target.toml。
-# [resources.sync]
-# root = 'D:\Tools\ComfyUI\ComfyUI'
+# 环境变量 MAHOUJIN_SYNC_KEY 为与 Server 一致的独立同步密钥，至少 32 字节。
+# 未配置密钥且未声明 [agent] 时仅监控。密钥已设置时以下都是可选项。
+# [agent]
+# root = 'comfy-data'
 # key_env = 'MAHOUJIN_SYNC_KEY'
-# accept_server = true     # 从 Server 目录部署，不需要其他 Client
-# share_cache = false      # 允许为其他节点提供已装的 Server 文件时改为 true
-# accept_from = ['gpu-a']  # 可选：可信直传来源
-
-# 可在同一 Client 增加云端资源，也可仅保留下方资源作为独立 API 执行机。
-# 网关需实现 contracts/pipelines.md 中的异步 HTTP Job 协议。
-# [[resources]]
-# id = "studio"
-# provider = "http-job"
-# base_url = "https://studio.example.com/v1"
-# token_env = "STUDIO_TOKEN"
-# capacity = 3
-# kinds = ["audio"]
-# pipeline_files = ["http-job-voice.pipeline.json"]
+# share_cache = false
+# accept_from = ['gpu-a']
+# 安装运行时和插件前设置公钥，也可用 MAHOUJIN_SERVER_PUBLIC_KEY。
+# server_public_key = "中心目录签名公钥（Base64）"

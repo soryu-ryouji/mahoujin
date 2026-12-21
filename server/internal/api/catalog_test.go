@@ -24,18 +24,18 @@ func TestPluginAdmission(t *testing.T) {
 	const wheel = "plugins/Example/test-1-py3-none-any.whl"
 	digest := strings.Repeat("a", 64)
 	m := bundle.Manifest{Name: "plugin", Files: []bundle.File{{Path: archive, SHA256: digest, Size: 1}, {Path: wheel, SHA256: digest, Size: 2}}, RequiredNodes: []string{"Example"}}
-	req := bundle.Request{Source: bundle.Server, Target: "gpu"}
-	inv := &bundle.Inventory{AcceptServer: true, PluginPins: bundle.PluginPins{archive: digest}}
+	req := bundle.Request{Target: "gpu"}
+	inv := &bundle.Inventory{}
 	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
-		t.Fatal("missing wheel pin")
+		t.Fatal("code without a trusted key")
 	}
-	inv.PluginPins[wheel] = digest
+	inv.TrustedCode = true
+	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
+		t.Fatal("wheel without Python")
+	}
+	inv.ExternalPython = true
 	if d, err := newDeployment(req, inv, []bundle.Manifest{m}); err != nil || d.Total != 3 {
 		t.Fatal(d, err)
-	}
-	req.Source = "peer"
-	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
-		t.Fatal("executable from a peer")
 	}
 }
 
@@ -85,12 +85,15 @@ path='models/vae/file.gguf'
 	if err = json.Unmarshal(sample, &h); err != nil {
 		t.Fatal(err)
 	}
-	h.Resources[0].Publications = nil
-	h.Sync = &bundle.Inventory{Resource: h.Resources[0].ID, AcceptServer: true, AcceptFrom: []string{"mirror"}}
+
+	h.Hello = strings.Repeat("b", 64)
+	h.Resources = nil
+	h.Sync = &bundle.Inventory{Resource: c.Profile().ID, ProfileID: c.Profile().Digest(), Binding: strings.Repeat("d", 64), AcceptFrom: []string{"mirror"}}
 	beat := func(h model.ClientHeartbeat) *bundle.Control {
 		t.Helper()
+		h.Proof = bundle.ReportProof([]byte(key), h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
 		body, _ := json.Marshal(h)
-		res := performRequest(app, "POST", "/api/v1/client/heartbeat", string(body), "worker")
+		res := performRequest(app, "POST", bundle.HeartbeatPath, string(body), "worker")
 		assertStatus(t, res, 200)
 		var ack struct{ Sync *bundle.Control }
 		if err := json.Unmarshal(res.Body.Bytes(), &ack); err != nil {
@@ -111,7 +114,7 @@ path='models/vae/file.gguf'
 	}
 	deploy := func(target string, status int) bundle.Deployment {
 		t.Helper()
-		body, _ := json.Marshal(bundle.Request{Source: bundle.Server, Target: target, Bundles: []string{offers[1].Revision}})
+		body, _ := json.Marshal(bundle.Request{Target: target, Bundles: []string{offers[1].Revision}})
 		res := performRequest(app, "POST", "/api/v1/deployments", string(body), "admin")
 		assertStatus(t, res, status)
 		var d bundle.Deployment
@@ -128,7 +131,7 @@ path='models/vae/file.gguf'
 		t.Fatal(d)
 	}
 	p := beat(h).Pull
-	if p == nil || p.Source != bundle.Server || p.Mirror != "" || p.Endpoint != "" {
+	if p == nil || p.Mirror != "" || p.Endpoint != "" {
 		t.Fatal(p)
 	}
 	if len(p.Manifests) != 2 || p.Manifests[0].Name != "model" || p.Manifests[1].Name != "starter" {
@@ -156,7 +159,7 @@ path='models/vae/file.gguf'
 	mirror.ClientID = "mirror"
 	mirror.WorkerURL = "http://10.0.0.8:9100"
 	mirror.HostID = "host-b"
-	mirror.Sync = &bundle.Inventory{Resource: h.Sync.Resource, AcceptServer: true, Installed: []string{p.Manifests[0].Revision}}
+	mirror.Sync = &bundle.Inventory{Resource: h.Sync.Resource, ProfileID: c.Profile().Digest(), Binding: h.Sync.Binding, Installed: []string{p.Manifests[0].Revision}}
 	if ctl := beat(mirror); len(ctl.Grants) != 0 || ctl.Pull != nil {
 		t.Fatal("new Client received someone else's plan or an unauthorized grant")
 	}
@@ -164,7 +167,7 @@ path='models/vae/file.gguf'
 	if len(beat(mirror).Grants) != 1 {
 		t.Fatal("mirror not authorized")
 	}
-	if pull := beat(h).Pull; pull.Mirror != "mirror" || pull.Source != bundle.Server || pull.Endpoint != mirror.WorkerURL {
+	if pull := beat(h).Pull; pull.Mirror != "mirror" || pull.Endpoint != mirror.WorkerURL {
 		t.Fatal(pull)
 	}
 	assertStatus(t, performRequest(app, "POST", "/api/v1/deployments/"+p.ID+"/cancel", "", "admin"), 200)

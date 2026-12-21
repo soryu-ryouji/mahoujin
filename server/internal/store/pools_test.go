@@ -55,7 +55,7 @@ func TestPoolUnconfirmedAndRecovery(t *testing.T) {
 	if _, err = s.SyncClientResources(ctx, beat, "http://client", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.CanRestartClient(ctx, beat.ClientID); err != nil || ok {
+	if ok, err := s.CanRestartClient(ctx, beat.ClientID, beat.HostID); err != nil || ok {
 		t.Fatal("an unresolved slot must block restart", err)
 	}
 	beat.Resources[0].Enabled = true

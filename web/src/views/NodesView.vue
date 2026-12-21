@@ -95,18 +95,15 @@ watch(() => nodes.items, () => {
             <td data-label="主机 / 并发"><span class="host-chip">{{ node.capability.target === 'slots' ? '槽位 · ' + node.inUse + ' / ' + node.capacity : node.hostId }}</span><span v-if="node.blocked" class="node-lock-icon" title="主机锁定，需确认 GPU 空闲"><LockKeyhole :size="13" /></span><span v-if="node.clientId && node.clientId !== node.hostId" class="table-subline mono">{{ node.clientId }}</span></td>
             <td data-label="支持管线">
               <div v-if="node.pipelines.length" class="tag-list" :class="{ 'tag-list--muted': !resourceAvailable(node) }">
-                <span v-if="node.autoPipelines" class="tag tag--accent" title="由 Client 从工作流自动发现">自动</span>
                 <span v-for="pipeline in node.pipelines.slice(0, 2)" :key="pipeline" class="tag">{{ pipeline }}</span>
                 <span v-if="node.pipelines.length > 2" class="tag">+{{ node.pipelines.length - 2 }}</span>
               </div>
               <span v-else-if="node.publicationConflicts?.length" class="subtle">无可用管线</span>
-              <span v-else-if="node.autoPipelines" class="subtle">等待自动发现</span>
-              <span v-else class="subtle">未声明</span>
-              <p v-if="node.publicationConflicts?.length" class="status-message" :title="node.publicationConflicts.join('、')">发布冲突 · {{ node.publicationConflicts.join('、') }}</p>
-              <p v-if="node.discoveryError" class="status-message" :title="node.discoveryError">{{ node.discoveryError }}</p>
+              <span v-else class="subtle">等待分配或验证</span>
+              <p v-if="node.publicationConflicts?.length" class="status-message" :title="node.publicationConflicts.join('、')">管线版本冲突 · {{ node.publicationConflicts.join('、') }}</p>
             </td>
             <td data-label="健康状态"><StatusBadge :status="node.health" :label="nodeHealthLabels[node.health]" /><p v-if="node.statusMessage" class="status-message" :title="node.statusMessage">{{ node.statusMessage }}</p></td>
-            <td data-label="最后心跳"><span>{{ formatDate(node.lastHeartbeatAt) }}</span><small class="table-subline">检查 {{ formatDate(node.lastCheckedAt) }}</small><small v-if="node.autoPipelines" class="table-subline">发现 {{ formatDate(node.lastDiscoveredAt) }}</small></td>
+            <td data-label="最后心跳"><span>{{ formatDate(node.lastHeartbeatAt) }}</span><small class="table-subline">检查 {{ formatDate(node.lastCheckedAt) }}</small></td>
             <td data-label="操作" class="align-right"><div class="table-actions">
               <HostUnblockControl v-if="node.blocked" :host-id="node.hostId" compact />
               <button class="icon-button icon-button--small" type="button" title="查看资源详情" aria-label="查看资源详情" @click="openDetails(node)"><Info :size="15" /></button>
@@ -116,7 +113,7 @@ watch(() => nodes.items, () => {
         </table>
       </div>
       <EmptyState v-else-if="!nodes.error && nodes.items.length" title="没有匹配的资源" description="尝试调整搜索关键词或健康状态筛选。" :icon="Search"><button class="button button--secondary button--small" @click="search = ''; healthFilter = ''">清除筛选</button></EmptyState>
-      <EmptyState v-else-if="!nodes.error" title="等待 client 上报资源" description="在目标机器的 mahoujin-client 配置中声明 resources 并启动；停止 client 后，对应资源会自动从列表移除。" :icon="Server" />
+      <EmptyState v-else-if="!nodes.error" title="等待 Agent 接入" description="在 Server 配置资源目录，启动执行 Agent，再到「客户端」分配管线。" :icon="Server" />
     </section>
 
     <NodeDetailsModal :open="detailOpen" :node="detailNode" @close="detailOpen = false" />

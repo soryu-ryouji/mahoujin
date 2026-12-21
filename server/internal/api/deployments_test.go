@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,28 +22,13 @@ func TestDeploymentControl(t *testing.T) {
 	defer db.Close()
 	app := New(db, scheduler.New(db, provider.NewRemoteRegistry("worker", db), t.TempDir(), nil), "admin", "", nil)
 	app.SetClientToken("worker")
-	sample, err := os.ReadFile("../../../contracts/client-heartbeat.v1.example.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var src, dst model.ClientHeartbeat
-	for _, h := range []*model.ClientHeartbeat{&src, &dst} {
-		if err = json.Unmarshal(sample, h); err != nil {
-			t.Fatal(err)
-		}
-		h.Sync = &bundle.Inventory{Resource: h.Resources[0].ID}
-	}
-	dst.ClientID = "client-b"
-	dst.HostID = "host-b"
-	dst.WorkerURL = "http://192.168.1.12:9100"
-	dst.Resources[0].Publications = nil
-	pub := src.Resources[0].Publications[0]
-	m := bundle.Manifest{Name: "bundle", Version: "1", Pipelines: []bundle.File{{Path: pub.Name, Size: 128, SHA256: pub.Digest}}, Signature: strings.Repeat("a", 64)}
-	m.Revision = m.ID()
-	src.Sync.Offers = []bundle.Manifest{m}
+	c := testCatalog(t, "gpu", testDefinition(t, `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}`))
+	app.SetCatalog(c)
+	m := c.Snapshot().Offers[0]
+	dst := model.ClientHeartbeat{ClientID: "client-b", HostID: "host-b", WorkerURL: "http://192.168.1.12:9100", Sync: &bundle.Inventory{Resource: "gpu", ProfileID: c.Profile().Digest(), Binding: strings.Repeat("a", 64), Ready: true}}
 	beat := func(h model.ClientHeartbeat) *bundle.Control {
 		t.Helper()
-		raw, _ := json.Marshal(h)
+		raw := testReport(t, h)
 		resp := performRequest(app, "POST", "/api/v1/client/heartbeat", string(raw), "worker")
 		assertStatus(t, resp, 200)
 		var out struct {
@@ -57,30 +41,19 @@ func TestDeploymentControl(t *testing.T) {
 	}
 	create := func(auth string, status int) bundle.Deployment {
 		t.Helper()
-		data, _ := json.Marshal(bundle.Request{Source: src.ClientID, Target: dst.ClientID, Bundles: []string{m.Revision}})
+		data, _ := json.Marshal(bundle.Request{Target: dst.ClientID, Bundles: []string{m.Revision}})
 		resp := performRequest(app, "POST", "/api/v1/deployments", string(data), auth)
 		assertStatus(t, resp, status)
 		var d bundle.Deployment
 		_ = json.Unmarshal(resp.Body.Bytes(), &d)
 		return d
 	}
-	beat(src)
 	beat(dst)
 	create("worker", 401)
-	create("admin", 400)
-	dst.Sync.AcceptFrom = []string{"offline", src.ClientID}
-	beat(dst)
-	auto, _ := json.Marshal(bundle.Request{Target: dst.ClientID, Bundles: []string{m.Revision}})
-	resp := performRequest(app, "POST", "/api/v1/deployments", string(auto), "admin")
-	assertStatus(t, resp, 202)
-	var d bundle.Deployment
-	if err := json.Unmarshal(resp.Body.Bytes(), &d); err != nil || d.Source != src.ClientID {
-		t.Fatal("auto source selection failed", err)
-	}
+	d := create("admin", 202)
 	create("admin", 409)
 	pull := beat(dst).Pull
-	grants := beat(src).Grants
-	if pull == nil || pull.ID != d.ID || pull.Endpoint != src.WorkerURL || len(grants) != 1 || grants[0].Token != pull.Token || pull.Token == "" {
+	if pull == nil || pull.ID != d.ID || pull.Token == "" {
 		t.Fatal("incorrect transfer grant")
 	}
 	if strings.Contains(performRequest(app, "GET", "/api/v1/clients", "", "admin").Body.String(), pull.Token) {
@@ -88,17 +61,14 @@ func TestDeploymentControl(t *testing.T) {
 	}
 	cancel := "/api/v1/deployments/" + d.ID + "/cancel"
 	assertStatus(t, performRequest(app, "POST", cancel, "", "admin"), 200)
-	if beat(dst).Pull != nil || len(beat(src).Grants) > 0 {
+	if beat(dst).Pull != nil {
 		t.Fatal("cancel did not revoke grants")
 	}
 	d = create("admin", 202)
-	// Simulate the source and target reconnecting to a restarted Server.
+	// Simulate the Agent reconnecting to a restarted Server.
 	app = New(db, scheduler.New(db, provider.NewRemoteRegistry("worker", db), t.TempDir(), nil), "admin", "", nil)
 	app.SetClientToken("worker")
-	if beat(dst).Pull != nil {
-		t.Fatal("plan resumed before source returned")
-	}
-	beat(src)
+	app.SetCatalog(c)
 	if got := beat(dst).Pull; got == nil || got.ID != d.ID || got.Token == pull.Token {
 		t.Fatal("plan not restored or stale ticket")
 	}
@@ -123,8 +93,7 @@ func TestDeploymentControl(t *testing.T) {
 	assertStatus(t, performRequest(app, "POST", "/api/v1/deployments/"+d.ID+"/cancel", "", "admin"), 409)
 	dst.Sync.Status.State = "complete"
 	dst.Sync.Installed = []string{m.Revision}
-	dst.Resources[0].Publications = src.Resources[0].Publications
-	if beat(dst).Pull != nil || len(beat(src).Grants) > 0 {
+	if beat(dst).Pull != nil {
 		t.Fatal("completed deployment still active")
 	}
 	plans, err := db.Deployments(t.Context())
@@ -139,11 +108,11 @@ func TestDeploymentControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"current", "next"} {
-		if _, _, err = db.CreateJob(ctx, model.Job{ID: id, IdempotencyKey: id, Pipeline: pub.Name, Provider: n.Provider, Kind: "image", Input: []byte("{}"), Status: model.JobQueued}); err != nil {
+		if _, _, err = db.CreateJob(ctx, model.Job{ID: id, IdempotencyKey: id, Pipeline: m.Pipelines[0].Path, Provider: n.Provider, Kind: "image", Input: []byte("{}"), Status: model.JobQueued}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if claimed, err := db.ClaimJob(ctx, "current", n, pub.Name, time.Now()); err != nil || !claimed {
+	if claimed, err := db.ClaimJob(ctx, "current", n, m.Pipelines[0].Path, time.Now()); err != nil || !claimed {
 		t.Fatal(err)
 	}
 	d = create("admin", 202)
@@ -154,7 +123,7 @@ func TestDeploymentControl(t *testing.T) {
 	if err = db.FinishJob(ctx, "current", model.JobSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := db.ClaimJob(ctx, "next", n, pub.Name, time.Now()); err != nil || claimed {
+	if claimed, err := db.ClaimJob(ctx, "next", n, m.Pipelines[0].Path, time.Now()); err != nil || claimed {
 		t.Fatal("new job claimed during drain", err)
 	}
 	if beat(dst).Activate != d.ID {

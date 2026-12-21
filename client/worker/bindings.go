@@ -46,16 +46,16 @@ func bind(client, host string, r Resource) (*binding, error) {
 		}
 		c := comfyui.NewClient()
 		if r.ComfyKeyEnv != "" {
-			if r.AutoPipelines || !explicit {
-				return nil, fmt.Errorf("comfy_api_key_env 必须指定 pipeline_files 并关闭自动发现")
+			if !explicit {
+				return nil, fmt.Errorf("付费节点必须绑定明确的管线")
 			}
 			secret, err = credential(r.ComfyKeyEnv, r.Enabled)
 			c.PartnerKey = secret
 		}
 		def = comfyui.Definition(c)
 	case httpjob.ID:
-		if r.ComfyKeyEnv != "" || r.AutoPipelines || (r.Enabled && !explicit) {
-			return nil, fmt.Errorf("HTTP Job 需要声明 pipeline_files，不支持自动发现及 comfy_api_key_env")
+		if r.ComfyKeyEnv != "" || (r.Enabled && !explicit) {
+			return nil, fmt.Errorf("HTTP Job 需要绑定管线且不能配置 ComfyUI 凭据")
 		}
 		n.HostID = ""
 		secret, err = credential(r.TokenEnv, r.Enabled)
@@ -78,14 +78,12 @@ func bind(client, host string, r Resource) (*binding, error) {
 		}
 		d.Kinds = slices.Clone(r.Kinds)
 	}
-	_, canDiscover := def.Driver.(provider.Discoverer)
 	_, canUpload := def.Driver.(provider.FileUploader)
-	if r.AutoPipelines && !canDiscover || r.AllowFileUpload != nil && *r.AllowFileUpload && !canUpload {
+	if r.AllowFileUpload != nil && *r.AllowFileUpload && !canUpload {
 		return nil, fmt.Errorf("驱动不支持请求的操作")
 	}
-	d.Discovery = r.AutoPipelines
 	d.FileUpload = canUpload && (r.AllowFileUpload == nil || *r.AllowFileUpload)
-	public := model.ClientResource{ID: r.ID, Name: r.Name, Provider: n.Provider, AutoPipelines: r.AutoPipelines, Enabled: r.Enabled, Capacity: r.Capacity, Capability: d}
+	public := model.ClientResource{ID: r.ID, Name: r.Name, Provider: n.Provider, Enabled: r.Enabled, Capacity: r.Capacity, Capability: d}
 	var published []string
 	for _, p := range r.Definitions {
 		if p.Provider != n.Provider || slices.Contains(published, p.Name) || !slices.Contains(d.Kinds, p.Kind) {
@@ -93,18 +91,6 @@ func bind(client, host string, r Resource) (*binding, error) {
 		}
 		if err := def.ValidateConfig(p.Config); err != nil {
 			return nil, fmt.Errorf("管线 %s: %w", p.Name, err)
-		}
-		if def.Schema != nil {
-			required := def.Schema(p.Config)
-			if p.InputSchema == nil {
-				p.InputSchema = required
-			} else if required != nil {
-				for _, key := range required.Required {
-					if !slices.Contains(p.InputSchema.Required, key) {
-						p.InputSchema.Required = append(p.InputSchema.Required, key)
-					}
-				}
-			}
 		}
 		pub, err := p.Publication()
 		if err != nil {

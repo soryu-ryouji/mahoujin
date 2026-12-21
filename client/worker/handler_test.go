@@ -31,7 +31,7 @@ func TestPublicationRestrictsExecutionToPublishedConfiguration(t *testing.T) {
 	r.Publications[0].Definition.Config = json.RawMessage(`{"model":"wrong"}`)
 	for _, modelName := range []string{"tts", "wrong"} {
 		p := model.Pipeline{Name: "demo", Kind: "audio", Provider: "http-job", Config: json.RawMessage(`{"model":"` + modelName + `"}`)}
-		if w.byID["node"].allows(t.Context(), p) != (modelName == "tts") {
+		if w.byID["node"].allows(p) != (modelName == "tts") {
 			t.Fatalf("unexpected authorization for model %s", modelName)
 		}
 	}
@@ -48,7 +48,7 @@ func TestResourceEnforcesLocalPolicy(t *testing.T) {
 	r := w.Resources()[0]
 	r.Publications[0].Name = "other"
 	r.Capability.Kinds[0] = "image"
-	if r.Capacity != 2 || r.Capability.Target != "slots" || r.Capability.FileUpload || r.Capability.Discovery {
+	if r.Capacity != 2 || r.Capability.Target != "slots" || r.Capability.FileUpload {
 		t.Fatal(r)
 	}
 	if got := invoke(w, "check", "bad", r.Binding, "{}"); got.Code != 401 {
@@ -73,8 +73,8 @@ func TestResourceEnforcesLocalPolicy(t *testing.T) {
 func TestUnsupportedConfigFailsClosed(t *testing.T) {
 	for _, r := range []Resource{
 		{Provider: "unknown"}, {Provider: "comfyui", Capacity: 2}, {Provider: "comfyui", Kinds: []model.PipelineKind{"video"}},
-		{Provider: "http-job", AutoPipelines: true}, {Provider: "http-job", TokenEnv: "NO_SUCH_SECRET"},
-		{Provider: "comfyui", ComfyKeyEnv: "KEY", AutoPipelines: true},
+		{Provider: "http-job", TokenEnv: "NO_SUCH_SECRET"},
+		{Provider: "comfyui", ComfyKeyEnv: "KEY"},
 	} {
 		r.ID = "node"
 		r.BaseURL = "https://example.test"
@@ -86,11 +86,17 @@ func TestUnsupportedConfigFailsClosed(t *testing.T) {
 	}
 }
 
-func TestDiscoveredTemplateCannotBeReplacedByServer(t *testing.T) {
+func TestAssignedTemplateCannotBeReplacedByRequest(t *testing.T) {
 	graph := json.RawMessage(`{"workflow":{"1":{"class_type":"Example","inputs":{"text":"{{prompt}}"}}}}`)
 	p := model.Pipeline{Name: "voice", Provider: "comfyui", Kind: "audio", Config: graph}
-	b := binding{public: model.ClientResource{AutoPipelines: true}, workflows: map[string]string{"voice": p.Digest()}}
-	if !b.allows(t.Context(), p) {
+	def := model.PipelineInput{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: graph, Description: "assigned"}
+	pub, err := def.Publication()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Config = pub.Definition.Config
+	b := binding{public: model.ClientResource{Publications: []model.Publication{pub}}}
+	if !b.allows(p) {
 		t.Fatal("original rejected")
 	}
 	for _, field := range []string{"graph", "name", "kind"} {
@@ -103,7 +109,7 @@ func TestDiscoveredTemplateCannotBeReplacedByServer(t *testing.T) {
 		case "kind":
 			changed.Kind = "image"
 		}
-		if b.allows(t.Context(), changed) {
+		if b.allows(changed) {
 			t.Fatal("accepted modified " + field)
 		}
 	}

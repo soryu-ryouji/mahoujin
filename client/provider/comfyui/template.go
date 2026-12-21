@@ -7,14 +7,16 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"mahoujin/contracts/model"
 )
 
 type pipelineConfig struct {
 	Workflow json.RawMessage `json:"workflow"`
 }
 
-var exactPlaceholder = regexp.MustCompile(`^\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}$`)
-var embeddedPlaceholder = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}`)
+var exactPlaceholder = regexp.MustCompile("^" + model.ComfyUIPlaceholder + "$")
+var embeddedPlaceholder = regexp.MustCompile(model.ComfyUIPlaceholder)
 
 func ValidateConfig(configJSON json.RawMessage) error {
 	var config pipelineConfig

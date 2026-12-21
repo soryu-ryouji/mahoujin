@@ -26,8 +26,8 @@ func TestSignedBundleDependencies(t *testing.T) {
 	m.DependsOn = []string{digest}
 	m.Pipelines = []File{{Path: "image", Size: 1, SHA256: digest}}
 	m.Revision = m.ID()
-	if !m.Valid() || (Inventory{Resource: "gpu", Offers: []Manifest{m}}).Valid() {
-		t.Fatal("independent peer offered Server dependencies")
+	if !m.Valid() {
+		t.Fatal("pipeline bundle with dependencies rejected")
 	}
 }
 

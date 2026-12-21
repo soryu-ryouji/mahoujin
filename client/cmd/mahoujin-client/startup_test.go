@@ -50,7 +50,7 @@ func TestColdStartResource(t *testing.T) {
 	dir := t.TempDir()
 	start := &resource.Start{Dir: dir, Command: []string{exe, "-test.run=^TestLaunchHelper$", "--", "private argument"}}
 	resources := []resource.Resource{
-		{ID: "local", Provider: "comfyui", Enabled: true, BaseURL: "http://" + endpoint, Start: start, AutoPipelines: true},
+		{ID: "local", Provider: "comfyui", Enabled: true, BaseURL: "http://" + endpoint, Start: start},
 		{ID: "external", Provider: "comfyui", Enabled: true, BaseURL: "https://example.test"},
 		{ID: "disabled", Provider: "comfyui", BaseURL: "http://localhost", Start: start},
 	}
@@ -63,7 +63,7 @@ func TestColdStartResource(t *testing.T) {
 		t.Fatal("--once started resources")
 	}
 	options.Once = false
-	resources[0].Sync = &resource.Sync{AcceptServer: true}
+	resources[0].Sync = &resource.Sync{}
 	if p := startResources(t.Context(), slog.Default(), options, w, true); len(p) != 0 {
 		t.Fatal("launched before first plugin installation")
 	}
@@ -90,7 +90,7 @@ func TestColdStartResource(t *testing.T) {
 	}
 	full := w.Resources()
 	waiting := pending.snapshot(full)
-	if waiting[0].Enabled || !waiting[0].AutoPipelines || !waiting[1].Enabled || waiting[2].Enabled || !full[0].Enabled {
+	if waiting[0].Enabled || !waiting[1].Enabled || waiting[2].Enabled || !full[0].Enabled {
 		t.Fatalf("unexpected startup snapshot: %+v", waiting)
 	}
 	listener, err := net.Listen("tcp", endpoint)

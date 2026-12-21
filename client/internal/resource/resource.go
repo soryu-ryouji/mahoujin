@@ -1,4 +1,4 @@
-// Package resource contains private Client configuration. Never send this type to the Server.
+// Package resource holds the local execution state derived from the Server profile. Never send this type to the Server.
 package resource
 
 import (
@@ -12,25 +12,16 @@ type Start struct {
 	Dir     string
 }
 
-// Sync is opt-in: only explicitly listed files can be served and only
-// locally trusted sources may install bundles into this ComfyUI root.
+// Sync is derived from the authenticated profile and local trust settings.
 type Sync struct {
-	Root          string            `toml:"root"`
-	AcceptServer  bool              `toml:"accept_server"`
-	ShareCache    bool              `toml:"share_cache"`
-	RuntimeSHA256 string            `toml:"runtime_sha256"`
-	PluginPython  string            `toml:"plugin_python"`
-	PluginPins    bundle.PluginPins `toml:"plugin_pins"`
-	KeyEnv        string            `toml:"key_env"`
-	AcceptFrom    []string          `toml:"accept_from"`
-	Bundles       []Bundle          `toml:"bundles"`
-}
-
-type Bundle struct {
-	Name      string   `toml:"name"`
-	Version   string   `toml:"version"`
-	Pipelines []string `toml:"pipelines"`
-	Files     []string `toml:"files"`
+	Bootstrap     *bundle.Bootstrap
+	Root, KeyEnv  string
+	TrustedCode   bool
+	ShareCache    bool
+	AcceptFrom    []string
+	RuntimeSHA256 string
+	PluginPins    bundle.PluginPins
+	PluginPython  string
 }
 
 type Resource struct {
@@ -39,9 +30,9 @@ type Resource struct {
 	ComfyKeyEnv, TokenEnv       string
 	Start                       *Start `json:"-"`
 
-	Definitions            []model.PipelineInput
-	Kinds                  []model.PipelineKind
-	Capacity               int
-	AutoPipelines, Enabled bool
-	AllowFileUpload        *bool
+	Definitions     []model.PipelineInput
+	Kinds           []model.PipelineKind
+	Capacity        int
+	Enabled         bool
+	AllowFileUpload *bool
 }

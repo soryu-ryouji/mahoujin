@@ -19,47 +19,12 @@
       "temperature": 61
     }
   ],
-  "resources": [
-    {
-      "id": "comfyui-main",
-      "name": "GPU PC / ComfyUI",
-      "provider": "comfyui",
-      "publications": [
-        {
-          "name": "character-image",
-          "digest": "e21984e8f1612630769ba3562bc152d48b3b52412e23aa390796b902455479a9",
-          "definition": {
-            "name": "character-image",
-            "kind": "image",
-            "provider": "comfyui",
-            "description": "Test character-image",
-            "config": {
-              "workflow": {
-                "1": {
-                  "class_type": "Test",
-                  "inputs": {}
-                }
-              }
-            }
-          }
-        }
-      ],
-      "autoPipelines": false,
-      "enabled": true,
-      "capacity": 1,
-      "capability": {
-        "id": "comfyui",
-        "label": "ComfyUI",
-        "target": "host",
-        "kinds": [
-          "image",
-          "audio",
-          "3d"
-        ],
-        "discovery": false,
-        "fileUpload": true
-      },
-      "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-  ]
+  "hello": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "proof": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "sync": {
+    "resource": "comfyui-main",
+    "profileId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "binding": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "ready": true
+  }
 }

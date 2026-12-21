@@ -32,45 +32,16 @@ token = "替换为 server 的 client token"
 # 可选。填入构建端生成的 Ed25519 公钥即可启用自动更新，需同目录的 updater。
 # update_public_key = "..."
 
-[[resources]]
-id = "comfyui-main"
-name = "GPU PC 01 / ComfyUI"
-provider = "comfyui"
-base_url = "http://127.0.0.1:8188"
-
-# 可选：随 Client 启动本机资源。已运行则复用，--once 和停用的资源不启动。
-# Windows 便携版示例：改好安装路径后取消下面两行的注释。端口须与 base_url 一致。
-# start_dir = 'D:\Tools\ComfyUI'
-# start_command = ['.\python_embeded\python.exe', '-s', 'ComfyUI\main.py', '--windows-standalone-build', '--disable-auto-launch', '--listen', '127.0.0.1', '--port', '8188']
-
-# 默认自动发现 API Format 工作流。同时使用本地管线文件时启用下列两项。
-# pipeline_files = ["manual-sfx.pipeline.json"]
-# auto_pipelines = true
-
-# 可选。省略 kinds 时开放驱动支持的所有类型。
-# kinds = ["image", "audio", "3d"]
-# allow_file_upload = true
-
-# 可选：局域网接收端，取消注释前需在本资源设置 auto_pipelines = false。
-# 同步密钥与 token 分开配置，accept_from 使用源 Client 的 client_id。
-# 运行时与插件需额外的本机授权；plugin_python 和 plugin_pins 见 examples/comfyui/server-target.toml。
-# [resources.sync]
-# root = 'D:\Tools\ComfyUI\ComfyUI'
+# Server 下发资源策略和完整分配。本机不再声明资源、启动命令或管线。
+# 设置独立的 MAHOUJIN_SYNC_KEY 环境变量（至少 32 字节）即可接入。
+# 未设置密钥且无 [agent] 时仅监控。
+# [agent]
+# root = 'comfy-data'
 # key_env = 'MAHOUJIN_SYNC_KEY'
-# accept_server = true     # 从 Server 目录部署，不需要其他 Client
-# share_cache = false      # 允许为其他节点提供已装的 Server 文件时改为 true
-# accept_from = ['gpu-a']  # 可选：可信直传来源
-
-# 可在同一 Client 增加云端资源，也可仅保留下方资源作为独立 API 执行机。
-# 网关需实现 contracts/pipelines.md 中的异步 HTTP Job 协议。
-# [[resources]]
-# id = "studio"
-# provider = "http-job"
-# base_url = "https://studio.example.com/v1"
-# token_env = "STUDIO_TOKEN"
-# capacity = 3
-# kinds = ["audio"]
-# pipeline_files = ["http-job-voice.pipeline.json"]
+# 安装运行时和插件前设置公钥，也可用 MAHOUJIN_SERVER_PUBLIC_KEY。
+# server_public_key = "中心目录签名公钥（Base64）"
+# share_cache = false
+# accept_from = ['gpu-a']
 `
 
 // runClientSubcommand handles commands that do not start the client.

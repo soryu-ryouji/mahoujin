@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"mahoujin/contracts/model"
@@ -27,12 +26,10 @@ type Worker struct {
 }
 
 type binding struct {
-	public    model.ClientResource
-	local     model.Node
-	driver    provider.Definition
-	secret    string
-	mu        sync.RWMutex
-	workflows map[string]string
+	public model.ClientResource
+	local  model.Node
+	driver provider.Definition
+	secret string
 }
 
 func New(client, host, token string, resources []Resource) (*Worker, error) {
@@ -54,7 +51,7 @@ func New(client, host, token string, resources []Resource) (*Worker, error) {
 	return w, nil
 }
 
-// Resources returns a detached heartbeat snapshot. Modifying it cannot
+// Resources returns a detached snapshot of the active bindings. Modifying it cannot
 // change the allowlist enforced by running handlers.
 func (w *Worker) Resources() []model.ClientResource {
 	result := slices.Clone(w.resources)
@@ -151,12 +148,6 @@ func (b *binding) execute(r *http.Request, op string, in provider.Request, res *
 	switch op {
 	case "check":
 		return d.Check(ctx, n)
-	case "discover":
-		if !cap.Discovery {
-			break
-		}
-		res.Discovery, err = b.discover(ctx)
-		return err
 	case "upload":
 		if !cap.FileUpload {
 			break
@@ -169,7 +160,7 @@ func (b *binding) execute(r *http.Request, op string, in provider.Request, res *
 		return err
 	case "submit":
 		p := in.Pipeline
-		if p == nil || p.Provider != n.Provider || !slices.Contains(cap.Kinds, p.Kind) || !b.allows(ctx, *p) {
+		if p == nil || p.Provider != n.Provider || !slices.Contains(cap.Kinds, p.Kind) || !b.allows(*p) {
 			break
 		}
 		if err := b.driver.ValidateConfig(p.Config); err != nil {
@@ -200,71 +191,13 @@ func (b *binding) execute(r *http.Request, op string, in provider.Request, res *
 	return provider.Safe(errors.New("Client 未授权该操作、管线或类型"))
 }
 
-func (b *binding) discover(ctx context.Context) (*model.NodeDiscovery, error) {
-	d, err := b.driver.Driver.(provider.Discoverer).Discover(ctx, b.local)
-	if err != nil {
-		return nil, err
-	}
-	allowed := map[string]string{}
-	filtered := d.Workflows[:0]
-	for _, w := range d.Workflows {
-		if w.Executable {
-			if !slices.Contains(b.public.Capability.Kinds, w.Kind) {
-				continue
-			}
-			if err := b.driver.ValidateConfig(w.Config); err != nil {
-				return nil, err
-			}
-			if b.driver.Schema != nil {
-				w.InputSchema = b.driver.Schema(w.Config)
-			}
-			if slices.ContainsFunc(b.public.Publications, func(pub model.Publication) bool { return pub.Name == w.Pipeline }) {
-				w.Executable = false
-				w.ImportStatus = "conflict"
-				w.Message = "与 pipeline_files 名称冲突"
-			} else {
-				pub, err := w.Publication(b.public.Provider)
-				if err != nil {
-					return nil, err
-				}
-				if _, exists := allowed[w.Pipeline]; exists {
-					return nil, fmt.Errorf("工作流名称冲突 %s", w.Pipeline)
-				}
-				allowed[w.Pipeline] = pub.Definition.Revision()
-			}
-		}
-		filtered = append(filtered, w)
-	}
-	for i, msg := range d.Warnings {
-		d.Warnings[i] = b.redact(msg)
-	}
-	d.Workflows = filtered
-	b.mu.Lock()
-	b.workflows = allowed
-	b.mu.Unlock()
-	return &d, nil
-}
-
-func (b *binding) allows(ctx context.Context, p model.Pipeline) bool {
+func (b *binding) allows(p model.Pipeline) bool {
 	for _, pub := range b.public.Publications {
 		if pub.Name == p.Name {
 			return pub.Definition.Revision() == p.Digest()
 		}
 	}
-	if !b.public.AutoPipelines {
-		return false
-	}
-	b.mu.RLock()
-	empty := b.workflows == nil
-	b.mu.RUnlock()
-	if empty {
-		if _, err := b.discover(ctx); err != nil {
-			return false
-		}
-	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.workflows[p.Name] == p.Digest()
+	return false
 }
 
 // Record execution metadata only. Never serialize the request, workflow, or
@@ -282,7 +215,7 @@ func (w *Worker) logOperation(ctx context.Context, b *binding, op string, in pro
 	}
 	if err != nil {
 		message = "执行接口调用失败"
-		if op != "check" && op != "discover" {
+		if op != "check" {
 			level = slog.LevelWarn
 		}
 		if ctx.Err() != nil {

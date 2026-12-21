@@ -21,12 +21,8 @@ func TestInitConfigCreatesLoadableFile(t *testing.T) {
 	if file.ServerURL != "http://127.0.0.1:8080" || !strings.Contains(file.Token, "替换") {
 		t.Fatalf("generated config = %#v", file)
 	}
-	resources, err := file.NormalizeResources()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resources) != 1 || resources[0].Provider != "comfyui" || !resources[0].AutoPipelines {
-		t.Fatalf("generated resources = %#v", resources)
+	if file.Agent != nil || strings.Contains(clientConfigTemplate, "[[resources]]") {
+		t.Fatal("template must not publish local resources")
 	}
 
 	if err := runInitConfig([]string{path}); err == nil {

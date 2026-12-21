@@ -59,11 +59,11 @@ func TestSplitPipelineDeployment(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			downloads.Store(0)
-			r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: server.URL, Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC", AcceptServer: true}}
+			r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: server.URL, Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC"}}
 			m := manager(t, "A", r)
 			m.ConfigureServer(server.URL, nil)
 			prepare := func(id string, packs ...bundle.Manifest) *bundle.Control {
-				c := &bundle.Control{Pull: &bundle.Pull{ID: id, Source: bundle.Server, Resource: "gpu", Token: "ticket", Manifests: packs}}
+				c := &bundle.Control{Pull: &bundle.Pull{ID: id, Resource: "gpu", Token: "ticket", Manifests: packs}}
 				m.Advance(t.Context(), c, "host", "token")
 				m.wg.Wait()
 				return c
@@ -79,7 +79,7 @@ func TestSplitPipelineDeployment(t *testing.T) {
 			}
 			if legacy {
 				deploy("legacy", 0, old)
-				prepare("conflict", models, game)
+				prepare("conflict", old, models, game)
 				if st := m.Status().Status; st.State != "failed" || !strings.Contains(st.Message, "both") || len(m.Status().Installed) != 1 {
 					t.Fatal("old bundle silently replaced", st)
 				}
@@ -88,12 +88,13 @@ func TestSplitPipelineDeployment(t *testing.T) {
 				if defs := m.Resources()[0].Definitions; len(defs) != 1 || defs[0].Name != "game" || downloads.Load() != 2 {
 					t.Fatal("expected only game and its model")
 				}
-				deploy("second", weight.Size, models, detail)
+				deploy("second", weight.Size, models, game, detail)
 				if len(m.Resources()[0].Definitions) != 2 || len(m.Status().Installed) != 3 {
 					t.Fatal("adding detail replaced game or duplicated shared models")
 				}
 			}
 			deploy("upgrade", weight.Size, models, game, detail, both)
+			r.Sync.Bootstrap.Assigned = m.Status().Installed
 			restored := manager(t, "A", r)
 			if len(restored.Status().Installed) != 4 || len(restored.Resources()[0].Definitions) != 2 || downloads.Load() != 3 {
 				t.Fatal("expected only two pipeline downloads and one model download", downloads.Load())
@@ -104,7 +105,7 @@ func TestSplitPipelineDeployment(t *testing.T) {
 
 func TestDependencyResumeAfterDisconnect(t *testing.T) {
 	t.Setenv("TEST_SYNC", strings.Repeat("k", 32))
-	r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC", AcceptServer: true}}
+	r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC"}}
 	m := manager(t, "A", r)
 	sign := func(b bundle.Manifest) bundle.Manifest {
 		b.Revision = b.ID()
@@ -134,7 +135,7 @@ func TestDependencyResumeAfterDisconnect(t *testing.T) {
 	}))
 	defer server.Close()
 	m.ConfigureServer(server.URL, nil)
-	c := &bundle.Control{Pull: &bundle.Pull{ID: "missing", Source: bundle.Server, Resource: "gpu", Token: "ticket", Manifests: []bundle.Manifest{root}}}
+	c := &bundle.Control{Pull: &bundle.Pull{ID: "missing", Resource: "gpu", Token: "ticket", Manifests: []bundle.Manifest{root}}}
 	advance := func() { m.Advance(t.Context(), c, "host", "token") }
 	advance()
 	m.wg.Wait()
@@ -172,13 +173,14 @@ func TestDependencyResumeAfterDisconnect(t *testing.T) {
 	if m.Status().Status.State != "complete" {
 		t.Fatal("lost completion ack")
 	}
+	r.Sync.Bootstrap.Assigned = m.Status().Installed
 	if len(manager(t, "A", r).Status().Installed) != 2 {
 		t.Fatal("dependency chain did not survive restart")
 	}
 	dep.Version = "v2"
 	c.Activate = ""
 	c.Pull.ID = "upgrade"
-	c.Pull.Manifests = []bundle.Manifest{sign(dep)}
+	c.Pull.Manifests = []bundle.Manifest{sign(dep), root}
 	advance()
 	m.wg.Wait()
 	if st := m.Status().Status; st.State != "failed" || !strings.Contains(st.Message, "依赖") || hits.Load() != 2 {
