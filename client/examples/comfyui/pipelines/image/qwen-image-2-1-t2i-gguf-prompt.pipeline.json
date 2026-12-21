@@ -1,0 +1,148 @@
+{
+  "name": "comfyui-qwen-image-2-1-t2i-gguf-prompt",
+  "provider": "comfyui",
+  "kind": "image",
+  "description": "Qwen Image 2.1 GGUF 文生图，适合角色、道具、场景和 3D 参考图。传 prompt、negative（可为空）、width、height 和 seed。建议 1024×1024 或 1280×720，单张 PNG，不接收参考图。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "description": "画面中的主体、构图、风格与细节。"
+      },
+      "negative": {
+        "type": "string",
+        "description": "不希望出现的内容；没有时传空字符串。"
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 16,
+        "description": "像素数，建议取 16 的倍数，宽高乘积约 100 万像素。"
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 16,
+        "description": "像素数，建议取 16 的倍数，宽高乘积约 100 万像素。"
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "非负整数随机种子。"
+      },
+      "title": {
+        "type": "string",
+        "description": "旧调用兼容字段，可省略，不控制输出文件名。"
+      }
+    },
+    "required": [
+      "height",
+      "negative",
+      "prompt",
+      "seed",
+      "width"
+    ],
+    "additionalProperties": false
+  },
+  "outputs": [
+    {
+      "mediaType": "image/png"
+    }
+  ],
+  "config": {
+    "workflow": {
+      "461": {
+        "class_type": "SaveImageAdvanced",
+        "inputs": {
+          "filename_prefix": "mahoujin/image/Qwen_image_2.1",
+          "format": "png",
+          "format.bit_depth": "8-bit",
+          "format.input_color_space": "sRGB",
+          "images": [
+            "475",
+            0
+          ]
+        }
+      },
+      "471": {
+        "class_type": "TextEncodeQwenImage21",
+        "inputs": {
+          "clip": [
+            "472",
+            0
+          ],
+          "negative_prompt": "{{negative}}",
+          "prompt": "{{prompt}}",
+          "resolution": 1024
+        }
+      },
+      "472": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "qwen3vl_8b_w4a8.safetensors",
+          "device": "default",
+          "type": "qwen_image"
+        }
+      },
+      "473": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+        }
+      },
+      "474": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": "{{height}}",
+          "width": "{{width}}"
+        }
+      },
+      "475": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "476",
+            0
+          ],
+          "vae": [
+            "473",
+            0
+          ]
+        }
+      },
+      "476": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 2.5,
+          "denoise": 1,
+          "latent_image": [
+            "474",
+            0
+          ],
+          "model": [
+            "478",
+            0
+          ],
+          "negative": [
+            "471",
+            1
+          ],
+          "positive": [
+            "471",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "seed": "{{seed}}",
+          "steps": 30
+        }
+      },
+      "478": {
+        "class_type": "UnetLoaderGGUF",
+        "inputs": {
+          "unet_name": "qwen_image_2.1-Q4_K.gguf"
+        }
+      }
+    }
+  }
+}

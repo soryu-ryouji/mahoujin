@@ -109,6 +109,8 @@ base_url = "http://127.0.0.1:8188"
 | `token_env` | 否 | HTTP Job 的 Bearer 密钥环境变量名。HTTPS 或回环 HTTP |
 | `allow_file_upload` | 否 | 允许任务参考文件上传，当前两种驱动默认开启 |
 
+多台机器部署相同的图像、3D 和音效管线时，可以复用 [ComfyUI 管线样例与模型校验清单](examples/comfyui/README.md)。各机单独配置地址、身份、凭据和启动命令。
+
 ### 随 Client 启动本机资源
 
 如果 ComfyUI 需要手动启动，在已有的 `[[resources]]` 下加 `start_dir` 和 `start_command` 即可。例如，Windows 便携版直接调用自带的 Python，避免启动脚本里的 `pause`，也不自动打开浏览器：

@@ -1,0 +1,144 @@
+{
+  "name": "comfyui-stable-audio-sfx",
+  "provider": "comfyui",
+  "kind": "audio",
+  "description": "Stable Audio Open 1.0 文生音效，适用于游戏交互、碰撞和环境声，不用于歌词歌曲。用英文 prompt 描述材质和动作，传 negative（可为空）、seconds（1–47 秒）、seed 和 title。输出 320 kbps MP3，实际长度可能略有偏差。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "description": "英文音效描述，建议写明声音来源、材质、动作和环境。"
+      },
+      "negative": {
+        "type": "string",
+        "description": "不希望出现的内容；没有时传空字符串。"
+      },
+      "seconds": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 47,
+        "description": "目标时长（秒），可有小数。"
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "非负整数随机种子。"
+      },
+      "title": {
+        "type": "string",
+        "description": "文件名前缀，使用不带路径和扩展名的短名称。"
+      }
+    },
+    "required": [
+      "negative",
+      "prompt",
+      "seconds",
+      "seed",
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "outputs": [
+    {
+      "mediaType": "audio/mpeg"
+    }
+  ],
+  "config": {
+    "workflow": {
+      "10": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "t5-base.safetensors",
+          "device": "default",
+          "type": "stable_audio"
+        }
+      },
+      "11": {
+        "class_type": "EmptyLatentAudio",
+        "inputs": {
+          "batch_size": 1,
+          "seconds": "{{seconds}}"
+        }
+      },
+      "12": {
+        "class_type": "VAEDecodeAudio",
+        "inputs": {
+          "samples": [
+            "3",
+            0
+          ],
+          "vae": [
+            "4",
+            2
+          ]
+        }
+      },
+      "20": {
+        "class_type": "SaveAudioAdvanced",
+        "inputs": {
+          "audio": [
+            "12",
+            0
+          ],
+          "filename_prefix": "mahoujin/audio/sfx/{{title}}",
+          "format": "mp3",
+          "format.quality": "320k"
+        }
+      },
+      "3": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 4.98,
+          "denoise": 1,
+          "latent_image": [
+            "11",
+            0
+          ],
+          "model": [
+            "4",
+            0
+          ],
+          "negative": [
+            "7",
+            0
+          ],
+          "positive": [
+            "6",
+            0
+          ],
+          "sampler_name": "dpmpp_3m_sde_gpu",
+          "scheduler": "exponential",
+          "seed": "{{seed}}",
+          "steps": 50
+        }
+      },
+      "4": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "stable-audio-open-1.0.safetensors"
+        }
+      },
+      "6": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "10",
+            0
+          ],
+          "text": "{{prompt}}"
+        }
+      },
+      "7": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "10",
+            0
+          ],
+          "text": "{{negative}}"
+        }
+      }
+    }
+  }
+}
