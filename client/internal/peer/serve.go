@@ -24,8 +24,8 @@ type blob struct {
 	owners   []string
 }
 
-// Only local, explicitly selected pipeline publications and files are indexed.
-// Installing a bundle never implicitly authorizes re-sharing its content.
+// Only locally selected publications are offered as independent peer bundles.
+// Server cache replicas have a separate, explicit share_cache opt-in.
 func (m *Manager) Index(ctx context.Context, resources []model.ClientResource) {
 	if m == nil || len(m.cfg.Bundles) == 0 {
 		return
@@ -103,14 +103,35 @@ func (m *Manager) proof(ticket, source, target, digest string, minute int64) str
 func (m *Manager) authorized(auth, digest string, now time.Time) (blob, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	obj, ok := m.blobs[digest]
-	if !ok || !now.Before(m.expires) {
+	obj := m.blobs[digest]
+	if !now.Before(m.expires) {
 		return blob{}, false
 	}
 	for _, g := range m.grants {
 		for _, slot := range []int64{now.Unix() / 60, now.Unix()/60 - 1, now.Unix()/60 + 1} {
-			if hmac.Equal([]byte(auth), []byte(m.proof(g.Token, m.id, g.Target, digest, slot))) && slices.ContainsFunc(obj.owners, func(id string) bool { return slices.Contains(g.Bundles, id) }) {
+			if !hmac.Equal([]byte(auth), []byte(m.proof(g.Token, m.id, g.Target, digest, slot))) {
+				continue
+			}
+			if slices.ContainsFunc(obj.owners, func(id string) bool { return slices.Contains(g.Bundles, id) }) {
 				return obj, true
+			}
+			if m.cfg.ShareCache {
+				for _, pack := range m.active {
+					if pack.Source != bundle.Server || !slices.Contains(g.Bundles, pack.Manifest.Revision) {
+						continue
+					}
+					for _, f := range pack.Manifest.Files {
+						if f.SHA256 != digest {
+							continue
+						}
+						m.cacheMu.Lock()
+						entry := m.cache[f.Path]
+						m.cacheMu.Unlock()
+						if entry.File == f {
+							return blob{file: f, modified: entry.Modified}, true
+						}
+					}
+				}
 			}
 		}
 	}
@@ -130,11 +151,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Require the same bounded, single-range format used by the puller.
 	// Recheck the grant on every chunk instead of allowing an unbounded GET.
-	raw, ok := strings.CutPrefix(r.Header.Get("Range"), "bytes=")
-	start, end, ranged := strings.Cut(raw, "-")
-	lo, err1 := strconv.ParseUint(start, 10, 63)
-	hi, err2 := strconv.ParseUint(end, 10, 63)
-	if !ok || !ranged || err1 != nil || err2 != nil || hi < lo || hi-lo >= uint64(chunkSize) {
+	if !bundle.ValidRange(r.Header.Get("Range")) {
 		http.Error(w, "invalid range", http.StatusRequestedRangeNotSatisfiable)
 		return
 	}

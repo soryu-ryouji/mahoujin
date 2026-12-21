@@ -140,7 +140,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 
 ## 局域网部署资源包
 
-在 Web「客户端」的目标机器上选择受信任的来源和资源包。Server 保存计划、控制授权和空闲切换，目标 Client 通过现有 worker 端口直连源 Client，按需下载管线、模型和公共素材，支持断点续传、校验与取消。默认关闭。见[配置示例与部署步骤](docs/lan-deployment.md)。
+在 Server 的 `catalog_file` 中指定 GitHub、Hugging Face 下载链接、SHA-256 和相对安装路径。Server 自动缓存，首台 Client 可按配置直接安装 ComfyUI、模型和管线；其他 Client 的可信副本只作可选加速。支持 Web 手动部署、断点续传、校验和空闲切换。默认关闭。见[中心资源目录与首次部署](docs/server-catalog.md)，也可[显式选择源 Client 直传](docs/lan-deployment.md)。
 
 ## 目标机器资源配置
 

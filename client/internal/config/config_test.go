@@ -108,6 +108,25 @@ func TestStartCommandValidation(t *testing.T) {
 	}
 }
 
+func TestServerBootstrapExample(t *testing.T) {
+	f, err := Load("../../examples/comfyui/server-target.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := f.NormalizeResources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := rs[0].Sync
+	if s == nil || !s.AcceptServer || s.ShareCache || len(s.AcceptFrom) != 0 || rs[0].Start == nil || rs[0].AutoPipelines {
+		t.Fatal("not a standalone first install")
+	}
+	f.Resources[0].Sync.RuntimeSHA256 = "not-a-digest"
+	if _, err = f.NormalizeResources(); err == nil {
+		t.Fatal("invalid runtime pin accepted")
+	}
+}
+
 func TestLANExampleAndSyncPolicy(t *testing.T) {
 	f, err := Load("../../examples/comfyui/lan-source.toml")
 	if err != nil {

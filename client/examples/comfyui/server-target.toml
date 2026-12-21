@@ -1,0 +1,19 @@
+# Windows NVIDIA 便携版首次安装示例。将此资源段加入本机 Client 的 TOML。
+# 保留本机的 server_url / client_id / host_id / token，先核对运行时的官方 SHA-256。
+# 只接收模型和管线时，删掉 start_dir、start_command、runtime_sha256，root 改为已有 ComfyUI 目录。
+[[resources]]
+id = 'comfyui-main'
+provider = 'comfyui'
+base_url = 'http://127.0.0.1:8188'
+pipeline_files = []
+auto_pipelines = false
+start_dir = 'comfy-data/runtimes/comfyui-0.37.0/ComfyUI_windows_portable'
+start_command = ['.\python_embeded\python.exe', '-u', '-s', 'ComfyUI\main.py', '--base-directory', '..\..\..', '--windows-standalone-build', '--disable-auto-launch', '--listen', '127.0.0.1', '--port', '8188']
+
+[resources.sync]
+root = 'comfy-data'
+key_env = 'MAHOUJIN_SYNC_KEY'
+accept_server = true
+runtime_sha256 = '7805f634fab51f63a238aaf0cfe2a9833bb7c86ddfc8400a60919f44460d7d65'
+# share_cache = true       # 可选：允许此机器给其他机器提供已安装的中心缓存副本
+# accept_from = ['gpu-a']  # 可选：允许从 gpu-a 加速，失败时自动回到 Server

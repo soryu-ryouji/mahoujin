@@ -1,0 +1,76 @@
+# 从 GitHub、Hugging Face 首次部署 ComfyUI
+
+**Server 是资源来源，其他 Client 只是可选的下载加速节点。** 只有 Server 需要能访问上游。没有任何在线源 Client 时，也能给一台空机器部署运行时、权重、共享素材和正式管线。管线只有在目标 Client 验证并发布后才进入调度目录。
+
+## 1. Server 配置
+
+先升级 Server 和 Web，再升级参与部署的 Client。把 [comfyui 示例](../client/examples/comfyui/) 的 `server-catalog.toml` 和 `pipelines/` 一起放在 Server 的 `mahoujin.toml` 旁的 `comfyui/` 目录中。在 `mahoujin.toml` **顶层**增加：
+
+```toml
+catalog_file = 'comfyui/server-catalog.toml'
+```
+
+**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例包括 Windows NVIDIA 便携包、三个模型包、四条管线；Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+
+[完整清单](../client/examples/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，不需要 `pipelines/`：
+
+```toml
+key_env = 'MAHOUJIN_SYNC_KEY'
+
+[[targets]]
+client_id = 'gpu-b'
+bundles = ['audio-encoder']
+
+[[bundles]]
+name = 'audio-encoder'
+version = '1.0.0'
+[[bundles.files]]
+url = 'https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/3b4fe6ab1442ee7c2325de799d52608b74d287cd/t5-base.safetensors'
+path = 'models/text_encoders/t5-base.safetensors'
+sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
+# token_env = 'HF_TOKEN'
+```
+
+- `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
+- `sha256` 必填，64 位小写十六进制。GitHub Release API 可查看 `assets[].digest`；HF LFS 文件可查 `https://huggingface.co/api/models/<组织>/<仓库>?blobs=true` 中的 `siblings[].lfs.sha256`。普通 Git `blobId` 不是文件 SHA-256。也可用 `Get-FileHash -Algorithm SHA256` 核对可信本地副本。
+- `path` 使用 `/`，相对**目标 Client 的 `sync.root`**，不是 Server 路径。支持[允许的模型和输入目录](lan-deployment.md#2-源-client)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
+- `pipeline_files` 可选，放在对应 `[[bundles]]` 下、首个 `[[bundles.files]]` 之前。明确列出相对于**资源目录 TOML** 的 ComfyUI 管线 JSON。Server 校验、规范化后分发，不扫描任意工作流目录。纯运行时或纯模型包不发布管线。
+- 上游鉴权只在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
+- `[[targets]]` 可省略。指定后，仅在目标首次上线、无已安装包且没有历史部署计划时，在所选包全部就绪后自动创建一次部署。若要用完整样例自动装机，取消其 `[[targets]]` 三行的注释，修改 `client_id` 和 `bundles`，例如 `['comfyui-nvidia', 'stable-audio']`。失败、取消和版本升级需要在 Web 明确重试，不会反复强制安装。
+
+## 2. Client 配置
+
+Server 与参与的 Client 进程环境设置同一个 `MAHOUJIN_SYNC_KEY`，至少 32 字节，独立于管理 token 和 Client token。可在可信终端执行一次 `python -c "import secrets; print(secrets.token_hex(32))"`，通过安全渠道分发。所有持有者属于同一信任域；HTTP 本身不加密，跨不可信网络请使用 HTTPS 或加密组网。
+
+**全新 Windows NVIDIA 机器**：将 [server-target.toml](../client/examples/comfyui/server-target.toml) 中的资源段加入本机 Client 配置，保留本机 `server_url`、`client_id`、`host_id` 和 `token`。压缩包路径和模型路径由 Server 目录决定，目标机器只配置本地数据根、启动方式与信任策略：
+
+```text
+comfy-data/                              # sync.root，不存在时创建
+  runtimes/comfyui-0.37.0.7z             # 保留归档，用于校验及可选共享
+  runtimes/comfyui-0.37.0/ComfyUI_windows_portable/
+    python_embeded/python.exe
+    ComfyUI/main.py
+  models/                                # 模型跨运行时版本共用
+  custom_nodes/  input/  output/  user/
+  .mahoujin/                             # 本机状态、索引和分片
+```
+
+`runtime_sha256` 是本机对**可执行代码**的额外授权，需独立核对 GitHub 发布摘要。未设置时不能安装运行时。Client 在隔离目录解压，拒绝越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，再将目录放到去掉压缩后缀的位置。保留上游目录结构，不覆盖已有安装。解压后仅按本机 `start_dir` / `start_command` 启动，Server 不能指定命令。样例使用 `--base-directory` 将数据放回 `sync.root`。不同便携包的顶层目录、Python 和 GPU 要求可能不同，换包需核对启动路径。**不会执行远端安装脚本或自动 pip 安装插件**。例如 Qwen GGUF 需要在目标的 `custom_nodes/` 准备 ComfyUI-GGUF 并给便携 Python 安装其依赖。
+
+**已有 ComfyUI**：不选运行时包，在现有回环资源上关闭自动发现，在资源末尾加：
+
+```toml
+[resources.sync]
+root = 'D:\Tools\ComfyUI\ComfyUI'
+key_env = 'MAHOUJIN_SYNC_KEY'
+accept_server = true
+```
+
+不要重复声明同名管线。目标可以使用 `pipeline_files = []` 和 `auto_pipelines = false`。每个 Client 只允许一个启用同步的回环 ComfyUI 资源，不能配置付费 API 密钥。服务可沿用本机启动设置。接收纯文件无需运行 ComfyUI；接收管线需要 `/object_info` 检查通过。
+
+## 3. 操作与排查
+
+- Web「客户端」显示中心缓存状态。选择目标卡片的「Server 目录」，勾选已就绪资源包部署。Server 在 `<data_dir>/catalog/sha256/` 下缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
+- 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[resources.sync]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。直接选 Client 来源仍支持[旧直传方式](lan-deployment.md)，与 Server 目录分发不同。
+- 目标验证 SHA-256、节点和常用加载器；启用前暂停接单并等待旧任务结束。缺失节点时保留旧管线和校验过的文件，补好插件后重试。纯文件包完成不代表已验证推理能力。取消、手动回退与挂载限制见[部署和回退](lan-deployment.md#4-部署验证与回退)。
+- 管理 API：`GET /api/v1/catalog` 返回 `offers`、`pending`；`POST /api/v1/deployments` 发送 `{"source":"@server","target":"gpu-b","bundles":["<offers[0].id>"]}`。目标授权 Server 后省略 `source` 会优先匹配 Server。`GET /api/v1/clients` 查看部署进度；激活前可用 `POST /api/v1/deployments/{id}/cancel` 取消。

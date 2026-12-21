@@ -161,6 +161,11 @@ export interface ResourceBundle {
   files: BundleFile[] | null
 }
 
+export interface ServerCatalog {
+  offers: ResourceBundle[]
+  pending?: string[]
+}
+
 export interface Deployment {
   id: string
   source: string
@@ -177,6 +182,9 @@ export interface ClientInfo {
   sync?: {
     resource: string
     acceptFrom?: string[]
+    acceptServer?: boolean
+    runtimeSha256?: string
+    shareCache?: boolean
     offers?: ResourceBundle[]
     installed?: string[]
     index?: string

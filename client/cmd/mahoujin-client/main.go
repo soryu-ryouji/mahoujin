@@ -377,6 +377,27 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		startupCtx, stopStartup := context.WithCancel(ctx)
 		defer stopStartup()
 		pending = startResources(startupCtx, logger, options, handler)
+		for _, r := range options.Resources {
+			if r.Sync == nil || !r.Sync.AcceptServer || !r.Enabled {
+				continue
+			}
+			started := pending[r.ID]
+			syncer.ConfigureServer(options.ServerURL, func(ctx context.Context) error {
+				// Wait for a pre-existing local launch before probing again.
+				if started != nil {
+					select {
+					case <-started:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				startResource(ctx, logger.With("resource_id", r.ID), r, handler, r.Sync.KeyEnv)
+				return handler.Check(ctx, r.ID)
+			})
+		}
 	}
 	logger.Debug("运行配置", "host_id", options.HostID, "listen", options.Listen, "interval", options.Interval)
 	for _, r := range advertised {

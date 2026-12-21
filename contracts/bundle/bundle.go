@@ -3,7 +3,9 @@
 package bundle
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -17,6 +19,37 @@ import (
 )
 
 const Prefix = "/worker/v1/blobs/"
+const Server = "@server" // not a legal Client ID
+const ServerPrefix = "/api/v1/client/blobs/"
+
+func MAC(key []byte, fields ...string) string {
+	h := hmac.New(sha256.New, key)
+	for _, v := range fields {
+		h.Write([]byte(v))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Only a locally pinned Server archive may be extracted. Ordinary peer
+// file declarations are still limited to ValidPath.
+func RuntimePath(p string) bool {
+	base, ok := strings.CutPrefix(p, "runtimes/")
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	return ok && (ext == ".7z" || ext == ".zip") && Name.MatchString(stem) && !strings.HasSuffix(stem, ".") && filepath.IsLocal(p)
+}
+
+const ChunkSize int64 = 32 << 20
+
+// Bound each read so a revoked grant cannot keep a whole model streaming.
+func ValidRange(header string) bool {
+	raw, ok := strings.CutPrefix(header, "bytes=")
+	start, end, ranged := strings.Cut(raw, "-")
+	lo, err1 := strconv.ParseUint(start, 10, 63)
+	hi, err2 := strconv.ParseUint(end, 10, 63)
+	return ok && ranged && err1 == nil && err2 == nil && hi >= lo && hi-lo < uint64(ChunkSize)
+}
 
 var Name = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 var Digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -68,7 +101,7 @@ func ValidPath(p string) bool {
 }
 
 func (m Manifest) Valid() bool {
-	if m.Revision != m.ID() || !Name.MatchString(m.Name) || !Name.MatchString(m.Version) || !Digest.MatchString(m.Signature) || len(m.Pipelines) == 0 || len(m.Pipelines) > 64 || len(m.Files) > 256 {
+	if m.Revision != m.ID() || !Name.MatchString(m.Name) || !Name.MatchString(m.Version) || !Digest.MatchString(m.Signature) || len(m.Pipelines)+len(m.Files) == 0 || len(m.Pipelines) > 64 || len(m.Files) > 256 {
 		return false
 	}
 	seen := map[string]bool{}
@@ -80,7 +113,7 @@ func (m Manifest) Valid() bool {
 	}
 	for _, f := range m.Files {
 		k := strings.ToLower(f.Path)
-		if !ValidPath(f.Path) || seen[k] || !Digest.MatchString(f.SHA256) || f.Size < 1 || f.Size > 256<<30 {
+		if (!ValidPath(f.Path) && !RuntimePath(f.Path)) || seen[k] || !Digest.MatchString(f.SHA256) || f.Size < 1 || f.Size > 256<<30 {
 			return false
 		}
 		seen[k] = true
@@ -115,15 +148,21 @@ type Status struct {
 }
 
 type Inventory struct {
-	Resource   string     `json:"resource"`
-	AcceptFrom []string   `json:"acceptFrom,omitempty"`
-	Offers     []Manifest `json:"offers,omitempty"`
-	Installed  []string   `json:"installed,omitempty"`
-	Index      string     `json:"index,omitempty"`
-	Status     *Status    `json:"status,omitempty"`
+	Resource      string     `json:"resource"`
+	AcceptFrom    []string   `json:"acceptFrom,omitempty"`
+	AcceptServer  bool       `json:"acceptServer,omitempty"`
+	ShareCache    bool       `json:"shareCache,omitempty"`
+	RuntimeSHA256 string     `json:"runtimeSha256,omitempty"`
+	Offers        []Manifest `json:"offers,omitempty"`
+	Installed     []string   `json:"installed,omitempty"`
+	Index         string     `json:"index,omitempty"`
+	Status        *Status    `json:"status,omitempty"`
 }
 
 func (v Inventory) Valid() bool {
+	if v.RuntimeSHA256 != "" && (!v.AcceptServer || !Digest.MatchString(v.RuntimeSHA256)) || v.ShareCache && !v.AcceptServer {
+		return false
+	}
 	if !Name.MatchString(v.Resource) || len(v.AcceptFrom) > 64 || len(v.Offers) > 32 || len(v.Installed) > 64 || len(v.Index) > 256 {
 		return false
 	}
@@ -139,7 +178,7 @@ func (v Inventory) Valid() bool {
 	}
 	seen := map[string]bool{}
 	for _, m := range v.Offers {
-		if !m.Valid() || seen[m.Name] {
+		if !m.Valid() || seen[m.Name] || len(m.Pipelines) == 0 || slices.ContainsFunc(m.Files, func(f File) bool { return RuntimePath(f.Path) }) {
 			return false
 		}
 		seen[m.Name] = true
@@ -178,6 +217,7 @@ type Pull struct {
 	Source    string     `json:"source"`
 	Resource  string     `json:"resource"`
 	Endpoint  string     `json:"endpoint"`
+	Mirror    string     `json:"mirror,omitempty"`
 	Token     string     `json:"token"`
 	Manifests []Manifest `json:"manifests"`
 }

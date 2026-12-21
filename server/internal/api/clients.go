@@ -175,5 +175,5 @@ func (a *API) handleListClients(writer http.ResponseWriter, request *http.Reques
 		a.handleError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"items": clients})
+	writeJSON(writer, http.StatusOK, map[string]any{"items": clients, "catalog": a.catalog.Snapshot()})
 }

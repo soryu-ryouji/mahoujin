@@ -108,7 +108,7 @@ func hash(ctx context.Context, r io.Reader) (string, error) {
 
 func (m *Manager) fileInfo(ctx context.Context, path string) (bundle.File, error) {
 	var zero bundle.File
-	if !bundle.ValidPath(path) {
+	if !bundle.ValidPath(path) && !(m.cfg.AcceptServer && m.cfg.RuntimeSHA256 != "" && bundle.RuntimePath(path)) {
 		return zero, errors.New("非法共享路径")
 	}
 	f, err := m.open(filepath.FromSlash(path))

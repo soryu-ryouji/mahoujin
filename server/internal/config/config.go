@@ -25,6 +25,7 @@ type File struct {
 	DataDir     string  `toml:"data_dir"`
 	Database    string  `toml:"database"`
 	WebDir      string  `toml:"web_dir"`
+	CatalogFile string  `toml:"catalog_file"`
 }
 
 // Load reads and validates a TOML configuration file. Unknown fields are

@@ -116,6 +116,14 @@ useResourcePolling(clients.load)
       <span>所有客户端均离线，资源已停止派单；恢复心跳后会自动继续。</span>
     </section>
 
+    <section v-if="clients.catalog.offers.length || clients.catalog.pending?.length" class="panel" aria-label="中心缓存">
+      <div class="filter-bar">
+        <strong>Server 资源缓存 · 已就绪 {{ clients.catalog.offers.length }}</strong>
+        <span v-for="m in clients.catalog.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
+      </div>
+      <p v-for="info in clients.catalog.pending" :key="info" class="client-block__empty">{{ info }}</p>
+    </section>
+
     <section class="panel">
       <div class="filter-bar">
         <div class="search-input">
@@ -157,7 +165,7 @@ useResourcePolling(clients.load)
           </div>
 
           <div class="client-card__body">
-            <ClientBundles v-if="client.sync || client.deployment" :client="client" :peers="clients.items" @refresh="clients.load(true)" />
+            <ClientBundles v-if="client.sync || client.deployment" :client="client" :peers="clients.items" :catalog="clients.catalog" @refresh="clients.load(true)" />
             <section class="client-block">
               <div class="client-block__title">
                 <span><Cpu :size="13" />GPU 占用</span>

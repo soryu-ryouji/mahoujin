@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -34,6 +35,12 @@ func startResources(ctx context.Context, logger *slog.Logger, options clientConf
 	for _, r := range options.Resources {
 		if !r.Enabled || r.Start == nil {
 			continue
+		}
+		if r.Sync != nil && r.Sync.RuntimeSHA256 != "" {
+			if _, err := os.Stat(r.Start.Dir); os.IsNotExist(err) {
+				logger.Info("等待 Server 分发本机运行时", "resource_id", r.ID)
+				continue
+			}
 		}
 		done := make(chan struct{})
 		pending[r.ID] = done

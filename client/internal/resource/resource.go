@@ -12,10 +12,13 @@ type Start struct {
 // Sync is opt-in: only explicitly listed files can be served and only
 // locally trusted sources may install bundles into this ComfyUI root.
 type Sync struct {
-	Root       string   `toml:"root"`
-	KeyEnv     string   `toml:"key_env"`
-	AcceptFrom []string `toml:"accept_from"`
-	Bundles    []Bundle `toml:"bundles"`
+	Root          string   `toml:"root"`
+	AcceptServer  bool     `toml:"accept_server"`
+	ShareCache    bool     `toml:"share_cache"`
+	RuntimeSHA256 string   `toml:"runtime_sha256"`
+	KeyEnv        string   `toml:"key_env"`
+	AcceptFrom    []string `toml:"accept_from"`
+	Bundles       []Bundle `toml:"bundles"`
 }
 
 type Bundle struct {

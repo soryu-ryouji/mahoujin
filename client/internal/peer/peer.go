@@ -1,12 +1,9 @@
-// Package peer installs opt-in ComfyUI bundles. Control messages travel in
-// heartbeats, while content is read only from a LAN peer, never from Server.
+// Package peer installs signed ComfyUI bundles from Server or LAN peers.
 package peer
 
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,28 +29,31 @@ type installed struct {
 }
 
 type Manager struct {
-	id        string
-	base      []resource.Resource
-	index     int
-	cfg       *resource.Sync
-	key       []byte
-	root      *os.Root
-	dir       string
-	log       *slog.Logger
-	wg        sync.WaitGroup
-	mu        sync.Mutex
-	inventory bundle.Inventory
-	restoring bool
-	blobs     map[string]blob
-	grants    []bundle.Grant
-	expires   time.Time
-	active    []installed
-	candidate []installed
-	cancel    context.CancelFunc
-	finished  chan struct{}
-	session   string
-	cacheMu   sync.Mutex
-	cache     map[string]fingerprint
+	id           string
+	base         []resource.Resource
+	index        int
+	cfg          *resource.Sync
+	key          []byte
+	serverURL    string
+	clientToken  string
+	startRuntime func(context.Context) error
+	root         *os.Root
+	dir          string
+	log          *slog.Logger
+	wg           sync.WaitGroup
+	mu           sync.Mutex
+	inventory    bundle.Inventory
+	restoring    bool
+	blobs        map[string]blob
+	grants       []bundle.Grant
+	expires      time.Time
+	active       []installed
+	candidate    []installed
+	cancel       context.CancelFunc
+	finished     chan struct{}
+	session      string
+	cacheMu      sync.Mutex
+	cache        map[string]fingerprint
 }
 
 func New(ctx context.Context, id, token string, resources []resource.Resource, log *slog.Logger) (*Manager, error) {
@@ -66,11 +66,25 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 		if len(strings.TrimSpace(key)) < 32 || strings.TrimSpace(key) == token {
 			return nil, errors.New("sync.key_env 需指定独立的至少 32 字节共享密钥环境变量")
 		}
+		if s.AcceptServer {
+			if err := os.MkdirAll(s.Root, 0700); err != nil {
+				return nil, err
+			}
+		}
 		root, err := os.OpenRoot(s.Root)
 		if err != nil {
 			return nil, fmt.Errorf("打开 sync.root: %w", err)
 		}
-		m := &Manager{id: id, base: resources, index: i, cfg: s, key: []byte(key), root: root, log: log, cache: map[string]fingerprint{}, inventory: bundle.Inventory{Resource: r.ID, AcceptFrom: s.AcceptFrom}}
+		m := &Manager{
+			id: id, base: resources, index: i, cfg: s, key: []byte(key), root: root, log: log, cache: map[string]fingerprint{},
+			inventory: bundle.Inventory{
+				Resource: r.ID, AcceptFrom: s.AcceptFrom, AcceptServer: s.AcceptServer,
+				ShareCache: s.ShareCache, RuntimeSHA256: s.RuntimeSHA256,
+			},
+		}
+		if s.AcceptServer {
+			m.clientToken = token
+		}
 		// Do not put private manifests, hash caches or partial data in input/,
 		// output/ or an executable custom_nodes directory.
 		m.dir = filepath.Join(".mahoujin", id, r.ID)
@@ -86,17 +100,29 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 // The caller cancels the parent context and stops HTTP serving before Close.
 func (m *Manager) Close() { m.wg.Wait(); m.root.Close() }
 
-func (m *Manager) mac(fields ...string) string {
-	h := hmac.New(sha256.New, m.key)
-	for _, v := range fields {
-		h.Write([]byte(v))
-		h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
+// Only the locally configured endpoint may receive the Client token. A
+// heartbeat can nominate an untrusted mirror but never a new Server URL.
+func (m *Manager) ConfigureServer(url string, start func(context.Context) error) {
+	m.serverURL = url
+	m.startRuntime = start
 }
 
+func (m *Manager) mac(fields ...string) string { return bundle.MAC(m.key, fields...) }
+
 func (m *Manager) trusted(source string, b bundle.Manifest) bool {
-	return slices.Contains(m.cfg.AcceptFrom, source) && b.Valid() && hmac.Equal([]byte(b.Signature), []byte(m.mac("manifest-v1", source, b.Revision)))
+	if source == bundle.Server {
+		if !m.cfg.AcceptServer {
+			return false
+		}
+	} else if !slices.Contains(m.cfg.AcceptFrom, source) || len(b.Pipelines) == 0 {
+		return false
+	}
+	for _, f := range b.Files {
+		if bundle.RuntimePath(f.Path) && (source != bundle.Server || f.SHA256 != m.cfg.RuntimeSHA256) {
+			return false
+		}
+	}
+	return b.Valid() && hmac.Equal([]byte(b.Signature), []byte(m.mac("manifest-v1", source, b.Revision)))
 }
 
 func (m *Manager) load(ctx context.Context) error {
@@ -138,7 +164,7 @@ func (m *Manager) load(ctx context.Context) error {
 		}
 		m.inventory.Installed = append(m.inventory.Installed, b.Revision)
 	}
-	m.restoring = len(m.active) != 0
+	m.restoring = len(installedDefinitions(m.active)) != 0
 	return nil
 }
 
@@ -274,7 +300,11 @@ func (m *Manager) Advance(ctx context.Context, c *bundle.Control, host, token st
 		}
 		m.session = p.Token
 		m.inventory.Status = &bundle.Status{ID: p.ID, State: "checking"}
-		if !bundle.Name.MatchString(p.ID) || p.Resource != m.inventory.Resource || !bundle.LAN(p.Endpoint) || len(p.Manifests) < 1 || len(p.Manifests) > 32 || p.Token == "" {
+		validSource := bundle.LAN(p.Endpoint) && p.Mirror == ""
+		if p.Source == bundle.Server {
+			validSource = m.cfg.AcceptServer && m.serverURL != "" && (p.Mirror == "" || bundle.LAN(p.Endpoint) && slices.Contains(m.cfg.AcceptFrom, p.Mirror))
+		}
+		if !bundle.Name.MatchString(p.ID) || p.Resource != m.inventory.Resource || !validSource || len(p.Manifests) < 1 || len(p.Manifests) > 32 || p.Token == "" {
 			m.fail(problem("部署来源或目标无效"))
 			return nil
 		}

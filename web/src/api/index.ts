@@ -9,6 +9,7 @@ import type {
   NodeDiscoveryResponse,
   NodeMonitorResponse,
   PipelineCatalogEntry,
+  ServerCatalog,
   Summary,
 } from '../types'
 
@@ -25,10 +26,7 @@ export const clientsApi = {
     request<Deployment>('/deployments', { method: 'POST', body: JSON.stringify({ source, target, bundles }) }),
   cancelDeployment: (id: string) =>
     request<Deployment>(`/deployments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
-  async list(): Promise<ClientInfo[]> {
-    const response = await request<ListResponse<ClientInfo>>('/clients')
-    return response.items
-  },
+  list: () => request<ListResponse<ClientInfo> & { catalog?: ServerCatalog }>('/clients'),
 }
 
 export const nodesApi = {

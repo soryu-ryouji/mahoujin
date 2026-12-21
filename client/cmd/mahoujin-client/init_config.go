@@ -56,7 +56,9 @@ base_url = "http://127.0.0.1:8188"
 # [resources.sync]
 # root = 'D:\Tools\ComfyUI\ComfyUI'
 # key_env = 'MAHOUJIN_SYNC_KEY'
-# accept_from = ['gpu-a']
+# accept_server = true     # 从 Server 目录部署，不需要其他 Client
+# share_cache = false      # 允许为其他节点提供已装的 Server 文件时改为 true
+# accept_from = ['gpu-a']  # 可选：可信直传来源
 
 # 可在同一 Client 增加云端资源，也可仅保留下方资源作为独立 API 执行机。
 # 网关需实现 contracts/pipelines.md 中的异步 HTTP Job 协议。

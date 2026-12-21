@@ -98,7 +98,7 @@ base_url = "http://127.0.0.1:8188"
 | `provider` | 是 | Client 已安装的驱动，内置 `comfyui` 和 `http-job` |
 | `comfy_api_key_env` | 否 | 付费节点的本机密钥环境变量名，需指定管线文件和回环地址或 HTTPS，见[示例](../contracts/pipelines.md) |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
-| `sync` | 否 | [局域网资源包直传](../docs/lan-deployment.md)，只共享显式声明的文件、只接收指定来源；默认关闭 |
+| `sync` | 否 | [从 Server 安装 ComfyUI、模型和管线](../docs/server-catalog.md)，可选[可信 Client 直传](../docs/lan-deployment.md)；默认关闭 |
 | `start_command` | 否 | 启动本机服务的程序和参数数组，省略时只连接，不启动 |
 | `start_dir` | 否 | 启动程序的工作目录，默认是 TOML 所在目录；仅与 `start_command` 一起使用 |
 | `name` | 否 | 显示名称，省略时用 `id` |

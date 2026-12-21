@@ -1,6 +1,8 @@
 # 局域网资源包部署
 
-在一台机器维护正式管线，从 Web 选择目标机器复制。Server 保存部署计划、发放短期授权、等待在途任务结束；目标 Client 直接从源 Client 拉取管线 JSON、模型和共享素材。大文件不经 Server，没有中心缓存或自动公网回退。源机和目标机都要在线，部署成功后目标不再依赖源机。
+首次装机、从 GitHub / Hugging Face 下载、由 Server 缓存和分发，请使用[中心资源目录](server-catalog.md)。该模式不依赖其他 Client，直传只作加速。
+
+本文描述兼容的**显式 Client 来源模式**：在一台机器维护正式管线，从 Web 选择目标机器复制。Server 保存部署计划、发放短期授权、等待在途任务结束；目标直接从源 Client 拉取管线 JSON、模型和共享素材。显式选 Client 时不经过 Server 缓存，两端都要在线，部署成功后目标不再依赖源机。
 
 ## 1. 准备
 
@@ -78,4 +80,4 @@ Content-Type: application/json
 {"source":"gpu-a","target":"gpu-b","bundles":["<offers[0].id>"]}
 ```
 
-省略 `source` 或传空字符串表示由 Server 自动选源。`202` 返回选定来源、计划和部署 ID。`POST /api/v1/deployments/{id}/cancel` 取消，已经进入 `activating` 或终态返回 `409`。状态 `queued → checking → downloading → verifying → draining → activating → complete`，也可结束于 `failed` 或 `cancelled`。`done` 含复用字节，`reused` 含续传前已有的分片，`total` 不含小型管线定义。
+省略 `source` 或传空字符串表示自动选源。目标打开 `accept_server` 时会优先匹配中心目录，指定具体 Client ID 时只使用所选节点。`202` 返回选定来源、计划和部署 ID。`POST /api/v1/deployments/{id}/cancel` 取消，已经进入 `activating` 或终态返回 `409`。状态 `queued → checking → downloading → verifying → draining → activating → complete`，也可结束于 `failed` 或 `cancelled`。`done` 含复用字节，`reused` 含续传前已有的分片，`total` 不含小型管线定义。

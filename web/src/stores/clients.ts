@@ -1,11 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { clientsApi } from '../api'
-import type { ClientInfo } from '../types'
+import type { ClientInfo, ServerCatalog } from '../types'
 import { errorMessage } from '../utils/format'
 
 export const useClientsStore = defineStore('clients', () => {
   const items = ref<ClientInfo[]>([])
+  const catalog = ref<ServerCatalog>({ offers: [] })
   const loading = ref(false)
   const error = ref('')
   const loaded = ref(false)
@@ -15,7 +16,9 @@ export const useClientsStore = defineStore('clients', () => {
     if (!silent) loading.value = true
     error.value = ''
     try {
-      items.value = await clientsApi.list()
+      const result = await clientsApi.list()
+      items.value = result.items
+      catalog.value = result.catalog ?? { offers: [] }
       loaded.value = true
     } catch (cause) {
       error.value = errorMessage(cause)
@@ -24,5 +27,5 @@ export const useClientsStore = defineStore('clients', () => {
     }
   }
 
-  return { items, loading, error, loaded, onlineCount, load }
+  return { items, catalog, loading, error, loaded, onlineCount, load }
 })

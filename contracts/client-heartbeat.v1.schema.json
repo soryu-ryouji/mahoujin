@@ -36,6 +36,9 @@
       "properties":{
         "resource":{"$ref":"#/properties/clientId"},
         "acceptFrom":{"type":"array","maxItems":64,"items":{"$ref":"#/properties/clientId"}},
+        "acceptServer":{"type":"boolean"},
+        "shareCache":{"type":"boolean"},
+        "runtimeSha256":{"$ref":"#/$defs/sha256"},
         "offers":{"type":"array","maxItems":32,"items":{"$ref":"#/$defs/manifest"}},
         "installed":{"type":"array","maxItems":64,"items":{"$ref":"#/$defs/sha256"}},
         "index":{"type":"string","maxLength":256},

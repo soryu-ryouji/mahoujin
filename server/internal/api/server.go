@@ -19,7 +19,9 @@ import (
 	"sync"
 	"time"
 
+	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/release"
+	"mahoujin/server/internal/catalog"
 	"mahoujin/server/internal/ids"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/scheduler"
@@ -27,6 +29,7 @@ import (
 )
 
 type API struct {
+	catalog     *catalog.Catalog
 	deployments deploymentQueue
 	updateDir   string
 	// A small fixed set of locks avoids duplicate inline files on racing retries.
@@ -57,6 +60,8 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
 	mux.HandleFunc("GET /api/v1/clients", a.handleListClients)
+	mux.HandleFunc("GET /api/v1/catalog", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.catalog.Snapshot()) })
+	mux.HandleFunc("GET "+bundle.ServerPrefix+"{id}/{digest}", a.handleCatalogBlob)
 	mux.HandleFunc("POST /api/v1/deployments", a.handleDeploy)
 	mux.HandleFunc("POST /api/v1/deployments/{id}/cancel", a.handleCancelDeployment)
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
@@ -96,7 +101,7 @@ func (a *API) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 func (a *API) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/api/v1/client/heartbeat" || strings.HasPrefix(request.URL.Path, release.DownloadPath) {
+		if request.URL.Path == "/api/v1/client/heartbeat" || strings.HasPrefix(request.URL.Path, release.DownloadPath) || strings.HasPrefix(request.URL.Path, bundle.ServerPrefix) {
 			if !a.authorizeClient(writer, request) {
 				return
 			}

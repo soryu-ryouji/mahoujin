@@ -14,6 +14,8 @@
 
 ## 局域网资源包（可选）
 
+[Server 资源目录](../docs/server-catalog.md)使用保留来源 `@server`（不是合法 Client ID）。`sync.acceptServer` 允许目标接收中心签名清单，`sync.runtimeSha256` 额外固定允许解压的归档，`sync.shareCache` 允许按授权提供已安装的中心文件。`pull.mirror` 和 `endpoint` 只用于直传加速；目标向本机配置的 Server 发起 `GET /api/v1/client/blobs/{部署ID}/{sha256}` 时需 Client token、单段 Range 及绑定票据、部署、目标和摘要的 `X-Mahoujin-Proof`。中心凭据绝不发给镜像。中心目录允许只有文件、没有管线的包；Client 的独立 `offers` 仍须有正式管线且不允许可执行归档。
+
 心跳 `sync` 上报资源、接受来源、可共享的清单、已安装清单摘要和部署进度。响应 `sync.grants` 供源端临时授权，`sync.pull` 供目标按固定清单下载。目标报告 `draining` 后 Server 禁用派单，复用 Client 更新的空闲检查，只有响应 `sync.activate` 匹配当前计划 ID 才能切换。管理接口和监控不返回授权票据。字段见 [bundle](bundle/bundle.go)、[部署说明](../docs/lan-deployment.md)。
 
 Client 之间仅通过 `GET /worker/v1/blobs/{sha256}` 按摘要和 HTTP Range 请求数据，不能指定文件路径。独立同步密钥用于 HMAC-SHA256 校验；清单绑定源 ID 和版本摘要，直传凭证绑定部署票据、来源、目标、内容摘要与分钟时间窗。源只接受最近 35 秒内确认过、且包含该文件的部署授权。与 Server 的心跳和常规 worker 操作仍使用原 `client_token`，它不能用于直传下载。

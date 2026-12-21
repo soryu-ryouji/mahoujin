@@ -2,17 +2,20 @@
 import { computed, ref, watch } from 'vue'
 import { Package } from 'lucide-vue-next'
 import { clientsApi } from '../api'
-import type { ClientInfo, Deployment } from '../types'
+import type { ClientInfo, Deployment, ResourceBundle, ServerCatalog } from '../types'
 import { errorMessage, formatBytes } from '../utils/format'
 
-const props = defineProps<{ client: ClientInfo; peers: ClientInfo[] }>()
+const props = defineProps<{ client: ClientInfo; peers: ClientInfo[]; catalog?: ServerCatalog }>()
 const emit = defineEmits<{ refresh: [] }>()
-const source = ref('')
+const source = ref(props.client.sync?.acceptServer ? '@server' : '')
+function authorized(m: ResourceBundle) {
+  return !m.files?.some(f => f.path.startsWith('runtimes/') && f.sha256 !== props.client.sync?.runtimeSha256)
+}
 const selected = ref<string[]>([])
 const busy = ref(false)
 const error = ref('')
 const labels: Record<Deployment['state'], string> = {
-  queued: '等待直传', checking: '比对文件', downloading: '正在直传', verifying: '校验文件和节点',
+  queued: '等待分发', checking: '比对文件', downloading: '正在下载', verifying: '校验文件和节点',
   draining: '等待任务结束', activating: '正在启用', complete: '已部署', failed: '部署失败', cancelled: '已取消',
 }
 const plan = computed(() => props.client.deployment)
@@ -20,11 +23,12 @@ const active = computed(() => plan.value && !['complete', 'cancelled', 'failed']
 const sources = computed(() => props.peers.filter(p => p.online && p.clientId !== props.client.clientId &&
   props.client.sync?.acceptFrom?.includes(p.clientId) && p.sync?.offers?.length))
 const offers = computed(() => {
+  if (source.value === '@server') return props.client.sync?.acceptServer ? props.catalog?.offers ?? [] : []
   if (source.value !== '*') return sources.value.find(p => p.clientId === source.value)?.sync?.offers ?? []
   const all = sources.value.flatMap(p => p.sync?.offers ?? [])
   return [...new Map(all.map(m => [m.id, m])).values()]
 })
-const picked = computed(() => offers.value.filter(m => selected.value.includes(m.id)))
+const picked = computed(() => offers.value.filter(m => authorized(m) && selected.value.includes(m.id)))
 const total = computed(() => {
   const files = new Map(picked.value.flatMap(m => (m.files ?? []).map(f => [f.path, f.size] as const)))
   return [...files.values()].reduce((sum, size) => sum + size, 0)
@@ -49,7 +53,7 @@ async function submit(cancelId?: string) {
 <template>
   <section class="client-block bundles">
     <div class="client-block__title">
-      <span><Package :size="13" />局域网资源包</span>
+      <span><Package :size="13" />资源部署</span>
       <span>共享 {{ client.sync?.offers?.length ?? 0 }} · 已装 {{ client.sync?.installed?.length ?? 0 }}</span>
     </div>
     <p v-if="client.sync?.index" class="client-block__empty">{{ client.sync.index }}</p>
@@ -57,25 +61,28 @@ async function submit(cancelId?: string) {
       <span v-for="m in client.sync.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
     </div>
     <div v-if="plan" class="plan" aria-live="polite">
-      <strong>{{ labels[plan.state] }}</strong> · {{ plan.source }} → {{ plan.names.join('、') }}
+      <strong>{{ labels[plan.state] }}</strong> · {{ plan.source === '@server' ? 'Server' : plan.source }} → {{ plan.names.join('、') }}
       <progress v-if="active && plan.total" :max="plan.total" :value="plan.done" aria-label="部署进度" />
       <p>{{ formatBytes(plan.done) }} / {{ formatBytes(plan.total) }} · 已复用 {{ formatBytes(plan.reused) }}</p>
       <p v-if="plan.message">{{ plan.message }}</p>
       <button v-if="active && plan.state !== 'activating'" class="button button--secondary button--small" :disabled="busy" @click="submit(plan.id)">取消部署</button>
     </div>
-    <template v-if="client.online && client.sync?.acceptFrom?.length && !active">
-      <p v-if="!sources.length" class="client-block__empty">等待受信任的源客户端上线并完成索引</p>
+    <template v-if="client.online && (client.sync?.acceptServer || client.sync?.acceptFrom?.length) && !active">
+      <p v-if="!sources.length && !client.sync.acceptServer" class="client-block__empty">等待受信任的源客户端上线并完成索引</p>
       <template v-else>
         <select v-model="source" class="select" aria-label="选择资源来源" :disabled="busy">
-          <option value="">从其他客户端部署…</option>
+          <option v-if="client.sync.acceptServer" value="@server">Server 目录（优先使用可信缓存）</option>
+          <option v-else value="">从其他客户端部署…</option>
           <option v-if="sources.length > 1" value="*">由 Server 自动选源</option>
           <option v-for="peer in sources" :key="peer.clientId" :value="peer.clientId">{{ peer.clientId }}</option>
         </select>
+        <p v-if="source === '@server' && !offers.length">等待 Server 配置并缓存资源包。</p>
         <p v-if="source === '*'">按信任顺序选择能提供全部所选版本的在线源。</p>
         <label v-for="m in offers" :key="m.id">
-          <input v-model="selected" type="checkbox" :value="m.id" :disabled="busy" />
+          <input v-model="selected" type="checkbox" :value="m.id" :disabled="busy || !authorized(m)" />
           <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }} {{ client.sync.installed?.includes(m.id) ? '（已安装）' : '' }}
-            <small>{{ m.pipelines.map(p => p.path).join('、') }}</small>
+            <small v-if="!authorized(m)">请在本机核对并配置 runtime_sha256</small>
+            <small v-else>{{ m.pipelines.map(p => p.path).join('、') || m.files?.map(f => f.path).join('、') }}</small>
           </span>
         </label>
         <template v-if="picked.length">

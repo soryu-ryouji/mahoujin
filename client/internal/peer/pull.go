@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,8 +20,6 @@ import (
 	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/model"
 )
-
-const chunkSize int64 = 32 << 20
 
 type transfer struct {
 	*Manager
@@ -41,11 +40,51 @@ func (t transfer) progress(state string, added, reused int64) {
 // Retries start exactly at the requested offset, including after partial reads.
 func (t transfer) fetch(ctx context.Context, f bundle.File, offset, n int64, dst io.Writer) error {
 	p := t.pull
-	req, err := http.NewRequestWithContext(ctx, "GET", p.Endpoint+bundle.Prefix+f.SHA256, nil)
+	if p.Source == bundle.Server && p.Mirror != "" && strings.Contains(f.Path, "/") {
+		// Buffer just one bounded chunk: a failed mirror must not leave a
+		// partial prefix in the destination before the Server fallback.
+		var buf bytes.Buffer
+		buf.Grow(int(n))
+		probe, cancel := context.WithTimeout(ctx, 25*time.Second)
+		err := t.request(probe, f, offset, n, &buf, false)
+		cancel()
+		if err == nil {
+			_, err = buf.WriteTo(dst)
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// A grant can take one heartbeat to reach a mirror. Retry an HTTP
+		// miss on the next chunk, but don't repeatedly dial a dead host.
+		var network *url.Error
+		if errors.As(err, &network) || errors.Is(err, context.DeadlineExceeded) {
+			p.Mirror = ""
+		}
+	}
+	return t.request(ctx, f, offset, n, dst, p.Source == bundle.Server)
+}
+
+func (t transfer) request(ctx context.Context, f bundle.File, offset, n int64, dst io.Writer, central bool) error {
+	p := t.pull
+	addr := p.Endpoint + bundle.Prefix + f.SHA256
+	if central {
+		addr = t.serverURL + bundle.ServerPrefix + p.ID + "/" + f.SHA256
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", addr, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", t.proof(p.Token, p.Source, t.id, f.SHA256, time.Now().Unix()/60))
+	if central {
+		req.Header.Set("Authorization", "Bearer "+t.clientToken)
+		req.Header.Set("X-Mahoujin-Proof", t.mac("server-blob-v1", p.Token, p.ID, t.id, f.SHA256))
+	} else {
+		peer := p.Source
+		if p.Source == bundle.Server {
+			peer = p.Mirror
+		}
+		req.Header.Set("Authorization", t.proof(p.Token, peer, t.id, f.SHA256, time.Now().Unix()/60))
+	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+n-1))
 	res, err := t.http.Do(req)
 	if err != nil {
@@ -67,6 +106,9 @@ func (t transfer) retry(ctx context.Context, fn func() error) error {
 		}
 		if i == 5 {
 			t.log.Warn("资源直传失败", "error", err)
+			if t.pull.Source == bundle.Server {
+				return problem("Server 缓存下载失败，请检查中心连接和部署授权")
+			}
 			return problem("直传失败，请检查局域网 worker、共享密钥和两机时钟")
 		}
 		select {
@@ -119,6 +161,8 @@ func (t transfer) stage(ctx context.Context, f bundle.File) error {
 	}
 	defer out.Close()
 	offset, err := out.Seek(0, io.SeekEnd)
+	resumed := offset
+	usingMirror := t.pull.Mirror != ""
 	if err != nil {
 		return err
 	}
@@ -127,7 +171,7 @@ func (t transfer) stage(ctx context.Context, f bundle.File) error {
 	}
 	t.progress("downloading", offset, offset)
 	for offset < f.Size {
-		n := min(chunkSize, f.Size-offset)
+		n := min(bundle.ChunkSize, f.Size-offset)
 		err = t.retry(ctx, func() error {
 			if _, err := out.Seek(offset, io.SeekStart); err != nil {
 				return err
@@ -155,7 +199,14 @@ func (t transfer) stage(ctx context.Context, f bundle.File) error {
 		return err
 	}
 	if digest != f.SHA256 {
-		_ = t.root.Remove(name)
+		if err := t.root.Remove(name); err != nil {
+			return err
+		}
+		if t.pull.Source == bundle.Server && (usingMirror || resumed > 0) {
+			t.progress("downloading", -f.Size, -resumed)
+			t.pull.Mirror = ""
+			return t.stage(ctx, f)
+		}
 		return problem("文件摘要不一致，已丢弃损坏的分片")
 	}
 	return nil
@@ -186,7 +237,8 @@ func (t transfer) install(f bundle.File) error {
 }
 
 func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, error) {
-	t := transfer{m, p, &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{DisableCompression: true, MaxConnsPerHost: 2}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	local := *p
+	t := transfer{m, &local, &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{DisableCompression: true, MaxConnsPerHost: 2}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	defer t.http.CloseIdleConnections()
 	candidate := slices.Clone(m.active)
 	files := map[string]bundle.File{}
@@ -227,6 +279,9 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	}
 	seen := map[string]bool{}
 	r := m.resources(candidate)[m.index]
+	if len(candidate) > 64 {
+		return nil, problem("合并后的资源包超过 64 个")
+	}
 	if len(r.Definitions) > 64 {
 		return nil, problem("合并后的管线超过 64 条")
 	}
@@ -292,7 +347,24 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	}
 	m.saveIndex()
 	t.progress("verifying", 0, 0)
-	if err := comfyui.CheckDeployment(ctx, r.BaseURL, installedDefinitions(candidate)); err != nil {
+	for _, f := range files {
+		if !bundle.RuntimePath(f.Path) {
+			continue
+		}
+		if err := m.extractRuntime(ctx, f); err != nil {
+			return nil, err
+		}
+		if m.startRuntime != nil && r.Start != nil {
+			if err := m.startRuntime(ctx); err != nil {
+				return nil, problem("运行时已安装，请检查本机启动配置和 ComfyUI 日志")
+			}
+		}
+	}
+	defs := installedDefinitions(candidate)
+	if len(defs) == 0 {
+		return candidate, nil
+	}
+	if err := comfyui.CheckDeployment(ctx, r.BaseURL, defs); err != nil {
 		return nil, problem(err.Error())
 	}
 	return candidate, nil

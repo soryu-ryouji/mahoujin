@@ -5,6 +5,29 @@ import { clientsApi } from '../api'
 import type { ClientInfo, Deployment } from '../types'
 
 describe('LAN deployments', () => {
+  it('deploys from Server without any peers and disables unpinned runtimes', async () => {
+    const client = { clientId: 'dest', online: true, sync: { resource: 'gpu', acceptServer: true } } as ClientInfo
+    const catalog = { offers: ['models/vae/test.gguf', 'runtimes/test.7z'].map((path, i) => ({
+      id: `file-${i}`, name: path, version: '1', pipelines: [], files: [{ path, sha256: 'test', size: 123 }],
+    })) }
+    const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
+    const el = document.createElement('div')
+    const app = createApp(ClientBundles, { client, peers: [], catalog })
+    app.mount(el)
+    try {
+      const [model, runtime] = el.querySelectorAll('input')
+      expect(runtime.disabled).toBe(true)
+      model.checked = true
+      model.dispatchEvent(new Event('change'))
+      await nextTick()
+      el.querySelector('button')!.click()
+      expect(deploy).toHaveBeenCalledWith('@server', 'dest', ['file-0'])
+    } finally {
+      app.unmount()
+      deploy.mockRestore()
+    }
+  })
+
   it.each([false, true])('offers trusted online sources and posts manifest IDs (auto=%s)', async (auto) => {
     const client = { clientId: 'dest', online: true, sync: { resource: 'gpu', acceptFrom: auto ? ['source', 'mirror'] : ['source'] } } as ClientInfo
     const source = { clientId: 'source', online: true, sync: { resource: 'gpu', offers: [

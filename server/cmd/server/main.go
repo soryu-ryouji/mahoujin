@@ -19,6 +19,7 @@ import (
 
 	"mahoujin/logging"
 	"mahoujin/server/internal/api"
+	"mahoujin/server/internal/catalog"
 	"mahoujin/server/internal/config"
 	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/scheduler"
@@ -33,6 +34,7 @@ type commandOptions struct {
 	dataDir     string
 	database    string
 	webDir      string
+	catalogFile string
 }
 
 func main() {
@@ -96,6 +98,14 @@ func run(logger *slog.Logger, options commandOptions) error {
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
 	application.SetUpdateDir(filepath.Join(absoluteDataDir, "client-updates"))
+	var resources *catalog.Catalog
+	if options.catalogFile != "" {
+		resources, err = catalog.Load(options.catalogFile, absoluteDataDir, options.token, options.clientToken)
+		if err != nil {
+			return fmt.Errorf("加载资源目录: %w", err)
+		}
+		application.SetCatalog(resources)
+	}
 	if options.clientToken == "" {
 		logger.Warn("未配置 client token", "hint", "未启用 Client 心跳，无法接收执行能力")
 	}
@@ -110,6 +120,11 @@ func run(logger *slog.Logger, options commandOptions) error {
 	defer listener.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if resources != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); resources.Run(ctx, logger) }()
+		defer func() { stop(); <-done }()
+	}
 	logStartup(logger, options.address, absoluteDataDir, webDir, options.token != "")
 	errorsChannel := make(chan error, 2)
 	go func() {
@@ -337,6 +352,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 		dataDir:     dataDir,
 		database:    database,
 		webDir:      webDir,
+		catalogFile: resolveConfigRelative(file.CatalogFile),
 	}, nil
 }
 

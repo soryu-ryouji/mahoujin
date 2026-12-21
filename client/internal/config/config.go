@@ -204,8 +204,11 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			if syncEnabled || provider != "comfyui" || autoPipelines || item.ComfyKeyEnv != "" || (!net.ParseIP(u.Hostname()).IsLoopback() && u.Hostname() != "localhost") {
 				return nil, fmt.Errorf("资源 %s：sync 仅支持一个回环 ComfyUI 资源，须关闭自动发现和付费密钥", id)
 			}
-			if strings.TrimSpace(s.Root) == "" || s.KeyEnv == "" || len(s.AcceptFrom)+len(s.Bundles) == 0 || len(s.Bundles) > 32 || len(s.AcceptFrom) > 64 {
-				return nil, fmt.Errorf("资源 %s：sync 需要 root、key_env 和 bundles 或 accept_from", id)
+			if strings.TrimSpace(s.Root) == "" || s.KeyEnv == "" || (!s.AcceptServer && len(s.AcceptFrom)+len(s.Bundles) == 0) || len(s.Bundles) > 32 || len(s.AcceptFrom) > 64 {
+				return nil, fmt.Errorf("资源 %s：sync 需要 root、key_env 和 accept_server、bundles 或 accept_from", id)
+			}
+			if s.RuntimeSHA256 != "" && (!s.AcceptServer || !bundle.Digest.MatchString(s.RuntimeSHA256)) || s.ShareCache && !s.AcceptServer {
+				return nil, fmt.Errorf("资源 %s：运行时需固定 SHA-256，运行时与缓存共享均须启用 accept_server", id)
 			}
 			if !filepath.IsAbs(s.Root) {
 				s.Root = filepath.Join(f.dir, s.Root)
