@@ -18,6 +18,8 @@ Authorization: Bearer <MAHOUJIN_API_TOKEN>
 | `GET /api/v1/nodes` | 节点列表，返回 `{ "items": [...] }` |
 | `POST /api/v1/nodes/{id}/check` | 立即检查一个节点 |
 | `GET /api/v1/nodes/{id}/monitor` | 节点所属 client 的 GPU 快照 |
+| `GET /api/v1/providers` | Client 上报的后端及能力并集。派单需同一资源匹配，检查节点的 `capability` |
+| `GET /api/v1/jobs/{id}/pipeline` | 入队时固定的管线定义 |
 | `GET /api/v1/pipelines` | 管线列表，返回 `{ "items": [...] }` |
 | `POST /api/v1/pipelines` | 创建管线，仅管理员明确需要时使用 |
 | `PUT /api/v1/pipelines/{name}` | 更新描述和 config；name/kind/provider 不可改 |
@@ -136,9 +138,10 @@ curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
 
 - `401`：token 错误或缺失。
 - `404 not_found`：管线、任务或节点不存在。
-- `409 provider_retired`：该服务已下线，历史管线只读。不要重试或自动改投其他管线。
+- `409 revision_conflict` 表示请求的 `pipelineRevision` 已过期。重新获取管线并确认变更后再提交。
+- `409 provider_unavailable` 表示后端未启用，请检查部署配置。
 - `409 idempotency_conflict`：同一个幂等键对应了不同参数。
-- `409 cancel_unconfirmed`：远端取消未确认，主机已锁定；不能继续派单或自动解锁。
+- `409 cancel_unconfirmed`：远端取消未确认。主机独占任务锁定主机，并发资源任务保留一个槽位，禁止自动解锁或释放槽位。
 - `400 validation`：修正请求字段，不要重复发送相同错误请求。
 
 `POST /hosts/{hostId}/unblock` 是人工安全操作，不属于普通生成流程。只有实际检查整台主机空闲且用户明确要求后才能调用。

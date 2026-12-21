@@ -61,8 +61,11 @@ class MockHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/summary":
             self.send_json({"nodes": {"total": 1}, "jobs": {"queued": 0}})
             return
+        if path == "/api/v1/providers":
+            self.send_json({"items": [{"id": "http-job", "target": "slots"}]})
+            return
         if path == "/api/v1/pipelines":
-            self.send_json({"items": [{"name": "comfyui-stable-audio-sfx", "kind": "audio", "provider": "comfyui"}]})
+            self.send_json({"items": [{"name": "comfyui-stable-audio-sfx", "kind": "audio", "provider": "comfyui"}, {"kind": "audio", "provider": "http-job", "name": "voice"}]})
             return
         if path == "/api/v1/nodes":
             self.send_json({"items": [{"id": "node-a", "pipelines": ["comfyui-stable-audio-sfx"], "health": "online"}]})
@@ -119,6 +122,7 @@ class MockHandler(BaseHTTPRequestHandler):
                 "idempotencyKey": key,
                 "pipeline": payload["pipeline"],
                 "input": payload["input"],
+                "pipelineRevision": payload.get("pipelineRevision"),
                 "status": "queued",
                 "maxAttempts": payload["maxAttempts"],
                 "artifacts": [],
@@ -162,6 +166,22 @@ class MahoujinCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = mahoujin.main(["--server", self.url, *arguments])
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_catalog_and_pinned_audio(self) -> None:
+        code, out, _ = self.run_cli("providers")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["items"][0]["target"], "slots")
+        code, out, _ = self.run_cli("pipelines", "--kind", "audio")
+        self.assertEqual(len(json.loads(out)["items"]), 2)
+        code, out, _ = self.run_cli("pipelines", "--provider", "http-job")
+        self.assertEqual(len(json.loads(out)["items"]), 1)
+        audio = Path(self.temp.name) / "sample.wav"
+        audio.write_bytes(b"RIFF")
+        code, out, err = self.run_cli("submit", "--pipeline", "voice", "--audio", str(audio), "--revision", "abc")
+        self.assertEqual(code, 0, err)
+        job = json.loads(out)
+        self.assertEqual(job["pipelineRevision"], "abc")
+        self.assertEqual(job["input"]["audio"], "data:audio/wav;base64,UklGRg==")
 
     def test_generate_waits_and_downloads(self) -> None:
         code, stdout, _stderr = self.run_cli(

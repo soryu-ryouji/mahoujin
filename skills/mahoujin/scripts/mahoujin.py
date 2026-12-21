@@ -22,6 +22,8 @@ TERMINAL_STATES = {"succeeded", "failed", "cancelled"}
 # 与 Server 的 /api/v1/files 上限保持一致；内联 data URL 也走同一上限。
 MAX_INLINE_FILE_BYTES = 16 << 20
 MEDIA_TYPES = {
+    ".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac",
+    ".ogg": "audio/ogg", ".opus": "audio/opus", ".m4a": "audio/mp4",
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -68,7 +70,7 @@ def file_data_url(path: str) -> str:
         raise MahoujinError(f"文件为空：{source}")
     if len(data) > MAX_INLINE_FILE_BYTES:
         raise MahoujinError(
-            f"文件 {source.name} 超过 16 MiB；先压缩，或直接调用 POST /api/v1/files 改用 file:<id> 引用"
+            f"文件 {source.name} 超过 16 MiB，请先压缩"
         )
     media_type = MEDIA_TYPES.get(source.suffix.lower(), "application/octet-stream")
     return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
@@ -135,9 +137,11 @@ class Mahoujin:
             raise MahoujinError(f"Server 返回了无效 JSON：{error}") from error
 
     def create_job(
-        self, pipeline: str, input_object: dict[str, Any], max_attempts: int, key: str
+        self, pipeline: str, input_object: dict[str, Any], max_attempts: int, key: str, revision: str | None = None
     ) -> dict[str, Any]:
         payload = {"pipeline": pipeline, "input": input_object, "maxAttempts": max_attempts}
+        if revision:
+            payload["pipelineRevision"] = revision
         return self.request("POST", "/api/v1/jobs", payload, key)
 
     def get_job(self, job_id: str, wait_seconds: int = 0) -> dict[str, Any]:
@@ -273,6 +277,9 @@ def add_submit_options(parser: argparse.ArgumentParser) -> None:
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--input", help="UTF-8 input JSON 文件；- 表示 stdin")
     source.add_argument("--input-json", help="直接提供 input JSON 对象")
+    parser.add_argument("--revision", help="只接受发现时的管线 revision")
+    parser.add_argument("--audio", help="参考音频路径")
+    parser.add_argument("--audio-field", default="audio", help="参考音频的字段名")
     parser.add_argument("--image", help="参考图路径；自动转成 data URL 写进 input")
     parser.add_argument("--image-field", default="image", help="参考图写入的字段名，默认 image")
     parser.add_argument("--title", help="写入 input.title；产物文件名会跟着变")
@@ -293,9 +300,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("summary", help="查看中心概况")
 
+    commands.add_parser("providers", help="列出执行后端与能力")
     pipelines = commands.add_parser("pipelines", help="列出管线")
-    pipelines.add_argument("--kind", choices=["image", "3d", "audio"])
-    pipelines.add_argument("--provider", choices=["comfyui"], default="comfyui")
+    pipelines.add_argument("--kind")
+    pipelines.add_argument("--provider")
 
     nodes = commands.add_parser("nodes", help="列出节点")
     nodes.add_argument("--pipeline", help="只显示声明支持该管线的节点")
@@ -346,12 +354,15 @@ def main(arguments: list[str] | None = None) -> int:
 
         if args.command == "summary":
             print_json(client.request("GET", "/api/v1/summary"))
+        elif args.command == "providers":
+            print_json(client.request("GET", "/api/v1/providers"))
         elif args.command == "pipelines":
             result = client.request("GET", "/api/v1/pipelines")
             items = result.get("items", [])
             if args.kind:
                 items = [item for item in items if item.get("kind") == args.kind]
-            items = [item for item in items if item.get("provider") == args.provider]
+            if args.provider:
+                items = [item for item in items if item.get("provider") == args.provider]
             print_json({"items": items})
         elif args.command == "nodes":
             result = client.request("GET", "/api/v1/nodes")
@@ -373,12 +384,14 @@ def main(arguments: list[str] | None = None) -> int:
             if len(key) > 128:
                 raise MahoujinError("Idempotency-Key 不能超过 128 个字符")
             input_object = read_input(args.input, args.input_json)
+            if args.audio:
+                input_object[args.audio_field] = file_data_url(args.audio)
             if getattr(args, "image", None):
                 input_object[args.image_field] = file_data_url(args.image)
             if getattr(args, "title", None):
                 input_object["title"] = args.title
             print(f"Idempotency-Key: {key}", file=sys.stderr)
-            job = client.create_job(args.pipeline, input_object, args.max_attempts, key)
+            job = client.create_job(args.pipeline, input_object, args.max_attempts, key, args.revision)
             if args.command == "submit":
                 print_json(job)
                 return 0

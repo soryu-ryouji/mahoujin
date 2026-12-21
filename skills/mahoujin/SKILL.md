@@ -1,6 +1,6 @@
 ---
 name: mahoujin
-description: 通过 Mahoujin 中心 HTTP API 使用多机 GPU 资源，发现图像/3D/音频管线，提交 ComfyUI 任务，等待结果、取消任务并下载产物。用户要求用 Mahoujin 生图、生成 3D 模型、生成音效、查看节点或 GPU、排查任务、批量生成时使用。不需要 MCP；不要绕过中心 Server 直接访问生成节点。
+description: 通过 Mahoujin 中心 HTTP API 使用多机 GPU 资源，发现图像/3D/音频管线，提交 ComfyUI 或 HTTP Job 任务，等待结果、取消任务并下载产物。用户要求用 Mahoujin 生图、生成 3D 模型、生成音效、查看节点或 GPU、排查任务、批量生成时使用。不需要 MCP；不要绕过中心 Server 直接访问生成节点。
 ---
 
 # Mahoujin
@@ -63,9 +63,15 @@ python scripts/mahoujin.py generate \
 ```
 
 - 产物里 `.glb` 是模型文件，同时会有若干张预览 PNG；全部下载再汇报。
-- `--image` 上限 16 MiB；更大的图先 `POST /api/v1/files` 拿 `file:<id>`，再用 `--input-json '{"image":"file:..."}'`。不要传本地路径或图片 URL 当文件名。
+- `--image`、`--audio` 和 `POST /api/v1/files` 单文件上限都是 16 MiB，过大时请先压缩。
 - 管线名带 `game` 的是小游戏档（约 5 MB GLB），不带的是高模默认档（约 60 MB）。包体敏感时选游戏档；产物还可以再用 `tools/optimize-glb.ps1` 压到 0.4–0.8 MB。
 - 3D 任务单机约 100–160 秒，不要因为 10 秒没结果就判定失败或重复提交。
+
+## 后端和版本
+
+运行 `python scripts/mahoujin.py providers` 查看后端与能力。`pipelines` 默认显示全部管线，可加 `--provider http-job`。遵循返回的 `inputSchema` 和 `outputs`。`submit` 和 `generate` 可用 `--revision <revision>` 固定查询到的管线版本，用 `--audio <文件> --audio-field <字段名>` 传参考音频。重试请保留完整原请求和幂等键。
+
+Agent 只调用 Server。Client 决定可用管线、类型和权限，`nodes` 中的 `capability.target` 为 `host` 时同主机互斥，为 `slots` 时按资源并发。创建手动管线前确认已有 Client 声明该名称、类型和后端。写工作流前检查该资源的 `capability.workflowWrite`。涉及付费服务时先确认用户授权与数据去向。不要自行释放 `slotHeld` 名额或将某一管线的失败自动改投其他付费管线。
 
 ## 标准工作流程
 
@@ -117,7 +123,7 @@ python scripts/mahoujin.py cancel <job-id>
 
 - 不自动取消他人的任务，不因本地等待超时自动取消任务。
 - 不自动创建、修改或删除管线，不写入 ComfyUI workflow，除非用户明确要求进行管理操作。
-- 不用管理 token 调用 client 心跳或 agent 接口。
+- 不用管理 token 调用 Client 心跳或执行接口。
 - 不下载到系统目录，不覆盖已有文件；确需覆盖时先取得用户同意并使用 `--force`。
 - 不把示例里的模型名当作目标机真实模型；ComfyUI checkpoint 必须以节点实际安装为准。
 - `kind=audio` 只代表音频产物。音效工作流不提供带歌词的完整歌曲生成，不要把旧管线的输入直接提交给音效工作流。
