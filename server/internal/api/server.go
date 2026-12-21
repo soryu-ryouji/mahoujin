@@ -57,7 +57,6 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
-	mux.HandleFunc("POST /api/v1/nodes/{id}/workflows", a.handleUploadNodeWorkflow)
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
 	mux.HandleFunc("POST /api/v1/client/heartbeat", a.handleClientHeartbeat)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)
@@ -71,9 +70,6 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	})
 	mux.HandleFunc("POST /api/v1/jobs/{id}/release-slot", a.handleReleaseSlot)
 	mux.HandleFunc("GET /api/v1/pipelines", a.handleListPipelines)
-	mux.HandleFunc("POST /api/v1/pipelines", a.handleCreatePipeline)
-	mux.HandleFunc("PUT /api/v1/pipelines/{name}", a.handleUpdatePipeline)
-	mux.HandleFunc("DELETE /api/v1/pipelines/{name}", a.handleDeletePipeline)
 	mux.HandleFunc("POST /api/v1/jobs", a.handleCreateJob)
 	mux.HandleFunc("GET /api/v1/jobs", a.handleListJobs)
 	mux.HandleFunc("GET /api/v1/jobs/{id}", a.handleGetJob)
@@ -210,7 +206,20 @@ func (a *API) handleListNodes(writer http.ResponseWriter, request *http.Request)
 		a.handleError(writer, err)
 		return
 	}
+	now := time.Now()
+	for i := range nodes {
+		markStale(&nodes[i], now)
+	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": nodes})
+}
+
+// A previous successful probe must not hide an expired Client heartbeat
+// between the monitor timeout and removal of the ephemeral node.
+func markStale(n *model.Node, now time.Time) {
+	if n.ClientID != "" && n.LastHeartbeatAt != nil && now.Sub(*n.LastHeartbeatAt) > monitorStaleAfter {
+		n.Health = model.HealthOffline
+		n.StatusMessage = "客户端心跳已过期"
+	}
 }
 
 func (a *API) handleCheckNode(writer http.ResponseWriter, request *http.Request) {
@@ -224,6 +233,7 @@ func (a *API) handleCheckNode(writer http.ResponseWriter, request *http.Request)
 		a.handleError(writer, getErr)
 		return
 	}
+	markStale(&node, time.Now())
 	writeJSON(writer, http.StatusOK, node)
 }
 
@@ -256,117 +266,12 @@ func (a *API) handleUnblockHost(writer http.ResponseWriter, request *http.Reques
 }
 
 func (a *API) handleListPipelines(writer http.ResponseWriter, request *http.Request) {
-	pipelines, err := a.store.ListPipelines(request.Context())
+	pipelines, err := a.store.ListPipelines(request.Context(), time.Now().Add(-monitorStaleAfter))
 	if err != nil {
 		a.handleError(writer, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": pipelines})
-}
-
-func (a *API) handleCreatePipeline(writer http.ResponseWriter, request *http.Request) {
-	var input model.PipelineInput
-	if err := decodeJSON(writer, request, &input); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	input, err := a.validatePipeline(request.Context(), input, false)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if hasSource(input.Config) {
-		a.handleError(writer, invalid("config.source 由自动发现维护"))
-		return
-	}
-	now := time.Now()
-	pipeline := model.Pipeline{Name: input.Name, Kind: input.Kind, Provider: input.Provider,
-		Description: input.Description, Config: input.Config, InputSchema: input.InputSchema, Outputs: input.Outputs, CreatedAt: now, UpdatedAt: now}
-	pipeline.Revision = pipeline.Digest()
-	if err := a.store.CreatePipeline(request.Context(), pipeline); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusCreated, pipeline)
-}
-
-func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Request) {
-	originalName := request.PathValue("name")
-	var input model.PipelineInput
-	if err := decodeJSON(writer, request, &input); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if input.Name == "" {
-		input.Name = originalName
-	}
-	pipeline, err := a.store.GetPipeline(request.Context(), originalName)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if pipeline.Kind != input.Kind || pipeline.Provider != input.Provider {
-		writeError(writer, http.StatusBadRequest, "immutable_pipeline_type", "管线的 kind 和 provider 不可修改，请新建管线")
-		return
-	}
-	input, err = a.validatePipeline(request.Context(), input, false)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if input.Name != originalName {
-		writeError(writer, http.StatusBadRequest, "rename_unsupported", "首版不支持重命名管线，请新建管线")
-		return
-	}
-	if !sameSource(pipeline.Config, input.Config) {
-		a.handleError(writer, invalid("不能修改 config.source 或共享工作流，请另建手动管线"))
-		return
-	}
-	pipeline.Description = input.Description
-	pipeline.Config, pipeline.UpdatedAt = input.Config, time.Now()
-	pipeline.InputSchema, pipeline.Outputs = input.InputSchema, input.Outputs
-	pipeline.Revision = pipeline.Digest()
-	if err := a.store.UpdatePipeline(request.Context(), originalName, pipeline); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, pipeline)
-}
-
-func (a *API) handleDeletePipeline(writer http.ResponseWriter, request *http.Request) {
-	name := request.PathValue("name")
-	_, err := a.store.GetPipeline(request.Context(), name)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	nodes, err := a.store.ListNodes(request.Context())
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	for _, node := range nodes {
-		for _, pipeline := range node.Pipelines {
-			if pipeline == name {
-				writeError(writer, http.StatusConflict, "pipeline_in_use", "仍有节点关联该管线")
-				return
-			}
-		}
-	}
-	hasJobs, err := a.store.PipelineHasJobs(request.Context(), name)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if hasJobs {
-		writeError(writer, http.StatusConflict, "pipeline_in_use", "已有任务引用该管线，不能删除")
-		return
-	}
-	if err := a.store.DeletePipeline(request.Context(), name); err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	writer.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request) {

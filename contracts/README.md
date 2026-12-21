@@ -14,12 +14,14 @@
 |---|---|
 | `provider` 与 `capability.id` | 驱动标识，两者必须相同 |
 | `capability.kinds` | 该资源开放的生成类型 |
-| `pipelines` | 手动允许的管线名。Server 持有实际定义和版本 |
+| `publications` | 该资源完整的文件管线清单。每项含 `name`、`digest`，首次或变化时还含 `definition`（[格式](pipeline.v1.schema.json)） |
 | `autoPipelines` 与 `capability.discovery` | 同时开启后，Client 可报告本机可执行的工作流和输入约束 |
-| `capability.fileUpload` 与 `capability.workflowWrite` | 分别控制任务参考文件上传和工作流写入 |
+| `capability.fileUpload` | 是否允许上传任务参考文件 |
 | `capability.target = host` | 每个 `hostId` 最多一个 GPU 任务。容量为 1 |
 | `capability.target = slots` | 每个资源最多 `capacity` 个任务，范围为 1–128。与 GPU 互不占用 |
 | `enabled` | 关闭后不参与派单，Client 拒绝调用 |
+
+Server 只收录 Client 发布的定义。`digest` 覆盖名称、后端、类型、说明、配置和输入输出契约。成功确认后 Client 可省略相同定义的正文，Server 未记录对应摘要时返回 409，Client 下一次发送完整定义。冲突通过 `warnings` 告知，冲突资源不参与该管线调度。移除或改名须上报新的清单，心跳超时仅影响可用状态。
 
 `GET /api/v1/providers` 给出已启用资源的能力并集。单个资源的权限以 `GET /api/v1/nodes` 中的 `capability` 为准。撤回资源、变更绑定或心跳超时后，存在运行中或占位任务的原节点先停用，直到任务结束或管理员确认释放。建议等在途任务结束后再重启 Client 或切换上游。
 
@@ -30,13 +32,11 @@
 | 操作 | 请求 | 成功响应 |
 |---|---|---|
 | `check` | `{}` | `{}` |
-| `discover` | `{}` | `discovery` 含工作流配置和输入约束 |
-| `validate` | `pipeline` | 可选 `schema` |
-| `workflow` | `fileName`、`workflow`、`overwrite` | `{}` |
+| `discover` | `{}` | `discovery` 含 Client 命名的工作流、说明、配置及输入约束。仅 `workflowsComplete=true` 的结果可撤回缺失项 |
 | `upload?name=...` | 二进制文件和 Content-Type | `fileName` |
 | `submit` | `jobId`、`pipeline` 快照、`input` | `remoteId` |
 | `wait` | `remoteId` | `artifacts`，Client 负责轮询上游 |
 | `cancel` | `remoteId` | `{}` |
 | `download` | `artifact` | 二进制流，成功完成后带 HTTP 尾部字段 `X-Mahoujin-Complete: 1` |
 
-驱动异常使用 HTTP 200 JSON 的 `error` 和 `code` 传递。`safe` 和 `retryable` 表示确定未接单，只有后者可自动重试。`terminal` 表示上游已结束。`exists` 表示工作流重名。`unknown`、提交中断或响应丢失按状态不确定处理。有 `remoteId` 的失败提交必须先尝试取消。下载中断或缺少完成标志时丢弃未完成产物。
+驱动异常使用 HTTP 200 JSON 的 `error` 和 `code` 传递。`safe` 和 `retryable` 表示确定未接单，只有后者可自动重试。`terminal` 表示上游已结束。`unknown`、提交中断或响应丢失按状态不确定处理。有 `remoteId` 的失败提交必须先尝试取消。下载中断或缺少完成标志时丢弃未完成产物。

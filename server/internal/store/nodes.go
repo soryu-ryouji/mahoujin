@@ -22,19 +22,19 @@ var ErrNodeBusy = errors.New("node has a running job")
 
 const nodeColumns = `capability_json,capacity,
  (SELECT COUNT(*) FROM jobs WHERE jobs.node_id=nodes.id AND (jobs.status='running' OR jobs.slot_held=1)),id, name, provider, base_url, binding, host_id, client_id, resource_id, worker_url,
-pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at,
-last_discovered_at, discovery_error, enabled,
+pipelines_json, discovered_pipelines_json, (SELECT json_group_array(name) FROM pipeline_conflicts WHERE node_id=nodes.id),
+auto_pipelines, last_discovery_attempt_at, last_discovered_at, discovery_error, enabled,
 EXISTS(SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id), health,
 status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at, updated_at`
 
 func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	var node model.Node
-	var capability, manualPipelines, discoveredPipelines string
+	var capability, manualPipelines, discoveredPipelines, conflicts string
 	var autoPipelines, enabled, blocked int
 	var lastDiscoveryAttempt, lastDiscovered, lastChecked, lastAssigned, lastHeartbeat sql.NullString
 	var createdAt, updatedAt string
 	err := scanner.Scan(&capability, &node.Capacity, &node.InUse, &node.ID, &node.Name, &node.Provider, &node.BaseURL, &node.Binding, &node.HostID,
-		&node.ClientID, &node.ResourceID, &node.WorkerURL, &manualPipelines, &discoveredPipelines, &autoPipelines,
+		&node.ClientID, &node.ResourceID, &node.WorkerURL, &manualPipelines, &discoveredPipelines, &conflicts, &autoPipelines,
 		&lastDiscoveryAttempt, &lastDiscovered, &node.DiscoveryError, &enabled, &blocked, &node.Health,
 		&node.StatusMessage, &lastChecked, &lastAssigned, &lastHeartbeat, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -53,6 +53,9 @@ func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	node.DiscoveredPipelines, err = decodePipelines(discoveredPipelines)
 	if err != nil {
 		return node, fmt.Errorf("decode node discovered pipelines: %w", err)
+	}
+	if err = json.Unmarshal([]byte(conflicts), &node.PublicationConflicts); err != nil {
+		return node, err
 	}
 	node.AutoPipelines = autoPipelines != 0
 	node.Pipelines = mergePipelines(node.ManualPipelines, node.DiscoveredPipelines, node.AutoPipelines)
@@ -229,16 +232,24 @@ EXISTS(SELECT 1 FROM nodes WHERE id = ?)`, id, id, id).Scan(&blocked, &running, 
 	return ErrNotFound
 }
 
-// SyncClientResources upserts every resource reported by a heartbeat and
-// removes resources the client no longer reports. A node with a running job is
-// kept but disabled until the job finishes and the next sweep removes it.
-func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientHeartbeat, workerURL string, now time.Time) ([]model.Node, error) {
+// ApplyHeartbeat stores the catalog and the effective resource allowlists
+// atomically. The monitor receives the same filtered names as the scheduler.
+func (s *Store) ApplyHeartbeat(ctx context.Context, heartbeat *model.ClientHeartbeat, now time.Time) ([]model.Node, []string, error) {
+	warnings := []string{}
+	nodes, err := s.syncClientResources(ctx, heartbeat, heartbeat.WorkerURL, now, &warnings)
+	return nodes, warnings, err
+}
+
+func (s *Store) syncClientResources(ctx context.Context, heartbeat *model.ClientHeartbeat, workerURL string, now time.Time, warnings *[]string) ([]model.Node, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
+	if err := syncPublications(ctx, tx, heartbeat, now, warnings); err != nil {
+		return nil, err
+	}
 	nodeIDs := make([]string, 0, len(heartbeat.Resources))
 	seen := make(map[string]bool, len(heartbeat.Resources))
 	for _, resource := range heartbeat.Resources {
@@ -311,6 +322,14 @@ updated_at = excluded.updated_at`,
 			resource.Enabled, formatTime(now), formatTime(now), formatTime(now))
 		if err != nil {
 			return nil, err
+		}
+		if err := replaceConflicts(ctx, tx, nodeID, false, resource.Conflicts); err != nil {
+			return nil, err
+		}
+		if !resource.AutoPipelines {
+			if err := replaceConflicts(ctx, tx, nodeID, true, nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -391,32 +410,6 @@ last_checked_at = ?, updated_at = ? WHERE id = ? AND provider = ? AND base_url =
 	// A configuration edit invalidates an in-flight probe; a zero-row update is
 	// intentionally ignored because the probe belongs to the old endpoint.
 	return err
-}
-
-// SetNodeDiscoveredPipelines records the pipelines found by the latest
-// successful discovery. The node identity is re-checked so a discovery running
-// against an old endpoint cannot overwrite the new configuration.
-func (s *Store) SetNodeDiscoveredPipelines(ctx context.Context, node model.Node, pipelines []string, discoveredAt time.Time) error {
-	encoded, err := encodePipelines(pipelines)
-	if err != nil {
-		return err
-	}
-	timestamp := formatTime(discoveredAt)
-	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET discovered_pipelines_json = ?,
-last_discovery_attempt_at = ?, last_discovered_at = ?, discovery_error = '', updated_at = ?
-WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ? AND binding=?`,
-		encoded, timestamp, timestamp, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID, node.Binding)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrNodeChanged
-	}
-	return nil
 }
 
 // SetNodeDiscoveryFailure records the last failure without discarding the

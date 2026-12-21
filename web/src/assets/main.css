@@ -283,6 +283,10 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .pipeline-table .pipeline-name strong { color: var(--text); font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; font-weight: 500; }
 .pipeline-table .pipeline-name span { color: var(--muted); font-size: 11px; margin-top: 1px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pipeline-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.pipeline-resources .table-subline { color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipeline-table .pipeline-name strong { overflow-wrap: anywhere; }
+.pipeline-table .pipeline-unavailable td, .pipeline-table .pipeline-unavailable .pipeline-name strong { color: var(--muted); }
+.pipeline-unavailable .tag, .tag-list--muted .tag { color: var(--muted); background: var(--surface-2); border-color: var(--border); }
 
 /* JSON editor */
 .json-editor { min-width: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); transition: border-color .15s, box-shadow .15s; }
@@ -508,17 +512,6 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .toast--success > svg { color: var(--green); }
 .toast--error > svg { color: var(--red); }
 .toast--info > svg { color: var(--blue); }
-.pipeline-form { display: flex; flex-direction: column; gap: 16px; }
-.pipeline-editor-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(230px, .8fr); gap: 12px; align-items: start; }
-.template-help { padding: 13px; border: 1px solid #dcdffb; border-radius: 8px; background: var(--accent-soft); }
-.template-help__heading { display: flex; gap: 8px; align-items: center; }
-.template-help__heading > span { width: 28px; height: 28px; display: grid; place-items: center; color: var(--accent-strong); border-radius: 7px; background: var(--surface); }
-.template-help__heading strong { font-size: 11px; }
-.template-help__heading p { color: var(--muted); font-size: 10px; }
-.template-help > pre { max-height: 220px; overflow: auto; margin: 10px 0; padding: 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); font-size: 10px; line-height: 1.6; }
-.template-help__rules { margin-bottom: 11px; }
-.template-help__rules p { color: var(--muted); font-size: 10px; margin-top: 6px; }
-.template-help__rules code { color: var(--accent-strong); }
 
 /* Login */
 .login-page { min-height: 100vh; display: grid; place-items: center; padding: 28px 20px; background: var(--bg); }
@@ -582,12 +575,11 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
   .responsive-table .status-message { max-width: 210px; }
   .responsive-table .disabled-caption { display: none; }
   .responsive-table .tag-list { justify-content: flex-end; }
+  .responsive-table .pipeline-name span, .responsive-table .pipeline-resources .table-subline { max-width: 100%; }
   .filter-bar { align-items: stretch; flex-direction: column; }
   .filter-bar .search-input { max-width: none; }
   .filter-bar__right { justify-content: space-between; }
   .filter-bar__right .select { flex: 1; }
-  .pipeline-editor-layout { grid-template-columns: 1fr; }
-  .template-help > pre { max-height: 170px; }
   .job-filter-bar { align-items: stretch; flex-direction: column; }
   .segmented-filter { overflow-x: auto; }
   .segmented-filter button { flex: 1; white-space: nowrap; }

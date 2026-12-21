@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -115,7 +114,7 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 	}
 }
 
-func TestClientHeartbeatWarnsAboutUnknownPipeline(t *testing.T) {
+func TestClientHeartbeatRejectsNamesWithoutDefinitions(t *testing.T) {
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,18 +122,9 @@ func TestClientHeartbeatWarnsAboutUnknownPipeline(t *testing.T) {
 	defer storage.Close()
 	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(comfyui.NewClient())), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
-	body := `{"clientId":"client-a","hostId":"host-a","workerUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":["missing"],"enabled":true}]}`
+	body := `{"clientId":"client-a","hostId":"host-a","workerUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":["missing"],"enabled":true}]}`
 	response := performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", body, "client-secret")
-	assertStatus(t, response, http.StatusOK)
-	var result struct {
-		Warnings []string `json:"warnings"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "missing") {
-		t.Fatalf("warnings = %#v", result.Warnings)
-	}
+	assertStatus(t, response, http.StatusBadRequest)
 }
 
 func TestClientHeartbeatValidatesSystemMetrics(t *testing.T) {
@@ -190,8 +180,8 @@ func TestClientsAreKeyedByClientIDAndReportPipelineCounts(t *testing.T) {
 	defer storage.Close()
 	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(comfyui.NewClient())), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
-	first := `{"clientId":"client-a","hostId":"host-shared","workerUrl":"http://127.0.0.1:9100","gpus":[{"index":0,"name":"GPU 0","utilization":10,"memoryTotal":100,"memoryUsed":10,"memoryFree":90,"temperature":40}],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":["image"],"enabled":true}]}`
-	second := `{"clientId":"client-b","hostId":"host-shared","workerUrl":"http://127.0.0.1:9101","gpus":[{"index":0,"name":"GPU 0","utilization":20,"memoryTotal":100,"memoryUsed":20,"memoryFree":80,"temperature":41}],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":["image","audio"],"enabled":true},{"id":"secondary","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":[],"enabled":false}]}`
+	first := `{"clientId":"client-a","hostId":"host-shared","workerUrl":"http://127.0.0.1:9100","gpus":[{"index":0,"name":"GPU 0","utilization":10,"memoryTotal":100,"memoryUsed":10,"memoryFree":90,"temperature":40}],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","publications":[{"name":"image","digest":"166359823895783c010ff09701f9155893108808060ce019f8fbc638cc65b0ee","definition":{"name":"image","kind":"image","provider":"comfyui","description":"Test image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}}],"enabled":true}]}`
+	second := `{"clientId":"client-b","hostId":"host-shared","workerUrl":"http://127.0.0.1:9101","gpus":[{"index":0,"name":"GPU 0","utilization":20,"memoryTotal":100,"memoryUsed":20,"memoryFree":80,"temperature":41}],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","publications":[{"name":"image","digest":"166359823895783c010ff09701f9155893108808060ce019f8fbc638cc65b0ee","definition":{"name":"image","kind":"image","provider":"comfyui","description":"Test image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}},{"name":"audio","digest":"17f4fbb1f8d374a51dd155f2dc407a071f5dd3d09b7a10aed8904a5bc21bc81d","definition":{"name":"audio","kind":"audio","provider":"comfyui","description":"Test audio","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}}}],"enabled":true},{"id":"secondary","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","enabled":false}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", first, "client-secret"), http.StatusOK)
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", second, "client-secret"), http.StatusOK)
 

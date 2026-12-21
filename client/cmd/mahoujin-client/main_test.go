@@ -32,6 +32,9 @@ func TestParseClientConfig(t *testing.T) {
 func TestParseClientConfigFile(t *testing.T) {
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
 	path := filepath.Join(t.TempDir(), "client.toml")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "image.json"), []byte(`{"name":"test","provider":"comfyui","kind":"image","description":"test","config":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	content := `server_url = "http://127.0.0.1:9060"
 client_id = "client-a"
 host_id = "host-a"
@@ -45,7 +48,7 @@ id = "comfyui"
 name = "ComfyUI"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8188/"
-pipelines = ["image"]
+pipeline_files = ["image.json"]
 
 [[resources]]
 id = "comfyui-auto"
@@ -56,14 +59,14 @@ base_url = "http://127.0.0.1:8189"
 id = "comfyui-both"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8190"
-pipelines = ["manual"]
+pipeline_files = ["image.json"]
 auto_pipelines = true
 
 [[resources]]
 id = "disabled"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8191"
-pipelines = []
+pipeline_files = []
 enabled = false
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -87,10 +90,10 @@ enabled = false
 		t.Fatalf("manual resource defaults = %#v", config.Resources[0])
 	}
 	if config.Resources[1].ID != "comfyui-auto" || !config.Resources[1].AutoPipelines ||
-		len(config.Resources[1].Pipelines) != 0 {
+		len(config.Resources[1].Definitions) != 0 {
 		t.Fatalf("omitted pipelines must opt into auto discovery: %#v", config.Resources[1])
 	}
-	if !config.Resources[2].AutoPipelines || len(config.Resources[2].Pipelines) != 1 {
+	if !config.Resources[2].AutoPipelines || len(config.Resources[2].Definitions) != 1 {
 		t.Fatalf("explicit autoPipelines must win over the manual default: %#v", config.Resources[2])
 	}
 	if config.Resources[3].Name != "disabled" || config.Resources[3].Enabled || config.Resources[3].AutoPipelines {
@@ -240,7 +243,7 @@ func TestExampleTOMLParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(resources) != 1 || resources[0].ID != "comfyui-main" || !resources[0].AutoPipelines ||
-		len(resources[0].Pipelines) != 0 {
+		len(resources[0].Definitions) != 0 {
 		t.Fatalf("example resources = %#v", resources)
 	}
 }

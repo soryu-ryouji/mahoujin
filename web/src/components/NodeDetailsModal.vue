@@ -7,6 +7,7 @@ import LoadingState from './LoadingState.vue'
 import StatusBadge from './StatusBadge.vue'
 import { nodesApi } from '../api'
 import { useNodesStore } from '../stores/nodes'
+import { resourceAvailable } from '../utils/resourceStatus'
 import type { ClusterNode, NodeDiscoveryResponse } from '../types'
 import { errorMessage, formatBytes, formatDate, nodeHealthLabels } from '../utils/format'
 
@@ -114,7 +115,9 @@ onBeforeUnmount(() => {
         <span>{{ currentNode.capability.label }} · {{ currentNode.capability.kinds.join(' / ') }}</span>
         <span>{{ currentNode.capability.target === 'slots' ? '按槽位并发' : '主机独占' }}</span>
         <span>文件上传 {{ currentNode.capability.fileUpload ? '开' : '关' }}</span>
-        <span>工作流写入 {{ currentNode.capability.workflowWrite ? '开' : '关' }}</span>
+      </div>
+      <div v-if="currentNode.publicationConflicts?.length" class="inline-alert inline-alert--warning">
+        <TriangleAlert :size="16" />{{ currentNode.publicationConflicts.join('、') }} 与已发布内容冲突。此资源暂不接收这些管线的任务。
       </div>
       <LoadingState v-if="loading" label="正在读取节点资源并同步 API Format 管线…" class="loading-state--compact" />
       <ErrorState v-else-if="error" :message="error" @retry="discover" />
@@ -122,7 +125,7 @@ onBeforeUnmount(() => {
       <section v-else-if="!canDiscover" class="detail-section">
         <div class="detail-section__heading"><h3><Server :size="16" />Client 执行资源</h3><span>占用 {{ currentNode.inUse }} / {{ currentNode.capacity }}</span></div>
         <p class="subtle">Client 未开放自动发现。占用数包含运行中和上游状态未确认的任务。</p>
-        <div class="tag-list"><span v-for="name in currentNode.pipelines" :key="name" class="tag">{{ name }}</span></div>
+        <div class="tag-list" :class="{ 'tag-list--muted': !resourceAvailable(currentNode) }"><span v-for="name in currentNode.pipelines" :key="name" class="tag">{{ name }}</span></div>
       </section>
       <template v-else-if="discovery">
         <section class="detail-section">
@@ -135,7 +138,7 @@ onBeforeUnmount(() => {
             <span>最后发现 {{ formatDate(currentNode.lastDiscoveredAt, true) }}</span>
             <span>最后心跳 {{ formatDate(currentNode.lastHeartbeatAt, true) }}</span>
           </div>
-          <p class="subtle">Client 从本地服务发现可执行工作流，Server 按该资源开放的类型导入管线。</p>
+          <p class="subtle">Client 从本地服务发现可执行工作流并发布管线。</p>
           <div v-if="currentNode.discoveryError" class="inline-alert inline-alert--warning"><TriangleAlert :size="16" />{{ currentNode.discoveryError }}</div>
         </section>
 
@@ -183,11 +186,11 @@ onBeforeUnmount(() => {
 
         <section class="detail-section">
           <div class="detail-section__heading"><h3><Layers :size="16" />已关联管线</h3><span>{{ currentNode.pipelines.length }} 个 · 自动 {{ currentNode.discoveredPipelines?.length ?? 0 }}</span></div>
-          <div v-if="pipelineTags.length" class="tag-list detail-pipelines">
+          <div v-if="pipelineTags.length" class="tag-list detail-pipelines" :class="{ 'tag-list--muted': !resourceAvailable(currentNode) }">
             <span v-for="tag in pipelineTags" :key="tag.name" class="tag" :class="{ 'tag--accent': tag.auto }" :title="tag.auto ? '自动发现' : 'client 手动声明'">{{ tag.name }}</span>
           </div>
           <p v-else-if="currentNode.autoPipelines" class="subtle">尚未发现可执行的 API Format workflow；Server 会在下次自动发现时重试。</p>
-          <p v-else class="subtle">该资源没有在 client 配置的 resources.pipelines 中声明管线，也未启用自动发现。</p>
+          <p v-else class="subtle">该资源没有通过 pipeline_files 发布管线，也未启用自动发现。</p>
         </section>
 
         <section class="detail-section">

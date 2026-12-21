@@ -20,10 +20,7 @@ Authorization: Bearer <MAHOUJIN_API_TOKEN>
 | `GET /api/v1/nodes/{id}/monitor` | 节点所属 client 的 GPU 快照 |
 | `GET /api/v1/providers` | Client 上报的后端及能力并集。派单需同一资源匹配，检查节点的 `capability` |
 | `GET /api/v1/jobs/{id}/pipeline` | 入队时固定的管线定义 |
-| `GET /api/v1/pipelines` | 管线列表，返回 `{ "items": [...] }` |
-| `POST /api/v1/pipelines` | 创建管线，仅管理员明确需要时使用 |
-| `PUT /api/v1/pipelines/{name}` | 更新描述和 config；name/kind/provider 不可改 |
-| `DELETE /api/v1/pipelines/{name}` | 删除未被节点或历史任务引用的管线 |
+| `GET /api/v1/pipelines` | 一次返回全部 Client 发布的 `items`，包括名称、用途说明、输入输出契约、版本、资源状态、`onlineResources` 和 `uploadResources`，不含执行配置 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
 | `GET /api/v1/jobs?status=queued&limit=100` | 任务列表，limit 为 1～500 |
 | `GET /api/v1/jobs/{id}` | 任务详情和产物；加 `?wait=<秒>` 可等待终态 |

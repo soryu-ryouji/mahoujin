@@ -13,7 +13,7 @@ import (
 )
 
 // HeartbeatResult is the server acknowledgement. Warnings explain resources the
-// server accepted but cannot schedule yet, such as unknown pipeline names.
+// server accepted but cannot schedule yet, such as conflicting pipeline definitions.
 type HeartbeatResult struct {
 	Warnings []string `json:"warnings"`
 }

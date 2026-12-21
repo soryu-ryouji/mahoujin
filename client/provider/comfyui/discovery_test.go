@@ -40,7 +40,7 @@ func TestDiscoverModelsAndWorkflows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(discovery.Warnings) != 0 {
+	if !discovery.WorkflowsComplete || len(discovery.Warnings) != 0 {
 		t.Fatalf("warnings = %#v", discovery.Warnings)
 	}
 	if discovery.System == nil || len(discovery.System.Devices) != 1 || discovery.System.Devices[0].VRAMTotal != 100 || discovery.System.Devices[0].GPUUtilization != nil {
@@ -97,7 +97,7 @@ func TestDiscoverKeepsModelsWhenWorkflowsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(discovery.Models) != 1 || len(discovery.Warnings) != 1 {
+	if discovery.WorkflowsComplete || len(discovery.Models) != 1 || len(discovery.Warnings) != 1 {
 		t.Fatalf("discovery = %#v", discovery)
 	}
 }

@@ -35,14 +35,13 @@ name = "GPU PC 01 / ComfyUI"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
 
-# 默认自动发现 API Format 工作流。需要同时声明手动管线时设置：
-# pipelines = ["manual-sfx"]
+# 默认自动发现 API Format 工作流。同时使用本地管线文件时启用下列两项。
+# pipeline_files = ["manual-sfx.pipeline.json"]
 # auto_pipelines = true
 
 # 可选。省略 kinds 时开放驱动支持的所有类型。
 # kinds = ["image", "audio", "3d"]
 # allow_file_upload = true
-# allow_workflow_write = false
 
 # 可在同一 Client 增加云端资源，也可仅保留下方资源作为独立 API 执行机。
 # 网关需实现 contracts/pipelines.md 中的异步 HTTP Job 协议。
@@ -53,7 +52,7 @@ base_url = "http://127.0.0.1:8188"
 # token_env = "STUDIO_TOKEN"
 # capacity = 3
 # kinds = ["audio"]
-# pipelines = ["voice-preview"]
+# pipeline_files = ["http-job-voice.pipeline.json"]
 `
 
 // runClientSubcommand handles commands that do not start the client.

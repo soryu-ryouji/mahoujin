@@ -282,7 +282,7 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 
 1. 按[音效说明](../tools/sfx/README.md)安装 `stable-audio-open-1.0.safetensors` 和 `t5-base.safetensors`，确认加载节点能选择它们。
 2. 将 [API Format 模板](../tools/sfx/comfyui-stable-audio-sfx.workflow.json) 保存到生成机 `ComfyUI/user/default/workflows/stable-audio-sfx.json`，启用自动发现或在控制台手动同步。无需为音频另起服务。
-3. 按 [Skill 说明](../skills/mahoujin/SKILL.md) 配置中心地址和管理 token。在仓库根目录执行下列命令；若发现的名称带后缀，请使用实际管线名。
+3. 按 [Skill 说明](../skills/mahoujin/SKILL.md) 配置中心地址和管理 token。在仓库根目录执行下列命令；请以目录中的实际名称和说明为准。
 
 ```powershell
 $cli = 'skills/mahoujin/scripts/mahoujin.py'
@@ -300,7 +300,7 @@ python $cli generate --pipeline comfyui-stable-audio-sfx --input tools/sfx/test.
 - [ ] ComfyUI `/system_stats` 返回版本号。
 - [ ] workflow 需要的 `class_type` 在 `/object_info` 中存在。
 - [ ] workflow 需要的模型文件出现在对应加载节点的选项里。
-- [ ] workflow 以 API Format 保存，Server 能发现为管线。
+- [ ] workflow 以 API Format 保存，Client 能发现并发布为管线。
 - [ ] 如部署了音效模型，测试任务返回 `succeeded`，中心可下载并播放 `sfx-test.mp3`。
 - [ ] `mahoujin-client` 心跳正常，控制台能看到节点和管线。
 

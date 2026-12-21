@@ -3,10 +3,12 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +32,7 @@ var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 // File is the on-disk client configuration. Command-line flags override these
 // values; environment variables override them except when a flag is given.
 type File struct {
+	dir          string
 	LogLevel     string     `toml:"log_level"`
 	LogFormat    string     `toml:"log_format"`
 	ServerURL    string     `toml:"server_url"`
@@ -44,22 +47,20 @@ type File struct {
 }
 
 // Resource mirrors the configuration entry before defaults and validation.
-// Pipelines is a pointer so an explicit `pipelines = []` can be distinguished
-// from an omitted key.
 type Resource struct {
-	TokenEnv           string               `toml:"token_env"`
-	Capacity           *int                 `toml:"capacity"`
-	Kinds              []model.PipelineKind `toml:"kinds"`
-	AllowWorkflowWrite bool                 `toml:"allow_workflow_write"`
-	AllowFileUpload    *bool                `toml:"allow_file_upload"`
-	ComfyKeyEnv        string               `toml:"comfy_api_key_env"`
-	ID                 string               `toml:"id"`
-	Name               string               `toml:"name"`
-	Provider           string               `toml:"provider"`
-	BaseURL            string               `toml:"base_url"`
-	Pipelines          *[]string            `toml:"pipelines"`
-	AutoPipelines      *bool                `toml:"auto_pipelines"`
-	Enabled            *bool                `toml:"enabled"`
+	PipelineFiles   []string             `toml:"pipeline_files"`
+	TokenEnv        string               `toml:"token_env"`
+	Capacity        *int                 `toml:"capacity"`
+	Kinds           []model.PipelineKind `toml:"kinds"`
+	AllowFileUpload *bool                `toml:"allow_file_upload"`
+	ComfyKeyEnv     string               `toml:"comfy_api_key_env"`
+	ID              string               `toml:"id"`
+	Name            string               `toml:"name"`
+	Provider        string               `toml:"provider"`
+	BaseURL         string               `toml:"base_url"`
+
+	AutoPipelines *bool `toml:"auto_pipelines"`
+	Enabled       *bool `toml:"enabled"`
 }
 
 // Load reads and validates a TOML configuration file. Unknown fields are
@@ -89,7 +90,27 @@ func Load(path string) (File, error) {
 		}
 		return File{}, fmt.Errorf("客户端配置 %s 包含未知字段：%s", path, strings.Join(keys, ", "))
 	}
+	loaded.dir = filepath.Dir(path)
 	return loaded, nil
+}
+
+func readPipeline(path string) (model.PipelineInput, error) {
+	var p model.PipelineInput
+	file, err := os.Open(path)
+	if err != nil {
+		return p, err
+	}
+	defer file.Close()
+	reader := &io.LimitedReader{R: file, N: (8 << 20) + 1}
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&p); err != nil {
+		return p, err
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF || reader.N == 0 {
+		return p, fmt.Errorf("需要单个不超过 8 MiB 的管线 JSON 对象")
+	}
+	return p, nil
 }
 
 // Duration parses and validates the optional interval string.
@@ -138,28 +159,27 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		if err != nil {
 			return nil, fmt.Errorf("资源 %s 的 base_url 无效：%w", id, err)
 		}
-		declared := []string{}
-		if item.Pipelines != nil {
-			declared = *item.Pipelines
+		if len(item.PipelineFiles) > MaxPipelines {
+			return nil, fmt.Errorf("资源 %s 的 pipeline_files 不能超过 %d 个", id, MaxPipelines)
 		}
-		if len(declared) > MaxPipelines {
-			return nil, fmt.Errorf("资源 %s 的 pipelines 不能超过 %d 个", id, MaxPipelines)
-		}
-		pipelines := make([]string, 0, len(declared))
-		seenPipelines := make(map[string]bool, len(declared))
-		for _, pipeline := range declared {
-			pipeline = strings.TrimSpace(pipeline)
-			if !namePattern.MatchString(pipeline) {
-				return nil, fmt.Errorf("资源 %s 的管线名称无效：%q", id, pipeline)
+		seenPipelines := map[string]bool{}
+		var definitions []model.PipelineInput
+		for _, path := range item.PipelineFiles {
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(f.dir, path)
 			}
-			if seenPipelines[pipeline] {
-				return nil, fmt.Errorf("资源 %s 重复声明管线 %s", id, pipeline)
+			p, err := readPipeline(path)
+			if err != nil {
+				return nil, fmt.Errorf("资源 %s 的管线文件 %s: %w", id, path, err)
 			}
-			seenPipelines[pipeline] = true
-			pipelines = append(pipelines, pipeline)
+			if !namePattern.MatchString(p.Name) || seenPipelines[p.Name] || string(p.Provider) != provider {
+				return nil, fmt.Errorf("资源 %s 管线 %q 名称无效、重复或后端不匹配", id, p.Name)
+			}
+			seenPipelines[p.Name] = true
+			definitions = append(definitions, p)
 		}
 		// An explicit empty list selects manual mode, unlike an omitted field.
-		autoPipelines := item.Pipelines == nil && provider == "comfyui"
+		autoPipelines := item.PipelineFiles == nil && provider == "comfyui"
 		if item.AutoPipelines != nil {
 			autoPipelines = *item.AutoPipelines
 		}
@@ -175,9 +195,9 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			return nil, fmt.Errorf("资源 %s 需要 1-128 的 capacity，kinds 不可为空", id)
 		}
 		result = append(result, resource.Resource{
-			TokenEnv: strings.TrimSpace(item.TokenEnv), Capacity: capacity, Kinds: item.Kinds, AllowWorkflowWrite: item.AllowWorkflowWrite, AllowFileUpload: item.AllowFileUpload,
-			ComfyKeyEnv: strings.TrimSpace(item.ComfyKeyEnv), ID: id, Name: name, Provider: provider, BaseURL: baseURL, Pipelines: pipelines,
-			AutoPipelines: autoPipelines, Enabled: enabled,
+			TokenEnv: strings.TrimSpace(item.TokenEnv), Capacity: capacity, Kinds: item.Kinds, AllowFileUpload: item.AllowFileUpload,
+			ComfyKeyEnv: strings.TrimSpace(item.ComfyKeyEnv), ID: id, Name: name, Provider: provider, BaseURL: baseURL,
+			AutoPipelines: autoPipelines, Enabled: enabled, Definitions: definitions,
 		})
 	}
 	return result, nil

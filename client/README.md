@@ -91,21 +91,20 @@ base_url = "http://127.0.0.1:8188"
 |---|---|---|
 | `id` | 是 | 资源唯一标识，1-64 位字母、数字、点、下划线或连字符；server 用 `client_id + id` 派生节点 ID |
 | `provider` | 是 | Client 已安装的驱动，内置 `comfyui` 和 `http-job` |
-| `comfy_api_key_env` | 否 | 付费节点的本机密钥环境变量名，需手动管线和回环地址或 HTTPS，见[示例](../contracts/pipelines.md) |
+| `comfy_api_key_env` | 否 | 付费节点的本机密钥环境变量名，需指定管线文件和回环地址或 HTTPS，见[示例](../contracts/pipelines.md) |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
 | `name` | 否 | 显示名称，省略时用 `id` |
-| `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 自动发现 workflow |
-| `auto_pipelines` | 否 | 是否让 Server 自动注册管线；省略时的默认值见下 |
+| `pipeline_files` | 否 | 管线 JSON 文件列表，每个文件一条，路径相对于 TOML 文件，支持绝对路径 |
+| `auto_pipelines` | 否 | 是否自动发现 ComfyUI 工作流 |
 | `enabled` | 否 | 是否参与调度，默认 `true`。停用后 Client 拒绝调用 |
 | `kinds` | 否 | 开放的产物类型，例如 `["audio"]`。省略时开放该驱动支持的类型，空数组或不支持的值会导致启动失败 |
 | `capacity` | 否 | 默认为 1。HTTP Job 可设 1–128，ComfyUI 固定为 1 且同主机互斥 |
 | `token_env` | 否 | HTTP Job 的 Bearer 密钥环境变量名。HTTPS 或回环 HTTP |
 | `allow_file_upload` | 否 | 允许任务参考文件上传，当前两种驱动默认开启 |
-| `allow_workflow_write` | 否 | 允许写入 ComfyUI workflow，默认关闭，使用付费密钥时不可开启 |
 
 ### 开放独立的音频服务
 
-在同一份配置中追加以下资源。启动前在 Client 的环境中设置 `STUDIO_TOKEN`，重启 Client 后在 Server 创建 [voice-preview](../server/examples/http-job-voice.pipeline.json)。每个手动管线名都要先由 Client 声明。`http-job` 必须列出管线，且不支持自动发现。
+将 [http-job-voice.pipeline.json](../server/examples/http-job-voice.pipeline.json) 复制到 TOML 同目录，修改模型名和使用说明。在同一份配置中追加以下资源，设置环境变量 `STUDIO_TOKEN` 后重启 Client。`http-job` 需要指定管线文件，不支持自动发现。
 
 ```toml
 [[resources]]
@@ -115,16 +114,18 @@ base_url = "https://studio.example.com/v1"
 token_env = "STUDIO_TOKEN"
 capacity = 3
 kinds = ["audio"]
-pipelines = ["voice-preview"]
+pipeline_files = ["http-job-voice.pipeline.json"]
 ```
 
-`pipelines` 授权管线名称。手动管线的模型、参数和工作流内容由具备管理权限的 Server 维护，需要限制计费模型时在网关账户设置权限。自动发现的工作流会额外比对来源路径和图内容。
+每份[管线文件](../contracts/pipeline.v1.schema.json)必须填写 `name`、`provider`、`kind`、`description` 和 `config`。说明供 Agent 选择管线，建议写清用途、输入限制和输出格式。`inputSchema` 和 `outputs` 可进一步约束参数和产物。修改文件内容或 `name` 后重启 Client，移除时从 `pipeline_files` 去掉该文件。缺失或无效的文件会导致启动失败。
+
+同名同内容可共享。内容或说明冲突会告警并排除冲突资源。所有发布者撤回旧名称后，Server 将其移出目录。停机只影响在线状态，永久退役前要用原 `clientId` 上报移除资源后的配置。
 
 资源只在 client 配置中维护。心跳里的 `resources` 是完整集合：从配置里删掉一个资源，server 会在下一次心跳时移除对应节点；client 停止超过 30 秒，其全部资源也会被移除。正在执行任务的资源会先停用，任务结束后再清理。
 
 ### 工作流自动发现
 
-ComfyUI 资源只需要写 `provider` 和 `base_url`，不用再手写 `pipelines`：
+ComfyUI 资源只需要写 `id`、`provider` 和 `base_url`，即可自动发现工作流。
 
 ```toml
 [[resources]]
@@ -137,14 +138,10 @@ base_url = "http://127.0.0.1:8188"
 
 默认规则：
 
-- `pipelines` 省略：`auto_pipelines` 默认 `true`。
-- `pipelines = []`：视为手动模式，不自动导入。
-- `pipelines` 非空：`auto_pipelines` 默认 `false`，保持手动模式。
-- 显式 `auto_pipelines` 优先于以上默认值。
-
-手动 `pipelines` 和自动发现的管线是并集；手动声明的始终参与调度。自动发现失败或缺省时，资源详情会显示最后发现时间和错误，不会影响手动管线。
-
-自动发现的管线按资源来源关联：同一 ComfyUI workflow 在多台机器上会各自导入，名称冲突时带哈希后缀。需要多台机器共用一个自定义管线名并都能被调度时，在这些机器的配置里把同一个管线名写进 `pipelines` 即可。
+- 省略 `pipeline_files` 时，ComfyUI 默认启用自动发现。
+- 指定 `pipeline_files`（包括 `[]`）时默认关闭自动发现。显式设置 `auto_pipelines = true` 可同时启用两种来源。
+- Client 根据相对路径命名，并附上工作流名称和必填参数。工作流改名或移除后，在下次完整扫描时同步。失败或不完整的扫描不会撤回缺失项。
+- 需要自定义说明时可直接使用[管线文件示例](../server/examples/comfyui-txt2img.pipeline.json)，把导出的 API Format 工作流放进 `config.workflow`。
 
 ## 运行参数
 

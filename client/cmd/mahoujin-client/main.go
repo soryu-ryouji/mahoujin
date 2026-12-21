@@ -341,11 +341,15 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		if r.Capability.Target == "slots" {
 			fields = append(fields, "capacity", r.Capacity)
 		}
-		if len(r.Pipelines) > 0 {
-			fields = append(fields, "pipelines", strings.Join(r.Pipelines, ", "))
+		if len(r.Publications) > 0 {
+			var names []string
+			for _, p := range r.Publications {
+				names = append(names, p.Name)
+			}
+			fields = append(fields, "published", strings.Join(names, ", "))
 		}
 		logger.Info("资源配置", fields...)
-		if r.Enabled && !r.AutoPipelines && len(r.Pipelines) == 0 {
+		if r.Enabled && !r.AutoPipelines && len(r.Publications) == 0 {
 			logger.Warn("未声明管线，无法接收任务", "resource_id", r.ID)
 		}
 	}
@@ -358,6 +362,15 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	lastGPUError := ""
 	lastSystemError := ""
 	lastHeartbeatError := ""
+	compact := make([]model.ClientResource, len(advertised))
+	for i, r := range advertised {
+		compact[i] = r
+		compact[i].Publications = append([]model.Publication(nil), r.Publications...)
+		for j := range compact[i].Publications {
+			compact[i].Publications[j].Definition = nil
+		}
+	}
+	resources := advertised
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
 	for {
@@ -401,7 +414,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 		payload := heartbeat.Payload{
 			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
-			System: systemMetrics, GPUs: gpus, Resources: advertised,
+			System: systemMetrics, GPUs: gpus, Resources: resources,
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		now := time.Now()
@@ -409,6 +422,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			return nil
 		}
 		if heartbeatErr != nil {
+			resources = advertised
 			if options.Once {
 				return fmt.Errorf("心跳失败: %w", heartbeatErr)
 			}
@@ -438,6 +452,10 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 				lastHeartbeatError = ""
 				lastFailureLog = time.Time{}
 				lastStatusLog = now
+			}
+			resources = compact
+			if len(result.Warnings) > 0 {
+				resources = advertised
 			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
 		}

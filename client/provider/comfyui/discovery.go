@@ -2,6 +2,7 @@ package comfyui
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,6 +90,7 @@ func (c *Client) Discover(ctx context.Context, node model.Node) (model.NodeDisco
 		result.Warnings = append(result.Warnings, "无法读取 ComfyUI 已保存 workflow："+err.Error())
 		return result, nil
 	}
+	result.WorkflowsComplete = len(paths) <= maxRemoteWorkflows
 	if len(paths) > maxRemoteWorkflows {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("ComfyUI workflow 超过 %d 个，仅处理排序后的前 %d 个", maxRemoteWorkflows, maxRemoteWorkflows))
 		paths = paths[:maxRemoteWorkflows]
@@ -97,12 +99,14 @@ func (c *Client) Discover(ctx context.Context, node model.Node) (model.NodeDisco
 	for _, workflowPath := range paths {
 		remaining := maxTotalWorkflowBytes - totalWorkflowBytes
 		if remaining <= 0 {
+			result.WorkflowsComplete = false
 			result.Warnings = append(result.Warnings, "workflow 总大小达到 64 MiB 上限，剩余文件未处理")
 			break
 		}
 		limit := min(int64(maxWorkflowBytes), remaining)
 		body, err := c.readRemote(ctx, node, "/api/userdata/"+escapeWorkflowPath(workflowPath), limit)
 		if err != nil {
+			result.WorkflowsComplete = false
 			result.Warnings = append(result.Warnings, fmt.Sprintf("读取 workflow %s 失败：%v", workflowPath, err))
 			if limit < maxWorkflowBytes {
 				break
@@ -110,7 +114,11 @@ func (c *Client) Discover(ctx context.Context, node model.Node) (model.NodeDisco
 			continue
 		}
 		totalWorkflowBytes += int64(len(body))
-		result.Workflows = append(result.Workflows, parseDiscoveredWorkflow(workflowPath, body))
+		w := parseDiscoveredWorkflow(workflowPath, body)
+		if w.Format == "unknown" {
+			result.WorkflowsComplete = false
+		}
+		result.Workflows = append(result.Workflows, w)
 	}
 	return result, nil
 }
@@ -309,6 +317,9 @@ func (c *Client) listWorkflowPaths(ctx context.Context, node model.Node) ([]stri
 	}
 	set := make(map[string]struct{})
 	collectWorkflowPaths(value, set)
+	if list, ok := value.([]any); len(set) == 0 && (!ok || len(list) > 0) {
+		return nil, fmt.Errorf("无法确认 workflow 列表是否为空")
+	}
 	paths := make([]string, 0, len(set))
 	for workflowPath := range set {
 		paths = append(paths, workflowPath)
@@ -413,6 +424,15 @@ func parseDiscoveredWorkflow(workflowPath string, body []byte) model.DiscoveredW
 	workflow.Message = ""
 	workflow.Config = config
 	workflow.Kind = PipelineKind(config)
+	workflow.Pipeline = workflowName(workflowPath)
+	workflow.InputSchema = TemplateSchema(config)
+	workflow.Description = "ComfyUI 工作流 " + strings.TrimSuffix(pathpkg.Base(workflowPath), pathpkg.Ext(workflowPath))
+	if workflow.InputSchema != nil && len(workflow.InputSchema.Required) > 0 {
+		workflow.Description += "，必填参数为 " + strings.Join(workflow.InputSchema.Required, "、")
+	}
+	if len([]rune(workflow.Description)) > 500 {
+		workflow.Description = string([]rune(workflow.Description)[:500])
+	}
 	return workflow
 }
 
@@ -432,4 +452,27 @@ func validAPIWorkflow(value map[string]any) bool {
 		}
 	}
 	return true
+}
+
+// Names belong to the Client. Keep relative folders as namespaces so that
+// different deployment profiles do not accidentally share a pipeline.
+func workflowName(path string) string {
+	var slug strings.Builder
+	slug.WriteString("comfyui")
+	sep := true
+	for _, c := range strings.ToLower(strings.TrimSuffix(path, pathpkg.Ext(path))) {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			if sep {
+				slug.WriteByte('-')
+			}
+			sep = false
+			slug.WriteRune(c)
+		} else {
+			sep = true
+		}
+	}
+	if slug.Len() == len("comfyui") || slug.Len() > 64 {
+		return fmt.Sprintf("comfyui-workflow-%x", sha256.Sum256([]byte(path)))[:34]
+	}
+	return slug.String()
 }

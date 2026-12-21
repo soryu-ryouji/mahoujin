@@ -36,6 +36,7 @@ func bind(client, host string, r Resource) (*binding, error) {
 		return nil, fmt.Errorf("capacity 必须在 1-128 之间")
 	}
 	n := model.Node{ID: r.ID, Provider: model.Provider(r.Provider), BaseURL: strings.TrimRight(r.BaseURL, "/"), HostID: host}
+	explicit := len(r.Definitions) > 0
 	var def provider.Definition
 	var secret string
 	switch n.Provider {
@@ -45,16 +46,16 @@ func bind(client, host string, r Resource) (*binding, error) {
 		}
 		c := comfyui.NewClient()
 		if r.ComfyKeyEnv != "" {
-			if r.AutoPipelines || len(r.Pipelines) == 0 || r.AllowWorkflowWrite {
-				return nil, fmt.Errorf("comfy_api_key_env 必须指定手动管线，禁止自动发现及写入工作流")
+			if r.AutoPipelines || !explicit {
+				return nil, fmt.Errorf("comfy_api_key_env 必须指定 pipeline_files 并关闭自动发现")
 			}
 			secret, err = credential(r.ComfyKeyEnv, r.Enabled)
 			c.PartnerKey = secret
 		}
 		def = comfyui.Definition(c)
 	case httpjob.ID:
-		if r.ComfyKeyEnv != "" || r.AutoPipelines || (r.Enabled && len(r.Pipelines) == 0) {
-			return nil, fmt.Errorf("HTTP Job 需要手动声明 pipelines，不支持自动发现及 comfy_api_key_env")
+		if r.ComfyKeyEnv != "" || r.AutoPipelines || (r.Enabled && !explicit) {
+			return nil, fmt.Errorf("HTTP Job 需要声明 pipeline_files，不支持自动发现及 comfy_api_key_env")
 		}
 		n.HostID = ""
 		secret, err = credential(r.TokenEnv, r.Enabled)
@@ -77,19 +78,45 @@ func bind(client, host string, r Resource) (*binding, error) {
 		}
 		d.Kinds = slices.Clone(r.Kinds)
 	}
-	_, canWrite := def.Driver.(provider.WorkflowWriter)
 	_, canDiscover := def.Driver.(provider.Discoverer)
 	_, canUpload := def.Driver.(provider.FileUploader)
-	if r.AllowWorkflowWrite && !canWrite || r.AutoPipelines && !canDiscover || r.AllowFileUpload != nil && *r.AllowFileUpload && !canUpload {
+	if r.AutoPipelines && !canDiscover || r.AllowFileUpload != nil && *r.AllowFileUpload && !canUpload {
 		return nil, fmt.Errorf("驱动不支持请求的操作")
 	}
 	d.Discovery = r.AutoPipelines
-	d.WorkflowWrite = r.AllowWorkflowWrite
 	d.FileUpload = canUpload && (r.AllowFileUpload == nil || *r.AllowFileUpload)
+	public := model.ClientResource{ID: r.ID, Name: r.Name, Provider: n.Provider, AutoPipelines: r.AutoPipelines, Enabled: r.Enabled, Capacity: r.Capacity, Capability: d}
+	var published []string
+	for _, p := range r.Definitions {
+		if p.Provider != n.Provider || slices.Contains(published, p.Name) || !slices.Contains(d.Kinds, p.Kind) {
+			return nil, fmt.Errorf("管线 %s 重复或后端、类型不匹配", p.Name)
+		}
+		if err := def.ValidateConfig(p.Config); err != nil {
+			return nil, fmt.Errorf("管线 %s: %w", p.Name, err)
+		}
+		if def.Schema != nil {
+			required := def.Schema(p.Config)
+			if p.InputSchema == nil {
+				p.InputSchema = required
+			} else if required != nil {
+				for _, key := range required.Required {
+					if !slices.Contains(p.InputSchema.Required, key) {
+						p.InputSchema.Required = append(p.InputSchema.Required, key)
+					}
+				}
+			}
+		}
+		pub, err := p.Publication()
+		if err != nil {
+			return nil, fmt.Errorf("管线 %s: %w", p.Name, err)
+		}
+		public.Publications = append(public.Publications, pub)
+		published = append(published, pub.Name)
+	}
 	// Stable across restarts and credential rotation. A different target or
 	// policy must never inherit a running job from a previous binding.
-	identity, _ := json.Marshal([]any{client, host, r.ID, n.BaseURL, d, r.Pipelines, r.TokenEnv, r.ComfyKeyEnv})
-	public := model.ClientResource{ID: r.ID, Name: r.Name, Provider: n.Provider, Pipelines: slices.Clone(r.Pipelines), AutoPipelines: r.AutoPipelines, Enabled: r.Enabled, Capacity: r.Capacity, Capability: d, Binding: fmt.Sprintf("%x", sha256.Sum256(identity))}
+	identity, _ := json.Marshal([]any{client, host, r.ID, n.BaseURL, d, published, r.TokenEnv, r.ComfyKeyEnv})
+	public.Binding = fmt.Sprintf("%x", sha256.Sum256(identity))
 	return &binding{public: public, local: n, driver: def, secret: secret}, nil
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   HeartPulse,
   Info,
@@ -14,10 +14,12 @@ import HostUnblockControl from '../components/HostUnblockControl.vue'
 import LoadingState from '../components/LoadingState.vue'
 import NodeDetailsModal from '../components/NodeDetailsModal.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useResourcePolling } from '../composables/useResourcePolling'
 import { useNodesStore } from '../stores/nodes'
 import type { ClusterNode, NodeHealth } from '../types'
 import { errorMessage, formatDate, nodeHealthLabels, providerLabels } from '../utils/format'
 import { useToasts } from '../utils/toast'
+import { resourceAvailable } from '../utils/resourceStatus'
 
 const nodes = useNodesStore()
 const toasts = useToasts()
@@ -31,7 +33,7 @@ const filteredNodes = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   return nodes.items.filter((node) => {
     const matchesHealth = !healthFilter.value || node.health === healthFilter.value
-    const matchesSearch = !keyword || [node.name, node.id, node.hostId, node.clientId, node.resourceId, node.workerUrl, node.provider, ...node.capability.kinds, ...node.pipelines]
+    const matchesSearch = !keyword || [node.name, node.id, node.hostId, node.clientId, node.resourceId, node.workerUrl, node.provider, ...node.capability.kinds, ...node.pipelines, ...(node.publicationConflicts ?? [])]
       .some((value) => (value ?? '').toLowerCase().includes(keyword))
     return matchesHealth && matchesSearch
   })
@@ -58,8 +60,11 @@ function providerLabel(node: ClusterNode): string {
   return node.capability.label || providerLabels[node.provider] || node.provider
 }
 
-onMounted(() => {
-  void nodes.load()
+useResourcePolling(async () => {
+  if (!checkingId.value) await nodes.load()
+})
+watch(() => nodes.items, () => {
+  if (detailOpen.value && !nodes.items.some(node => node.id === detailNode.value?.id)) detailOpen.value = false
 })
 </script>
 
@@ -89,13 +94,15 @@ onMounted(() => {
             <td data-label="执行后端 / 类型"><div class="node-endpoint"><strong>{{ providerLabel(node) }}</strong><span :title="node.workerUrl">{{ node.capability.kinds.join(' · ') }}</span></div></td>
             <td data-label="主机 / 并发"><span class="host-chip">{{ node.capability.target === 'slots' ? '槽位 · ' + node.inUse + ' / ' + node.capacity : node.hostId }}</span><span v-if="node.blocked" class="node-lock-icon" title="主机锁定，需确认 GPU 空闲"><LockKeyhole :size="13" /></span><span v-if="node.clientId && node.clientId !== node.hostId" class="table-subline mono">{{ node.clientId }}</span></td>
             <td data-label="支持管线">
-              <div v-if="node.pipelines.length" class="tag-list">
+              <div v-if="node.pipelines.length" class="tag-list" :class="{ 'tag-list--muted': !resourceAvailable(node) }">
                 <span v-if="node.autoPipelines" class="tag tag--accent" title="由 Client 从工作流自动发现">自动</span>
                 <span v-for="pipeline in node.pipelines.slice(0, 2)" :key="pipeline" class="tag">{{ pipeline }}</span>
                 <span v-if="node.pipelines.length > 2" class="tag">+{{ node.pipelines.length - 2 }}</span>
               </div>
+              <span v-else-if="node.publicationConflicts?.length" class="subtle">无可用管线</span>
               <span v-else-if="node.autoPipelines" class="subtle">等待自动发现</span>
               <span v-else class="subtle">未声明</span>
+              <p v-if="node.publicationConflicts?.length" class="status-message" :title="node.publicationConflicts.join('、')">发布冲突 · {{ node.publicationConflicts.join('、') }}</p>
               <p v-if="node.discoveryError" class="status-message" :title="node.discoveryError">{{ node.discoveryError }}</p>
             </td>
             <td data-label="健康状态"><StatusBadge :status="node.health" :label="nodeHealthLabels[node.health]" /><p v-if="node.statusMessage" class="status-message" :title="node.statusMessage">{{ node.statusMessage }}</p></td>

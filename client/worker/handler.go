@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -63,6 +62,11 @@ func (w *Worker) Resources() []model.ClientResource {
 		result[i].Pipelines = slices.Clone(result[i].Pipelines)
 		result[i].Capability.Kinds = slices.Clone(result[i].Capability.Kinds)
 		result[i].Capability.Example = slices.Clone(result[i].Capability.Example)
+		if len(result[i].Publications) > 0 {
+			raw, _ := json.Marshal(result[i].Publications)
+			result[i].Publications = nil
+			_ = json.Unmarshal(raw, &result[i].Publications)
+		}
 	}
 	return result
 }
@@ -131,8 +135,6 @@ func (b *binding) redact(message string) string {
 	return strings.ReplaceAll(message, b.local.BaseURL, "[upstream]")
 }
 
-var fileName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json$`)
-
 func (b *binding) execute(r *http.Request, op string, in provider.Request, res *provider.Response) error {
 	ctx, n, d, cap := r.Context(), b.local, b.driver.Driver, b.public.Capability
 	var err error
@@ -145,15 +147,6 @@ func (b *binding) execute(r *http.Request, op string, in provider.Request, res *
 		}
 		res.Discovery, err = b.discover(ctx)
 		return err
-	case "workflow":
-		if !cap.WorkflowWrite || !fileName.MatchString(in.FileName) || len(in.Workflow) > 4<<20 {
-			break
-		}
-		writer := d.(provider.WorkflowWriter)
-		if err := writer.ValidateWorkflow(in.Workflow); err != nil {
-			return provider.Safe(err)
-		}
-		return writer.SaveWorkflow(ctx, n, in.FileName, in.Workflow, in.Overwrite)
 	case "upload":
 		if !cap.FileUpload {
 			break
@@ -164,19 +157,13 @@ func (b *binding) execute(r *http.Request, op string, in provider.Request, res *
 		}
 		res.FileName, err = d.(provider.FileUploader).UploadFile(ctx, n, name, r.Header.Get("Content-Type"), r.Body)
 		return err
-	case "validate", "submit":
+	case "submit":
 		p := in.Pipeline
 		if p == nil || p.Provider != n.Provider || !slices.Contains(cap.Kinds, p.Kind) || !b.allows(ctx, *p) {
 			break
 		}
 		if err := b.driver.ValidateConfig(p.Config); err != nil {
 			return provider.Safe(err)
-		}
-		if op == "validate" {
-			if b.driver.Schema != nil {
-				res.Schema = b.driver.Schema(p.Config)
-			}
-			return nil
 		}
 		if in.JobID == "" || len(in.Input) == 0 {
 			break
@@ -203,18 +190,6 @@ func (b *binding) execute(r *http.Request, op string, in provider.Request, res *
 	return provider.Safe(errors.New("Client 未授权该操作、管线或类型"))
 }
 
-// Ignore only the server-assigned source annotation. An automatic pipeline
-// must still contain the actual graph this resource discovered at that path.
-func fingerprint(kind model.PipelineKind, raw json.RawMessage) string {
-	var config map[string]json.RawMessage
-	if json.Unmarshal(raw, &config) != nil || config == nil {
-		return ""
-	}
-	delete(config, "source")
-	body, _ := json.Marshal(config)
-	return model.Pipeline{Kind: kind, Config: body}.Digest()
-}
-
 func (b *binding) discover(ctx context.Context) (*model.NodeDiscovery, error) {
 	d, err := b.driver.Driver.(provider.Discoverer).Discover(ctx, b.local)
 	if err != nil {
@@ -233,7 +208,20 @@ func (b *binding) discover(ctx context.Context) (*model.NodeDiscovery, error) {
 			if b.driver.Schema != nil {
 				w.InputSchema = b.driver.Schema(w.Config)
 			}
-			allowed["workflows/"+w.Path] = fingerprint(w.Kind, w.Config)
+			if slices.ContainsFunc(b.public.Publications, func(pub model.Publication) bool { return pub.Name == w.Pipeline }) {
+				w.Executable = false
+				w.ImportStatus = "conflict"
+				w.Message = "与 pipeline_files 名称冲突"
+			} else {
+				pub, err := w.Publication(b.public.Provider)
+				if err != nil {
+					return nil, err
+				}
+				if _, exists := allowed[w.Pipeline]; exists {
+					return nil, fmt.Errorf("工作流名称冲突 %s", w.Pipeline)
+				}
+				allowed[w.Pipeline] = pub.Definition.Revision()
+			}
 		}
 		filtered = append(filtered, w)
 	}
@@ -248,16 +236,12 @@ func (b *binding) discover(ctx context.Context) (*model.NodeDiscovery, error) {
 }
 
 func (b *binding) allows(ctx context.Context, p model.Pipeline) bool {
-	if slices.Contains(b.public.Pipelines, p.Name) {
-		return true
+	for _, pub := range b.public.Publications {
+		if pub.Name == p.Name {
+			return pub.Definition.Revision() == p.Digest()
+		}
 	}
 	if !b.public.AutoPipelines {
-		return false
-	}
-	var config struct {
-		Source model.PipelineSource `json:"source"`
-	}
-	if json.Unmarshal(p.Config, &config) != nil || config.Source.Provider != p.Provider || config.Source.Path == "" {
 		return false
 	}
 	b.mu.RLock()
@@ -270,8 +254,7 @@ func (b *binding) allows(ctx context.Context, p model.Pipeline) bool {
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	hash, ok := b.workflows[config.Source.Path]
-	return ok && hash != "" && hash == fingerprint(p.Kind, p.Config)
+	return b.workflows[p.Name] == p.Digest()
 }
 
 // Record execution metadata only. Never serialize the request, workflow, or
@@ -286,12 +269,10 @@ func (w *Worker) logOperation(ctx context.Context, b *binding, op string, in pro
 		level, message = slog.LevelInfo, "上游已完成"
 	case "cancel":
 		level, message = slog.LevelInfo, "上游已取消"
-	case "workflow":
-		level, message = slog.LevelInfo, "工作流已写入"
 	}
 	if err != nil {
 		message = "执行接口调用失败"
-		if op != "check" && op != "discover" && op != "validate" {
+		if op != "check" && op != "discover" {
 			level = slog.LevelWarn
 		}
 		if ctx.Err() != nil {

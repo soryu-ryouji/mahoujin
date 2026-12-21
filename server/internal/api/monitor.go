@@ -1,9 +1,8 @@
 package api
 
 import (
-	"context"
 	"crypto/subtle"
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,10 +16,11 @@ import (
 
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
+	"mahoujin/server/internal/store"
 )
 
 const (
-	monitorStaleAfter = 15 * time.Second
+	monitorStaleAfter = model.HeartbeatTimeout
 	// monitorRetention keeps a disconnected client visible as offline for a
 	// while instead of making it vanish as soon as its heartbeat expires.
 	monitorRetention        = 5 * time.Minute
@@ -43,6 +43,7 @@ func cloneResources(resources []model.ClientResource) []model.ClientResource {
 	copied := make([]model.ClientResource, len(resources))
 	for index, resource := range resources {
 		copied[index] = resource
+		copied[index].Conflicts = slices.Clone(resource.Conflicts)
 		copied[index].Pipelines = append([]string{}, resource.Pipelines...)
 		copied[index].Capability.Kinds = slices.Clone(resource.Capability.Kinds)
 		copied[index].Capability.Example = slices.Clone(resource.Capability.Example)
@@ -205,12 +206,15 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		heartbeat.WorkerURL = ""
 	}
 	receivedAt := time.Now()
-	nodes, err := a.store.SyncClientResources(request.Context(), heartbeat, heartbeat.WorkerURL, receivedAt)
+	nodes, warnings, err := a.store.ApplyHeartbeat(request.Context(), &heartbeat, receivedAt)
+	if errors.Is(err, store.ErrDefinitionRequired) {
+		writeError(writer, http.StatusConflict, "definition_required", err.Error())
+		return
+	}
 	if err != nil {
 		a.handleError(writer, err)
 		return
 	}
-	warnings := a.resourceWarnings(request.Context(), nodes)
 	monitor, event := a.monitor.record(heartbeat, receivedAt, peerAddress(request))
 	if event != "" {
 		a.logger.Info(event, "client_id", monitor.ClientID, "host_id", monitor.HostID, "resources", len(monitor.Resources))
@@ -257,23 +261,28 @@ func normalizeClientResources(input []model.ClientResource) ([]model.ClientResou
 				return nil, invalid("资源 %s 的类型声明无效", resource.ID)
 			}
 		}
-		if len(resource.Pipelines) > maxPipelinesPerResource {
+		if len(resource.Publications) > maxPipelinesPerResource {
 			return nil, invalid("资源 %s 关联的管线不能超过 %d 个", resource.ID, maxPipelinesPerResource)
 		}
-		pipelines := make([]string, 0, len(resource.Pipelines))
-		seenPipelines := make(map[string]bool, len(resource.Pipelines))
-		for _, name := range resource.Pipelines {
-			name = strings.TrimSpace(name)
-			if !namePattern.MatchString(name) {
-				return nil, invalid("资源 %s 的管线名称无效：%q", resource.ID, name)
+		seenPipelines := map[string]bool{}
+		for _, pub := range resource.Publications {
+			if !namePattern.MatchString(pub.Name) || seenPipelines[pub.Name] || !bindingPattern.MatchString(pub.Digest) {
+				return nil, invalid("资源 %s 发布的管线 %s 名称重复、无效或摘要无效", resource.ID, pub.Name)
 			}
-			if seenPipelines[name] {
-				return nil, invalid("资源 %s 重复关联管线 %s", resource.ID, name)
+			seenPipelines[pub.Name] = true
+			if p := pub.Definition; p != nil {
+				if p.Name != pub.Name || p.Provider != resource.Provider || !slices.Contains(cap.Kinds, p.Kind) {
+					return nil, invalid("管线 %s 与资源 %s 的名称、后端或类型不匹配", pub.Name, resource.ID)
+				}
+				expected, err := p.Publication()
+				if err != nil {
+					return nil, invalid("管线 %s: %v", pub.Name, err)
+				}
+				if expected.Digest != pub.Digest {
+					return nil, invalid("管线 %s 的发布摘要不匹配", pub.Name)
+				}
 			}
-			seenPipelines[name] = true
-			pipelines = append(pipelines, name)
 		}
-		resource.Pipelines = pipelines
 		resources = append(resources, resource)
 	}
 	return resources, nil
@@ -292,31 +301,6 @@ func normalizeWorkerURL(value string) (string, error) {
 		return "", invalid("workerUrl 必须是 Client 执行服务的根地址，不能包含路径、查询参数或片段")
 	}
 	return strings.TrimRight(parsed.String(), "/"), nil
-}
-
-func (a *API) resourceWarnings(ctx context.Context, nodes []model.Node) []string {
-	pipelines, err := a.store.ListPipelines(ctx)
-	if err != nil {
-		return []string{}
-	}
-	byName := make(map[string]model.Pipeline, len(pipelines))
-	for _, pipeline := range pipelines {
-		byName[pipeline.Name] = pipeline
-	}
-	warnings := []string{}
-	for _, node := range nodes {
-		for _, name := range node.Pipelines {
-			pipeline, ok := byName[name]
-			if !ok {
-				warnings = append(warnings, fmt.Sprintf("资源 %s 声明的管线 %s 不存在，不会用于调度", node.Name, name))
-				continue
-			}
-			if pipeline.Provider != node.Provider || !slices.Contains(node.Capability.Kinds, pipeline.Kind) {
-				warnings = append(warnings, fmt.Sprintf("资源 %s 的 provider 或类型与管线 %s 不匹配，不会用于调度", node.Name, name))
-			}
-		}
-	}
-	return warnings
 }
 
 func (a *API) handleNodeMonitor(writer http.ResponseWriter, request *http.Request) {

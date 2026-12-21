@@ -15,7 +15,7 @@ type Health = shared.Health
 type Node = shared.Node
 type Pipeline = shared.Pipeline
 type PipelineInput = shared.PipelineInput
-type PipelineSource = shared.PipelineSource
+type Publication = shared.Publication
 type DiscoveredModel = shared.DiscoveredModel
 type DiscoveredWorkflow = shared.DiscoveredWorkflow
 type NodeSystemStats = shared.NodeSystemStats
@@ -36,6 +36,28 @@ const PipelineKind3D = shared.PipelineKind3D
 const HealthUnknown = shared.HealthUnknown
 const HealthOnline = shared.HealthOnline
 const HealthOffline = shared.HealthOffline
+
+// Do not expose workflow graphs, provider configuration or worker addresses
+// in the frequently refreshed Agent catalog.
+type CatalogEntry struct {
+	Name            string            `json:"name"`
+	Provider        Provider          `json:"provider"`
+	Kind            PipelineKind      `json:"kind"`
+	Description     string            `json:"description"`
+	InputSchema     *InputSchema      `json:"inputSchema,omitempty"`
+	Outputs         []Output          `json:"outputs,omitempty"`
+	Revision        string            `json:"revision"`
+	UpdatedAt       time.Time         `json:"updatedAt"`
+	OnlineResources int               `json:"onlineResources"`
+	UploadResources int               `json:"uploadResources"`
+	Resources       []CatalogResource `json:"resources"`
+}
+
+type CatalogResource struct {
+	ClientID string `json:"clientId"`
+	Name     string `json:"name"`
+	Status   string `json:"status"`
+}
 
 type JobStatus string
 
@@ -165,11 +187,14 @@ func RequiresUpload(input any) bool {
 	return false
 }
 
+const HeartbeatTimeout = 15 * time.Second
+
 func Supports(n Node, p Provider, name string, kind PipelineKind, upload bool) bool {
 	if !n.Enabled || n.Provider != p || !slices.Contains(n.Pipelines, name) {
 		return false
 	}
-	return n.Binding == "" || (slices.Contains(n.Capability.Kinds, kind) && (!upload || n.Capability.FileUpload))
+	return n.Binding == "" || (n.LastHeartbeatAt != nil && time.Since(*n.LastHeartbeatAt) <= HeartbeatTimeout &&
+		slices.Contains(n.Capability.Kinds, kind) && (!upload || n.Capability.FileUpload))
 }
 
 type Job struct {

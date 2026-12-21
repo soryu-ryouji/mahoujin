@@ -92,6 +92,23 @@ CREATE TABLE IF NOT EXISTS pipeline_revisions (
     revision TEXT PRIMARY KEY,
     snapshot TEXT NOT NULL
 );
+-- Unlike nodes, publishers survive heartbeat expiry and server restarts.
+CREATE TABLE IF NOT EXISTS pipeline_publishers (
+    client_id TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
+    discovered INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    PRIMARY KEY(client_id, resource_id, name)
+);
+CREATE INDEX IF NOT EXISTS pipeline_publishers_name ON pipeline_publishers(name);
+CREATE TABLE IF NOT EXISTS pipeline_conflicts (
+    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    discovered INTEGER NOT NULL,
+    name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
+    PRIMARY KEY(node_id, discovered, name)
+);
 CREATE TABLE IF NOT EXISTS jobs (
     pipeline_revision TEXT NOT NULL REFERENCES pipeline_revisions(revision),
     request_hash TEXT NOT NULL DEFAULT '',

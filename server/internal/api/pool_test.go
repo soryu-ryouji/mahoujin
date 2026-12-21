@@ -68,7 +68,8 @@ func TestPoolJobPinnedAcrossRestart(t *testing.T) {
 	}()
 	dir := t.TempDir()
 	t.Setenv("TEST_HTTP_JOB", "upstream-secret")
-	heartbeat := startWorker(t, worker.Resource{ID: "voice", Provider: "http-job", Capacity: 2, TokenEnv: "TEST_HTTP_JOB", BaseURL: upstream.URL, Enabled: true, Pipelines: []string{"tts"}, Kinds: []model.PipelineKind{"audio"}})
+	p := `{"name":"tts","provider":"http-job","kind":"audio","config":{"model":"before"},"inputSchema":{"type":"object","required":["seconds","audio"],"properties":{"seconds":{"type":"integer","minimum":1,"maximum":10},"audio":{"type":"string"}},"additionalProperties":false},"outputs":[{"mediaType":"audio/mpeg"}]}`
+	heartbeat := startWorker(t, worker.Resource{ID: "voice", Provider: "http-job", Capacity: 2, TokenEnv: "TEST_HTTP_JOB", BaseURL: upstream.URL, Enabled: true, Definitions: []model.PipelineInput{testDefinition(t, p)}, Kinds: []model.PipelineKind{"audio"}})
 	var node model.Node
 	open := func() (*store.Store, *scheduler.Scheduler, *API) {
 		db, err := store.Open(filepath.Join(dir, "test.db"))
@@ -92,8 +93,7 @@ func TestPoolJobPinnedAcrossRestart(t *testing.T) {
 			t.Fatal("unsafe or missing catalog entry")
 		}
 	}
-	p := `{"name":"tts","provider":"http-job","kind":"audio","config":{"model":"before"},"inputSchema":{"type":"object","required":["seconds","audio"],"properties":{"seconds":{"type":"integer","minimum":1,"maximum":10},"audio":{"type":"string"}},"additionalProperties":false},"outputs":[{"mediaType":"audio/mpeg"}]}`
-	assertStatus(t, performRequest(a, "POST", "/api/v1/pipelines", p, "secret"), 201)
+
 	for _, invalid := range []string{`{}`, `{"seconds":11,"audio":"x"}`, `{"seconds":1.5,"audio":"x"}`, `{"seconds":3,"audio":"x","typo":true}`} {
 		assertStatus(t, performRequestWithKey(a, "POST", "/api/v1/jobs", `{"pipeline":"tts","input":`+invalid+"}", "secret", "invalid"), 400)
 	}
@@ -107,7 +107,9 @@ func TestPoolJobPinnedAcrossRestart(t *testing.T) {
 		}
 		ids = append(ids, j.ID)
 	}
-	assertStatus(t, performRequest(a, "PUT", "/api/v1/pipelines/tts", strings.Replace(p, "before", "after", 1), "secret"), 200)
+	updated := startWorker(t, worker.Resource{ID: "voice", Provider: "http-job", Capacity: 2, BaseURL: upstream.URL, Enabled: true, Definitions: []model.PipelineInput{testDefinition(t, strings.Replace(p, "before", "after", 1))}})
+	assertStatus(t, performRequest(a, "POST", "/api/v1/client/heartbeat", updated, "client-secret"), 200)
+	// After restart the original Client republishes the matching revision.
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +167,7 @@ func TestPoolUncertainSubmissionRequiresRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	heartbeat := startWorker(t, worker.Resource{ID: "studio", Provider: "http-job", Capacity: 1, BaseURL: upstream.URL, Enabled: true, Pipelines: []string{"voice"}})
+	heartbeat := startWorker(t, worker.Resource{ID: "studio", Provider: "http-job", Capacity: 1, BaseURL: upstream.URL, Enabled: true, Definitions: []model.PipelineInput{testDefinition(t, `{"name":"voice","provider":"http-job","kind":"audio","config":{"model":"tts"}}`)}})
 	jobs := scheduler.New(db, provider.NewRemoteRegistry("client-secret", db), dir, nil)
 	a := New(db, jobs, "secret", "", nil)
 	a.SetClientToken("client-secret")
@@ -183,7 +185,6 @@ func TestPoolUncertainSubmissionRequiresRelease(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	assertStatus(t, performRequest(a, "POST", "/api/v1/pipelines", `{"name":"voice","provider":"http-job","kind":"audio","config":{"model":"tts"}}`, "secret"), 201)
 	r := performRequestWithKey(a, "POST", "/api/v1/jobs", `{"pipeline":"voice","input":{},"maxAttempts":3}`, "secret", "pool")
 	assertStatus(t, r, 202)
 	var j model.Job
@@ -217,7 +218,13 @@ func TestHeartbeatCapabilityScope(t *testing.T) {
 	app.SetClientToken("client-secret")
 	beat := func(id string, k model.PipelineKind, upload bool, enabled bool) {
 		d := model.Capability{ID: "custom-driver", Label: "Custom", Target: "slots", Kinds: []model.PipelineKind{k}, FileUpload: upload}
-		r := model.ClientResource{ID: "api", Provider: d.ID, Capability: d, Binding: strings.Repeat("a", 64), Capacity: 3, Enabled: enabled, Pipelines: []string{"mix"}}
+		r := model.ClientResource{ID: "api", Provider: d.ID, Capability: d, Binding: strings.Repeat("a", 64), Capacity: 3, Enabled: enabled}
+		input := model.PipelineInput{Name: "mix", Kind: k, Provider: d.ID, Config: []byte("{}"), Description: "mix"}
+		pub, err := input.Publication()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Publications = []model.Publication{pub}
 		data, _ := json.Marshal(model.ClientHeartbeat{ClientID: id, HostID: id, WorkerURL: "http://localhost:9999", Resources: []model.ClientResource{r}})
 		assertStatus(t, performRequest(app, "POST", "/api/v1/client/heartbeat", string(data), "client-secret"), 200)
 	}
@@ -226,10 +233,6 @@ func TestHeartbeatCapabilityScope(t *testing.T) {
 	items, err := reg.List(t.Context())
 	if err != nil || len(items) != 1 || len(items[0].Kinds) != 2 || !items[0].FileUpload {
 		t.Fatalf("union: %+v %v", items, err)
-	}
-	p := model.Pipeline{Name: "mix", Kind: "audio", Provider: "custom-driver", Config: []byte("{}")}
-	if err = db.CreatePipeline(t.Context(), p); err != nil {
-		t.Fatal(err)
 	}
 	input := `{"pipeline":"mix","input":{"track":"data:audio/wav;base64,UklGRg=="}}`
 	post := func(status int) {

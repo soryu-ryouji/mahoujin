@@ -65,7 +65,9 @@ class MockHandler(BaseHTTPRequestHandler):
             self.send_json({"items": [{"id": "http-job", "target": "slots"}]})
             return
         if path == "/api/v1/pipelines":
-            self.send_json({"items": [{"name": "comfyui-stable-audio-sfx", "kind": "audio", "provider": "comfyui"}, {"kind": "audio", "provider": "http-job", "name": "voice"}]})
+            voice = {"kind": "audio", "provider": "http-job", "name": "voice", "description": "提供 text，返回 MP3"}
+            voice.update(onlineResources=1, resources=[{"clientId": "a"}])
+            self.send_json({"items": [{"name": "comfyui-stable-audio-sfx", "kind": "audio", "provider": "comfyui"}, voice]})
             return
         if path == "/api/v1/nodes":
             self.send_json({"items": [{"id": "node-a", "pipelines": ["comfyui-stable-audio-sfx"], "health": "online"}]})
@@ -175,6 +177,11 @@ class MahoujinCliTest(unittest.TestCase):
         self.assertEqual(len(json.loads(out)["items"]), 2)
         code, out, _ = self.run_cli("pipelines", "--provider", "http-job")
         self.assertEqual(len(json.loads(out)["items"]), 1)
+        voice = json.loads(out)["items"][0]
+        self.assertEqual(voice["description"], "提供 text，返回 MP3")
+        self.assertEqual(voice["onlineResources"], 1)
+        self.assertEqual(voice["resources"][0]["clientId"], "a")
+        self.assertNotIn("config", voice)
         audio = Path(self.temp.name) / "sample.wav"
         audio.write_bytes(b"RIFF")
         code, out, err = self.run_cli("submit", "--pipeline", "voice", "--audio", str(audio), "--revision", "abc")

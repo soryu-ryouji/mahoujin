@@ -3,6 +3,7 @@ package comfyui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,12 +13,11 @@ import (
 
 	"mahoujin/client/provider/workflow"
 	"mahoujin/contracts/model"
-	"mahoujin/contracts/provider"
 )
 
 // ErrWorkflowExists is returned when overwrite is false and the target file
 // already exists in ComfyUI's workflows directory.
-var ErrWorkflowExists = provider.ErrWorkflowExists
+var ErrWorkflowExists = errors.New("workflow already exists")
 
 func (c *Client) ValidateWorkflow(data []byte) error { return workflow.ValidateAPI(data) }
 

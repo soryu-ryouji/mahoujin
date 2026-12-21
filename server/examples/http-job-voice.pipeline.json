@@ -2,7 +2,7 @@
   "name": "voice-preview",
   "provider": "http-job",
   "kind": "audio",
-  "description": "根据文本生成一段语音",
+  "description": "将 text 合成为 MP3 语音。必填 voice 选择音色 a 或 b，可选 speed 调整语速（0.5 到 2），title 指定文件名前缀。",
   "config": {
     "model": "example-tts",
     "parameters": { "format": "mp3" }

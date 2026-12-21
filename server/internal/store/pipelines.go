@@ -35,23 +35,6 @@ func scanPipeline(scanner interface{ Scan(...any) error }) (model.Pipeline, erro
 	return pipeline, nil
 }
 
-func (s *Store) ListPipelines(ctx context.Context) ([]model.Pipeline, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+pipelineColumns+` FROM pipelines ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	pipelines := []model.Pipeline{}
-	for rows.Next() {
-		pipeline, err := scanPipeline(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, pipeline)
-	}
-	return pipelines, rows.Err()
-}
-
 func (s *Store) GetPipeline(ctx context.Context, name string) (model.Pipeline, error) {
 	return scanPipeline(s.db.QueryRowContext(ctx, `SELECT `+pipelineColumns+` FROM pipelines WHERE name = ?`, name))
 }
@@ -62,24 +45,6 @@ func (s *Store) CreatePipeline(ctx context.Context, pipeline model.Pipeline) err
 		pipeline.Name, pipeline.Kind, pipeline.Provider, pipeline.Description, string(pipeline.Config), encode(pipeline.InputSchema), encode(pipeline.Outputs),
 		formatTime(pipeline.CreatedAt), formatTime(pipeline.UpdatedAt))
 	return err
-}
-
-func (s *Store) UpdatePipeline(ctx context.Context, originalName string, pipeline model.Pipeline) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE pipelines SET name = ?, kind = ?, provider = ?, description = ?,
-config_json = ?, input_schema = ?, outputs_json = ?, updated_at = ? WHERE name = ?`, pipeline.Name, pipeline.Kind, pipeline.Provider,
-		pipeline.Description, string(pipeline.Config), encode(pipeline.InputSchema), encode(pipeline.Outputs), formatTime(pipeline.UpdatedAt), originalName)
-	if err != nil {
-		return err
-	}
-	return requireAffected(result)
-}
-
-func (s *Store) DeletePipeline(ctx context.Context, name string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM pipelines WHERE name = ?`, name)
-	if err != nil {
-		return err
-	}
-	return requireAffected(result)
 }
 
 // Only validated, JSON-serializable contract values reach persistence.

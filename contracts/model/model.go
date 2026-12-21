@@ -48,6 +48,7 @@ type Node struct {
 	// Pipelines is the effective schedulable set: manual declarations plus
 	// auto-discovered pipelines when AutoPipelines is enabled.
 	Pipelines              []string   `json:"pipelines"`
+	PublicationConflicts   []string   `json:"publicationConflicts,omitempty"`
 	ManualPipelines        []string   `json:"manualPipelines"`
 	DiscoveredPipelines    []string   `json:"discoveredPipelines"`
 	AutoPipelines          bool       `json:"autoPipelines"`
@@ -78,6 +79,13 @@ type Pipeline struct {
 	UpdatedAt   time.Time       `json:"updatedAt"`
 }
 
+// After the first accepted heartbeat only Name and Digest are needed.
+type Publication struct {
+	Name       string         `json:"name"`
+	Digest     string         `json:"digest"`
+	Definition *PipelineInput `json:"definition,omitempty"`
+}
+
 type PipelineInput struct {
 	Name        string          `json:"name"`
 	Kind        PipelineKind    `json:"kind"`
@@ -88,13 +96,6 @@ type PipelineInput struct {
 	Outputs     []Output        `json:"outputs,omitempty"`
 }
 
-type PipelineSource struct {
-	Provider     Provider `json:"provider"`
-	NodeID       string   `json:"nodeId,omitempty"`
-	SharedDigest string   `json:"sharedDigest,omitempty"`
-	Path         string   `json:"path"`
-}
-
 type DiscoveredModel struct {
 	Kind       string   `json:"kind"`
 	Names      []string `json:"names"`
@@ -103,6 +104,7 @@ type DiscoveredModel struct {
 }
 
 type DiscoveredWorkflow struct {
+	Description  string          `json:"description,omitempty"`
 	Kind         PipelineKind    `json:"kind,omitempty"`
 	Name         string          `json:"name"`
 	Path         string          `json:"path"`
@@ -143,34 +145,36 @@ type NodeDeviceInfo struct {
 }
 
 type NodeDiscovery struct {
-	System    *NodeSystemStats     `json:"system"`
-	Models    []DiscoveredModel    `json:"models"`
-	Workflows []DiscoveredWorkflow `json:"workflows"`
-	Warnings  []string             `json:"warnings"`
+	WorkflowsComplete bool                 `json:"workflowsComplete,omitempty"`
+	System            *NodeSystemStats     `json:"system"`
+	Models            []DiscoveredModel    `json:"models"`
+	Workflows         []DiscoveredWorkflow `json:"workflows"`
+	Warnings          []string             `json:"warnings"`
 }
 
 // Capability is the public, credential-free provider catalog entry.
 type Capability struct {
-	ID            Provider        `json:"id"`
-	Label         string          `json:"label"`
-	Kinds         []PipelineKind  `json:"kinds"`
-	Target        string          `json:"target"`
-	Discovery     bool            `json:"discovery"`
-	WorkflowWrite bool            `json:"workflowWrite"`
-	FileUpload    bool            `json:"fileUpload"`
-	Example       json.RawMessage `json:"example,omitempty"`
+	ID         Provider        `json:"id"`
+	Label      string          `json:"label"`
+	Kinds      []PipelineKind  `json:"kinds"`
+	Target     string          `json:"target"`
+	Discovery  bool            `json:"discovery"`
+	FileUpload bool            `json:"fileUpload"`
+	Example    json.RawMessage `json:"example,omitempty"`
 }
 
 // ClientResource is declared by the client configuration. The server turns
 // each entry into a schedulable Node and routes requests through WorkerURL.
 type ClientResource struct {
-	Capability    Capability `json:"capability"`
-	Capacity      int        `json:"capacity"`
-	Binding       string     `json:"binding"`
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Provider      Provider   `json:"provider"`
-	Pipelines     []string   `json:"pipelines"`
-	AutoPipelines bool       `json:"autoPipelines"`
-	Enabled       bool       `json:"enabled"`
+	Publications  []Publication `json:"publications,omitempty"`
+	Capability    Capability    `json:"capability"`
+	Capacity      int           `json:"capacity"`
+	Binding       string        `json:"binding"`
+	ID            string        `json:"id"`
+	Name          string        `json:"name"`
+	Provider      Provider      `json:"provider"`
+	Pipelines     []string      `json:"-"`
+	Conflicts     []string      `json:"-"`
+	AutoPipelines bool          `json:"autoPipelines"`
+	Enabled       bool          `json:"enabled"`
 }

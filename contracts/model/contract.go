@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,45 @@ import (
 	"slices"
 	"strings"
 )
+
+func (p PipelineInput) Revision() string {
+	return Pipeline{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: p.Config, InputSchema: p.InputSchema, Outputs: p.Outputs}.Digest()
+}
+
+func (w DiscoveredWorkflow) Publication(provider Provider) (Publication, error) {
+	p := PipelineInput{Name: w.Pipeline, Kind: w.Kind, Provider: provider, Description: w.Description, Config: w.Config, InputSchema: w.InputSchema}
+	return p.Publication()
+}
+
+// Publication equality includes the usage description. Execution revisions
+// deliberately exclude it. Normalize object key order without rounding seeds.
+func (p *PipelineInput) Publication() (Publication, error) {
+	var config map[string]any
+	d := json.NewDecoder(bytes.NewReader(p.Config))
+	d.UseNumber()
+	if !json.Valid(p.Config) || d.Decode(&config) != nil || config == nil {
+		return Publication{}, fmt.Errorf("管线 config 必须是 JSON 对象")
+	}
+	if _, exists := config["source"]; exists {
+		return Publication{}, fmt.Errorf("config 不支持 source 字段")
+	}
+	p.Config, _ = json.Marshal(config)
+	p.Description = strings.TrimSpace(p.Description)
+	if p.Description == "" || len([]rune(p.Description)) > 500 {
+		return Publication{}, fmt.Errorf("请在 description 中提供 1-500 字的使用说明")
+	}
+	if err := p.InputSchema.Check(); err != nil {
+		return Publication{}, err
+	}
+	if err := CheckOutputs(p.Outputs); err != nil {
+		return Publication{}, err
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return Publication{}, err
+	}
+	return Publication{Name: p.Name, Digest: fmt.Sprintf("%x", sha256.Sum256(body)), Definition: p}, nil
+}
 
 // InputSchema is a deliberately small, strict subset of JSON Schema.
 // The HTTP decoder rejects unknown keywords, including in nested properties.

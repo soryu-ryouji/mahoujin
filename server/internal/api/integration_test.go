@@ -60,7 +60,10 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	}()
 
 	pipeline := `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`
-	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", pipeline, "secret"), http.StatusCreated)
+	p := testDefinition(t, pipeline)
+	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: p.Config}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	if err := storage.CreateNode(context.Background(), model.Node{
 		ID: "node-a", Name: "node", Provider: model.ProviderComfyUI, BaseURL: comfy.URL,
@@ -128,11 +131,23 @@ func startWorker(t *testing.T, resource worker.Resource) string {
 	}
 	return string(data)
 }
-func newAgentAPI(t *testing.T, auto bool, handler http.HandlerFunc) (application *API) {
+func testDefinition(t *testing.T, body string) model.PipelineInput {
+	t.Helper()
+	var p model.PipelineInput
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Description == "" {
+		p.Description = "test " + p.Name
+	}
+	return p
+}
+
+func newAgentAPI(t *testing.T, auto bool, handler http.HandlerFunc, defs ...model.PipelineInput) (application *API) {
 	t.Helper()
 	comfy := httptest.NewServer(handler)
 	t.Cleanup(comfy.Close)
-	heartbeat := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: comfy.URL, Enabled: true, Pipelines: []string{"image", "manual-sfx", "demo", "ref"}, AutoPipelines: auto})
+	heartbeat := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: comfy.URL, Enabled: true, Definitions: defs, AutoPipelines: auto})
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,10 +184,7 @@ func TestAPIJobThroughClientAgent(t *testing.T) {
 		default:
 			http.NotFound(writer, request)
 		}
-	})
-
-	pipeline := `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`
-	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", pipeline, "secret"), http.StatusCreated)
+	}, testDefinition(t, `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`))
 	var nodes struct {
 		Items []model.Node `json:"items"`
 	}
@@ -251,14 +263,10 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	})
+	}, testDefinition(t, `{"name":"manual-sfx","provider":"comfyui","kind":"audio","config":{"workflow":`+string(workflow)+`}}`))
 
 	const discovered = "comfyui-stable-audio-sfx"
-	t.Run("manual", func(t *testing.T) {
-		body := `{"name":"manual-sfx","provider":"comfyui","kind":"audio","config":{"workflow":` + string(workflow) + `}}`
-		assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", body, "secret"), http.StatusCreated)
-		checkAudioPipelineEdit(t, application, "manual-sfx")
-	})
+	checkAudioPipeline(t, application, "manual-sfx")
 
 	nodeID := store.NodeID("client-a", "comfyui")
 	deadline := time.Now().Add(3 * time.Second)
@@ -273,7 +281,7 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Run("discovered", func(t *testing.T) {
-		checkAudioPipelineEdit(t, application, discovered)
+		checkAudioPipeline(t, application, discovered)
 	})
 	if err := application.scheduler.CheckNode(t.Context(), nodeID); err != nil {
 		t.Fatal(err)
@@ -303,16 +311,13 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 	}
 }
 
-func checkAudioPipelineEdit(t *testing.T, application *API, name string) {
+func checkAudioPipeline(t *testing.T, application *API, name string) {
 	t.Helper()
 	p, err := application.store.GetPipeline(t.Context(), name)
 	if err != nil || p.Provider != model.ProviderComfyUI || p.Kind != model.PipelineKindAudio {
 		t.Fatalf("expected ComfyUI audio pipeline, got %+v err=%v", p, err)
 	}
-	body := `{"provider":"comfyui","kind":"audio","description":"updated","config":` + string(p.Config) + `}`
-	assertStatus(t, performRequest(application, http.MethodPut, "/api/v1/pipelines/"+name, body, "secret"), http.StatusOK)
-	updated, err := application.store.GetPipeline(t.Context(), name)
-	if err != nil || updated.Description != "updated" || string(updated.Config) != string(p.Config) {
-		t.Fatalf("description-only edit: %+v err=%v", updated, err)
+	if p.Description == "" {
+		t.Fatal("missing usage")
 	}
 }

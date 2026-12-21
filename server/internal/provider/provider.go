@@ -16,7 +16,6 @@ const Slots = wire.Slots
 type RemoteArtifact = wire.RemoteArtifact
 type Provider = wire.Provider
 type Discoverer = wire.Discoverer
-type WorkflowWriter = wire.WorkflowWriter
 type FileUploader = wire.FileUploader
 type Descriptor = wire.Descriptor
 type Definition = wire.Definition
@@ -27,7 +26,6 @@ var Safe = wire.Safe
 var IsSafe = wire.IsSafe
 var IsRetryable = wire.IsRetryable
 var IsRemoteStatus = wire.IsRemoteStatus
-var ErrWorkflowExists = wire.ErrWorkflowExists
 
 type NodeSource interface {
 	ListNodes(context.Context) ([]model.Node, error)
@@ -67,54 +65,10 @@ func (r *Registry) catalog(ctx context.Context) (map[model.Provider]Definition, 
 			}
 			d.FileUpload = d.FileUpload || n.Capability.FileUpload
 			d.Discovery = d.Discovery || n.Capability.Discovery
-			d.WorkflowWrite = d.WorkflowWrite || n.Capability.WorkflowWrite
 		}
 		result[n.Provider] = d
 	}
 	return result, nil
-}
-
-// An explicitly declared pipeline is validated by one matching Client.
-// Discovered definitions already carry a schema from their source Client.
-func (r *Registry) Validate(ctx context.Context, p model.PipelineInput, discovered bool) (*model.InputSchema, error) {
-	if r.remote == nil {
-		d, ok := r.entries[p.Provider]
-		if !ok || !slices.Contains(d.Kinds, p.Kind) {
-			return nil, fmt.Errorf("不支持的 Provider 或类型: %s / %s", p.Provider, p.Kind)
-		}
-		if err := d.ValidateConfig(p.Config); err != nil {
-			return nil, err
-		}
-		if d.Schema != nil {
-			return d.Schema(p.Config), nil
-		}
-		return nil, nil
-	}
-	if discovered {
-		return p.InputSchema, nil
-	}
-	nodes, err := r.nodes.ListNodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var last error
-	for _, n := range nodes {
-		if !model.Supports(n, p.Provider, p.Name, p.Kind, false) {
-			continue
-		}
-		res, err := r.remote.rpc(ctx, n, "validate", Request{Pipeline: &model.Pipeline{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: p.Config}})
-		if err == nil {
-			return res.Schema, nil
-		}
-		if IsSafe(err) {
-			return nil, err
-		}
-		last = err
-	}
-	if last != nil {
-		return nil, last
-	}
-	return nil, fmt.Errorf("没有 Client 声明管线 %s (%s / %s)", p.Name, p.Provider, p.Kind)
 }
 
 func (r *Registry) Capability(n model.Node) Descriptor {
@@ -133,7 +87,6 @@ func NewRegistry(defs ...Definition) *Registry {
 			panic(fmt.Sprintf("invalid provider definition: %s", d.ID))
 		}
 		_, d.Discovery = d.Driver.(Discoverer)
-		_, d.WorkflowWrite = d.Driver.(WorkflowWriter)
 		_, d.FileUpload = d.Driver.(FileUploader)
 		r.entries[d.ID] = d
 	}

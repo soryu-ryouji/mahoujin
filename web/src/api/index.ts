@@ -7,10 +7,7 @@ import type {
   ListResponse,
   NodeDiscoveryResponse,
   NodeMonitorResponse,
-  Pipeline,
-  PipelineInput,
-  ProviderInfo,
-  PipelineUpdate,
+  PipelineCatalogEntry,
   Summary,
 } from '../types'
 
@@ -52,23 +49,10 @@ export const hostsApi = {
 }
 
 export const pipelinesApi = {
-  async providers(): Promise<ProviderInfo[]> {
-    const response = await request<ListResponse<ProviderInfo>>('/providers')
+  async catalog(): Promise<PipelineCatalogEntry[]> {
+    const response = await request<ListResponse<PipelineCatalogEntry>>('/pipelines')
     return response.items
   },
-  async list(): Promise<Pipeline[]> {
-    const response = await request<ListResponse<Pipeline>>('/pipelines')
-    return response.items
-  },
-  create: (input: PipelineInput) =>
-    request<Pipeline>('/pipelines', { method: 'POST', body: JSON.stringify(input) }),
-  update: (name: string, input: PipelineUpdate) =>
-    request<Pipeline>(`/pipelines/${encodeURIComponent(name)}`, {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    }),
-  remove: (name: string) =>
-    request<void>(`/pipelines/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 }
 
 export const jobsApi = {

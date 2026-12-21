@@ -1,44 +1,52 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
-func TestNormalizeResourcesAutoPipelinesDefaults(t *testing.T) {
-	empty := []string{}
-	manual := []string{"manual-sfx"}
-	tests := []struct {
-		name          string
-		provider      string
-		pipelines     *[]string
-		autoPipelines *bool
-		wantAuto      bool
-		wantPipelines int
-	}{
-		{name: "explicit auto off", provider: "comfyui", autoPipelines: boolPointer(false)},
-		{name: "manual pipeline", provider: "comfyui", pipelines: &manual, wantPipelines: 1},
-		{name: "explicit auto with manual pipeline", provider: "comfyui", pipelines: &manual, autoPipelines: boolPointer(true), wantAuto: true, wantPipelines: 1},
-		{name: "comfyui omitted pipelines", provider: "comfyui", wantAuto: true},
-		{name: "comfyui explicit empty pipelines", provider: "comfyui", pipelines: &empty, wantAuto: false},
+func TestPipelineFilesRelativeToConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.toml")
+	if err := os.WriteFile(path, []byte(`[[resources]]
+id = "images"
+provider = "comfyui"
+base_url = "http://localhost:8188"
+pipeline_files = ["sketch.json"]`), 0600); err != nil {
+		t.Fatal(err)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			file := File{Resources: []Resource{{
-				ID: "resource-1", Provider: test.provider, BaseURL: "http://127.0.0.1:8188",
-				Pipelines: test.pipelines, AutoPipelines: test.autoPipelines,
-			}}}
-			resources, err := file.NormalizeResources()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(resources) != 1 {
-				t.Fatalf("resources = %#v", resources)
-			}
-			if resources[0].AutoPipelines != test.wantAuto {
-				t.Fatalf("AutoPipelines = %v, want %v", resources[0].AutoPipelines, test.wantAuto)
-			}
-			if len(resources[0].Pipelines) != test.wantPipelines {
-				t.Fatalf("Pipelines = %#v, want %d entries", resources[0].Pipelines, test.wantPipelines)
-			}
-		})
+	f, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.NormalizeResources(); err == nil {
+		t.Fatal("missing file must not withdraw catalog")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sketch.json"), []byte(`{"name":"sketch","kind":"image","provider":"comfyui","description":"输入 prompt","config":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := f.NormalizeResources()
+	if err != nil || len(rs) != 1 || rs[0].AutoPipelines || len(rs[0].Definitions) != 1 || rs[0].Definitions[0].Name != "sketch" {
+		t.Fatal(rs, err)
+	}
+	f.Resources[0].PipelineFiles = []string{"sketch.json", "sketch.json"}
+	if _, err = f.NormalizeResources(); err == nil {
+		t.Fatal("duplicate publishing modes accepted")
+	}
+}
+
+func TestDiscoveryDefault(t *testing.T) {
+	for _, tc := range []struct {
+		files []string
+		auto  *bool
+		want  bool
+	}{{nil, nil, true}, {[]string{}, nil, false}, {[]string{}, boolPointer(true), true}, {nil, boolPointer(false), false}} {
+		f := File{Resources: []Resource{{ID: "images", Provider: "comfyui", BaseURL: "http://localhost", PipelineFiles: tc.files, AutoPipelines: tc.auto}}}
+		rs, err := f.NormalizeResources()
+		if err != nil || rs[0].AutoPipelines != tc.want {
+			t.Fatal(tc, rs, err)
+		}
 	}
 }
 

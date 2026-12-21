@@ -72,9 +72,14 @@ func TestSyncClientResourcesKeepsBusyNodeUntilJobEnds(t *testing.T) {
 	defer storage.Close()
 	ctx := context.Background()
 	now := time.Now()
+	definition := model.PipelineInput{Name: "image", Kind: "image", Provider: "comfyui", Config: []byte(`{}`), Description: "test"}
+	pub, err := definition.Publication()
+	if err != nil {
+		t.Fatal(err)
+	}
 	heartbeat := model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a",
 		Resources: []model.ClientResource{{Capability: model.Capability{Target: "host", Kinds: []model.PipelineKind{"image"}}, Capacity: 1, Binding: "v1", ID: "comfyui", Name: "ComfyUI", Provider: model.ProviderComfyUI,
-			Pipelines: []string{"image"}, Enabled: true}}}
+			Publications: []model.Publication{pub}, Enabled: true}}}
 	nodes, err := storage.SyncClientResources(ctx, heartbeat, "http://127.0.0.1:9100", now)
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("initial sync = %#v, %v", nodes, err)
@@ -84,9 +89,6 @@ func TestSyncClientResourcesKeepsBusyNodeUntilJobEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	node.Health = model.HealthOnline
-	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: "image", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Config: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
 	if _, _, err := storage.CreateJob(ctx, model.Job{ID: "job-a", IdempotencyKey: "job-a", Pipeline: "image",
 		Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Input: []byte(`{}`), Status: model.JobQueued,
 		MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -176,4 +178,14 @@ func TestReopenKeepsRegisteredNodes(t *testing.T) {
 	if _, err := storage.GetNode(context.Background(), "node-current"); err != nil {
 		t.Fatalf("node missing after reopen: %v", err)
 	}
+}
+
+// SyncClientResources upserts every resource reported by a heartbeat and
+// removes resources the client no longer reports. A node with a running job is
+// kept but disabled until the job finishes and the next sweep removes it.
+func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientHeartbeat, workerURL string, now time.Time) ([]model.Node, error) {
+	heartbeat.Resources = append([]model.ClientResource(nil), heartbeat.Resources...)
+	heartbeat.WorkerURL = workerURL
+	nodes, _, err := s.ApplyHeartbeat(ctx, &heartbeat, now)
+	return nodes, err
 }

@@ -8,17 +8,16 @@ import (
 	"strings"
 	"testing"
 
+	"mahoujin/client/worker"
 	"mahoujin/server/internal/model"
 )
 
 func TestReplayAndRevisionAfterPipelineReplacement(t *testing.T) {
-	a := newAgentAPI(t, false, http.NotFound)
 	p := `{"name":"demo","kind":"audio","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"audio":"{{audio}}","text":"v1"}}}}}`
-	res := performRequest(a, "POST", "/api/v1/pipelines", p, "secret")
-	assertStatus(t, res, 201)
-	var pipeline model.Pipeline
-	if err := json.Unmarshal(res.Body.Bytes(), &pipeline); err != nil || pipeline.Revision == "" {
-		t.Fatal(res.Body)
+	a := newAgentAPI(t, false, http.NotFound, testDefinition(t, p))
+	pipeline, err := a.store.GetPipeline(t.Context(), "demo")
+	if err != nil {
+		t.Fatal(err)
 	}
 	body := `{"pipeline":"demo","pipelineRevision":"` + pipeline.Revision + `","input":{"audio":"data:audio/wav;base64,UklGRg=="}}`
 	post := func(b, key string, status int) model.Job {
@@ -34,7 +33,8 @@ func TestReplayAndRevisionAfterPipelineReplacement(t *testing.T) {
 		return job
 	}
 	first := post(body, "inline", 202)
-	assertStatus(t, performRequest(a, "PUT", "/api/v1/pipelines/demo", strings.Replace(p, "v1", "v2", 1), "secret"), 200)
+	updated := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: "http://localhost:8188", Enabled: true, Definitions: []model.PipelineInput{testDefinition(t, strings.Replace(p, "v1", "v2", 1))}})
+	assertStatus(t, performRequest(a, "POST", "/api/v1/client/heartbeat", updated, "client-secret"), 200)
 	if replay := post(body, "inline", 200); replay.ID != first.ID || string(replay.Input) != string(first.Input) {
 		t.Fatal("not a replay")
 	}
@@ -52,9 +52,8 @@ func TestReplayAndRevisionAfterPipelineReplacement(t *testing.T) {
 }
 
 func TestConcurrentInlineReplayCreatesOneFile(t *testing.T) {
-	a := newAgentAPI(t, false, http.NotFound)
 	const pipeline = `{"name":"ref","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"inputs":{"image":"{{image}}"}}}}}`
-	assertStatus(t, performRequest(a, "POST", "/api/v1/pipelines", pipeline, "secret"), 201)
+	a := newAgentAPI(t, false, http.NotFound, testDefinition(t, pipeline))
 	const body = `{"pipeline":"ref","input":{"image":"data:image/png;base64,AA=="}}`
 	results := make(chan int, 12)
 	for range 12 {

@@ -61,8 +61,8 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 1. 每台机器的 `mahoujin-client` 在配置文件中声明 `resources`；ComfyUI 资源只需要 `id`、`provider` 和 `base_url`。
 2. client 每次心跳把完整资源列表连同 `workerUrl`、`autoPipelines` 上报给 server。
 3. server 用 `clientId + resourceId` 派生稳定节点 ID，节点 `baseUrl` 指向 Client 的固定执行接口。
-4. 资源首次上线时，server 读取 ComfyUI 已保存的 workflow，把可执行的 **API Format** workflow 导入为管线并自动关联到该资源；之后每 5 分钟同步一次，也可手动触发 `POST /api/v1/nodes/{id}/discover`。
-5. `pipelines` 仍然可用：显式列表默认关闭自动发现，显式设置 `autoPipelines: true` 时手动与自动管线取并集。
+4. Client 通过 `publications` 发布本地管线文件。启用自动发现的资源首次上线及之后每 5 分钟同步工作流，也可调用 `POST /api/v1/nodes/{id}/discover` 请求 Client 立即扫描。
+5. 管线名称、说明和执行配置由 Client 提供。同名同内容共享，定义或说明冲突时保留已有版本并提示。心跳超过 15 秒未更新时对应资源停止接单，无在线资源的管线置灰。最后一个发布者主动撤回或改名时移除旧名，任务快照继续保留。
 6. 健康检查、workflow 发现、提交、轮询、取消、产物下载都由 Client 驱动完成。
 7. 资源从心跳中消失时立即移除；client 超过 30 秒无心跳时移除其全部资源。仍有运行中任务的资源先停用并标记离线，任务结束后清理。
 8. Server 按 `clientId` 在内存中保留最近一次心跳快照。Web 的“客户端”页据此展示在线数、每个客户端的资源/管线数量和 GPU 占用；心跳过期后标记离线，停止超过 5 分钟的记录自动移除。没有声明资源的 client 也会显示。
@@ -73,58 +73,27 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 见[接入协议](../contracts/pipelines.md)。支持后端发现、输入校验、任务版本快照、共享模板和 Client 上报的 `http-job` 资源。下文的工作流与 GPU 互斥规则针对 ComfyUI。
 
-### 1. 创建 ComfyUI 管线
+### 1. 在 Client 发布管线
 
-`examples/comfyui-txt2img.pipeline.json` 是完整创建请求。workflow 必须是 ComfyUI 页面导出的 **API Format**，不是普通界面导出的 JSON。
-
-```powershell
-curl.exe -X POST 'http://127.0.0.1:8080/api/v1/pipelines' `
-  -H 'Authorization: Bearer 你的token' `
-  -H 'Content-Type: application/json' `
-  --data-binary '@examples/comfyui-txt2img.pipeline.json'
-```
-
-模板规则：
-
-- 字符串精确等于 `"{{seed}}"`：用 input 中同名值替换，并保留数字、布尔、对象等 JSON 类型。
-- `"prefix {{prompt}}"`：执行文本插值，只接受字符串、数字或布尔值。
-- 缺少参数会在提交远端前失败。
-- 大整数通过 `json.Number` 处理，不会先转为 float64，适用于 ComfyUI 64 位 seed。
-- 管线的 `name`、`kind`、`provider` 创建后不可修改；需要变更时新建管线。
-
-`provider` 指定生成服务，`kind` 描述主要产物。ComfyUI 支持 `image`、`3d` 和 `audio`。手动创建时按实际输出选择类型，自定义输出节点无需在内置名单中。自动发现按以下优先级推断：
-
-1. `3d`：含 `Save3DAdvanced`、`SaveGLB`、`SaveGaussianSplat`、`SavePointCloud`、`Preview3D` 等 3D 输出节点。产物来自 history 的 `outputs.*.3d[]`，`.glb` 的 MIME 为 `model/gltf-binary`。
-2. `audio`：含 `SaveAudio`、`SaveAudioMP3`、`SaveAudioOpus` 或 `SaveAudioAdvanced`。产物来自 `outputs.*.audio[]`，`.mp3` 的 MIME 为 `audio/mpeg`，可在控制台播放和下载。
-3. `image`：未识别出上述节点时的默认类型。
-
-例如手动创建音效管线时，选择 ComfyUI / 音频，把 [Stable Audio 示例](../tools/sfx/comfyui-stable-audio-sfx.workflow.json) 的整个 JSON 对象作为 `config.workflow`，并在目标 client 的 `pipelines` 中声明管线名。模型和测试输入见 [音效说明](../tools/sfx/README.md)。
-
-### 2. 在目标机器配置 client 资源
-
-把 `mahoujin-client` 和一份 `mahoujin-client.toml` 复制到生成机器。完整字段见 [client/README.md](../client/README.md)，最小示例：
+在执行机的 TOML 同目录放置 [comfyui-txt2img.pipeline.json](examples/comfyui-txt2img.pipeline.json)，调整工作流和 `description` 后在资源中配置文件路径。
 
 ```toml
-server_url = "http://192.168.0.10:8080"
-token = "节点 token"
-
 [[resources]]
 id = "comfyui-main"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
+pipeline_files = ["comfyui-txt2img.pipeline.json"]
 ```
+
+也可省略 `pipeline_files`，由 Client 自动发现本地 API Format 工作流。两种方式同时使用时显式开启 `auto_pipelines = true`。文件发布的更改在重启 Client 后生效，详见 [Client 配置](../client/README.md)。
+
+### 2. 读取目录
 
 ```powershell
-./mahoujin-client.exe --config ./mahoujin-client.toml
+curl.exe 'http://127.0.0.1:8080/api/v1/pipelines' -H 'Authorization: Bearer 你的token'
 ```
 
-推荐每台机器只运行一个 client，用 `[[resources]]` 声明该机的多个生成服务。同一台机器上起多个 client 只用于独立进程生命周期的特殊场景，必须让它们共用 `host_id`；不要用多个 client 来增加 GPU 并行度，调度器仍按 `host_id` 串行。
-
-`client_id`、`host_id`、`listen`、`advertise_url`、`nvidia_smi`、`interval` 都可以省略。`client_id` 是 client 进程标识，用于派生节点 ID；`host_id` 是物理主机身份，用于 GPU 互斥，默认都是主机名，不是 IP 或端口。同一电脑上的所有 GPU 重任务服务必须共用同一个 `host_id`，不同电脑必须使用不同值；只跑一个 client 时两者可以都省略。
-
-ComfyUI 资源的 `pipelines` 可以省略：server 会在资源首次上线时自动发现并关联可执行 workflow。需要手动控制时再写 `pipelines`，显式列表默认关闭自动发现；显式 `auto_pipelines = true` 可与自动发现共存。只有 API Format workflow 能被导入，UI Format 需要在 ComfyUI 页面重新导出。发现失败会记录到资源的 `discoveryError`，不删除上一次成功发现的管线；每 5 分钟重试。
-
-`workerUrl` 必须能被 server 访问。client 默认监听 `0.0.0.0:9100`，留空 `advertise_url` 时会根据 `listen` 与 server 地址推断本机出口 IP；跨网段或 NAT 环境请显式填写。防火墙需要放行该端口。
+Agent 和网页通过这一次只读请求取得全部管线说明、输入输出契约、版本、资源与可用数量。读取目录不会触发扫描。Server 不接受管线编辑或工作流写入请求。具体执行配置仅用于执行和任务快照。
 
 ### 3. 确认客户端与资源上线
 
@@ -140,8 +109,9 @@ client 启动后资源最多一个探测周期（10 秒）内变为 `online`。`
 `GET /api/v1/nodes` 中与自动发现相关的字段：
 
 - `autoPipelines`：该资源是否启用 ComfyUI workflow 自动发现。
-- `pipelines`：当前可调度的并集（手动 + 自动）。
-- `manualPipelines`、`discoveredPipelines`：手动声明和自动注册的两部分。
+- `pipelines`：当前可调度的并集（文件发布 + 自动发现）。
+- `manualPipelines`、`discoveredPipelines`：文件发布和自动发现的两部分。
+- `publicationConflicts` 列出因同名冲突而未被接受的管线。
 - `lastDiscoveryAttemptAt`、`lastDiscoveredAt`、`discoveryError`：最近一次发现尝试、最近一次成功和错误信息。
 
 ### 4. 发现模型并同步 workflow（自动或手动）
@@ -158,9 +128,9 @@ ComfyUI 的发现操作Client 访问 `/object_info`，并读取 `workflows/` 中
 - `models`：按 `kind` 分类的模型名称，以及对应的 `nodeTypes`、`inputNames`，便于确定 checkpoint、LoRA、VAE 等参数值。
 - `workflows`：远端路径、格式、是否可执行、导入状态和对应的 Mahoujin 管线名称。
 - `imported`、`updated`、`existing`：本次新建、更新和未变化的管线数量。
-- `warnings`：旧版 ComfyUI 没有 workflow 管理接口、个别文件读取失败，以及自动发现未启用时“管线已导入但未参与调度”等非致命问题。
+- `warnings` 包括同名内容冲突或个别文件无法读取等提示。
 
-只有 **API Format** workflow 会自动导入。页面保存的 UI Format 会标记为 `unsupported`，需要在 ComfyUI 页面通过“导出 API Format”获得可执行 JSON。导入配置记录来源节点和路径；再次发现会更新同一来源的管线，不覆盖手工管线，也不会因远端文件消失而删除管线。
+只有 API Format 工作流可执行。UI Format 会标记为 `unsupported`，需要在 ComfyUI 中重新导出。Client 按工作流相对路径命名，根据文件名和模板参数生成说明。完整扫描确认源文件消失时撤回该资源的发布。
 
 ### UI Format 转换预览
 
@@ -178,47 +148,6 @@ go run ./cmd/workflow-convert `
 - `mute`/`bypass` 节点会直接报错，不会生成可能错误的执行图。
 - `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
 - 转换结果确认无误后，保存到 ComfyUI 的 `user/default/workflows/`，下次发现会作为 API Format 自动导入。
-
-### AI/脚本写入 workflow
-
-AI 可以通过 Server 把 API Format workflow 写进 Client 的 ComfyUI workflows 目录，不需要直接访问 Client 文件系统：
-
-```powershell
-curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/workflows' `
-  -H 'Authorization: Bearer 你的token' `
-  -H 'Content-Type: application/json' `
-  --data-binary '@ai-workflow.json'
-```
-
-请求体：
-
-```json
-{
-  "name": "ai-qwen-v1",
-  "overwrite": false,
-  "discover": true,
-  "workflow": {
-    "1": {
-      "class_type": "CheckpointLoaderSimple",
-      "inputs": { "ckpt_name": "model.safetensors" }
-    }
-  }
-}
-```
-
-- `name` 只能包含字母、数字、点、下划线和连字符，会自动补 `.json`。
-- `overwrite` 默认 `false`；同名文件已存在返回 `409`，确认覆盖时传 `true`。
-- `discover` 默认 `true`：写入后立即执行发现，成功时响应里的 `workflow.pipeline` 就是新管线名；传 `false` 时只写文件，等待下一次自动发现。
-- 仅支持在 Client 显式开启 `allow_workflow_write = true` 的 ComfyUI 资源，限制 4 MiB。
-- workflow 可以用 `{{prompt}}`、`{{seed}}` 等占位符，导入后 AI 就能通过 `POST /api/v1/jobs` 传参。
-
-注意：workflow 会执行 ComfyUI 的节点图，自定义节点可能读写文件或访问网络。这个接口只应开放给可信的 AI/脚本，并使用管理 token；不要把它当成无副作用的 JSON 上传。
-
-自动导入的管线沿用现有模板规则：workflow 中的 `{{name}}` 字符串会从任务 input 的同名字段取值；没有占位符的 workflow 可以用空 input 直接运行。具体输入契约由 workflow 里的占位符决定。**自动发现的管线可在管线页编辑，但下次同步可能用源文件覆盖配置并重置描述。** 要长期保留修改，请更新生成机上的源文件，或另建不同名称的手动管线（只复制 `workflow`，不复制 `source`），并在 client 的 `pipelines` 中声明新名称。
-
-发现成功后，server 会把本次可执行的管线写入该资源的 `discoveredPipelines` 并自动参与调度，不需要再改 client 配置。关闭自动发现时 Client 禁用发现接口，仅接受 `pipelines` 中手动声明的名称。
-
-`shared/<环境名>/` 下的同路径同定义模板跨机器共享。其他自动发现的管线按资源来源关联，同一个 workflow 在不同机器上会各自导入，名称冲突时带哈希后缀。如果希望多台机器共用同一个管线名称并都能被调度，在这些机器的 client 配置里把同一个管线名写进 `pipelines` 即可；这不影响自动发现的其他管线。
 
 ### 5. 提交任务
 
@@ -253,14 +182,10 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `GET /api/v1/nodes` | 资源列表 |
 | `POST /api/v1/nodes/{id}/check` | 立即通过 Client 执行接口 健康检查并返回最新资源 |
 | `POST /api/v1/nodes/{id}/discover` | 立即通过 Client 执行接口 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
-| `POST /api/v1/nodes/{id}/workflows` | 由 Client 把 API Format workflow 写入 Client 的 ComfyUI workflows 目录，可选立即发现导入 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
-| `GET /api/v1/pipelines` | 管线列表 |
-| `POST /api/v1/pipelines` | 创建管线 |
-| `PUT /api/v1/pipelines/{name}` | 更新描述和 config；body 可省略 name |
-| `DELETE /api/v1/pipelines/{name}` | 删除未被资源或历史任务引用的管线 |
+| `GET /api/v1/pipelines` | 全部 Client 发布的只读管线目录，含说明、版本、输入输出契约与资源状态 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
 | `GET /api/v1/jobs?status=queued&limit=100` | 查询任务，limit 为 1-500 |
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |

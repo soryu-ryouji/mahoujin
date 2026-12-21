@@ -7,7 +7,6 @@ export interface ProviderInfo {
   target: 'host' | 'slots'
   kinds: PipelineKind[]
   discovery: boolean
-  workflowWrite: boolean
   fileUpload: boolean
   example?: Record<string, unknown>
 }
@@ -33,6 +32,7 @@ export interface ClusterNode {
   resourceId: string
   workerUrl: string
   pipelines: string[]
+  publicationConflicts?: string[]
   manualPipelines: string[]
   discoveredPipelines: string[]
   autoPipelines: boolean
@@ -170,26 +170,21 @@ export interface NodeMonitorResponse {
   monitor: ClientMonitor | null
 }
 
-export interface Pipeline extends PipelineContract {
+export interface PipelineCatalogEntry extends PipelineContract {
   revision: string
   name: string
   kind: PipelineKind
   provider: Provider
   description: string
-  config: Record<string, unknown>
-  createdAt: string
   updatedAt: string
+  onlineResources: number
+  uploadResources: number
+  resources: {
+    clientId: string
+    name: string
+    status: NodeHealth | 'client_offline' | 'busy' | 'disabled' | 'blocked'
+  }[]
 }
-
-export interface PipelineInput extends PipelineContract {
-  name: string
-  kind: PipelineKind
-  provider: Provider
-  description: string
-  config: Record<string, unknown>
-}
-
-export type PipelineUpdate = Omit<PipelineInput, 'name'>
 
 export interface Artifact {
   id: string

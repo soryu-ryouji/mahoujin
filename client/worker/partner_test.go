@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"io"
+	"mahoujin/contracts/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,12 +20,12 @@ func TestPartnerKeyStaysLocal(t *testing.T) {
 		http.Error(w, "private-credential", 400)
 	}))
 	defer server.Close()
-	w, err := New("c", "h", "token", []Resource{{ID: "node", Provider: "comfyui", Enabled: true, BaseURL: server.URL, ComfyKeyEnv: "LOCAL_COMFY_KEY", Pipelines: []string{"approved"}}})
+	w, err := New("c", "h", "token", []Resource{{ID: "node", Provider: "comfyui", Enabled: true, BaseURL: server.URL, ComfyKeyEnv: "LOCAL_COMFY_KEY", Definitions: []model.PipelineInput{{Name: "approved", Kind: "image", Provider: "comfyui", Description: "Test", Config: json.RawMessage(`{"workflow":{"1":{"class_type":"Test","inputs":{}}}}`)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	beat, _ := json.Marshal(w.Resources())
-	got := invoke(w, "submit", "token", w.Resources()[0].Binding, `{"pipeline":{"provider":"comfyui","name":"approved","kind":"image","config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}},"jobId":"job","input":{}}`)
+	got := invoke(w, "submit", "token", w.Resources()[0].Binding, `{"pipeline":{"provider":"comfyui","name":"approved","kind":"image","inputSchema":{"type":"object"},"config":{"workflow":{"1":{"class_type":"Test","inputs":{}}}}},"jobId":"job","input":{}}`)
 	if !strings.Contains(got.Body.String(), "redacted") {
 		t.Fatal(got.Body)
 	}

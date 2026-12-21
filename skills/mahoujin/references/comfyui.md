@@ -39,4 +39,4 @@ python scripts/mahoujin.py generate \
 - 同一台 ComfyUI 上常有两个 3D 管线：默认档和 `-game-3d` 游戏档。小游戏、包体敏感的项目优先用游戏档，默认档出的是 60 MB 级高模。
 - 生成完的 GLB 仍建议用 `tools/optimize-glb.ps1` 压纹理和几何；这一步不属于 Mahoujin 任务。
 
-只有用户明确要求管理 workflow 时才调用节点 workflow 写入、发现或管线修改接口。API Format workflow 可以执行自定义节点，不能把它当作无副作用的 JSON 上传。
+以 Client 发布的使用说明与参数契约为准。Agent 只能选择已有管线，不上传或修改工作流。

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Cpu, Gauge, Layers, MonitorSmartphone, Search, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import UsageBar from '../components/UsageBar.vue'
+import { useResourcePolling } from '../composables/useResourcePolling'
+import { resourceAvailable } from '../utils/resourceStatus'
 import { useClientsStore } from '../stores/clients'
 import type { ClientInfo, ClientResourceStatus, GPUMetrics, NodeHealth, Provider, SystemMetrics } from '../types'
 import { formatBytes, providerLabels } from '../utils/format'
@@ -15,7 +17,6 @@ type ResourceBadge = 'busy' | 'disabled' | 'blocked' | NodeHealth
 const clients = useClientsStore()
 const search = ref('')
 const onlineOnly = ref(false)
-let pollTimer: number | undefined
 
 const filteredClients = computed(() => {
   const keyword = search.value.trim().toLowerCase()
@@ -101,16 +102,7 @@ function clientAddress(client: ClientInfo): string {
   }
 }
 
-async function loadAll(silent = false) {
-  await clients.load(silent)
-}
-
-onMounted(() => {
-  void loadAll()
-  pollTimer = window.setInterval(() => void loadAll(true), 10000)
-})
-
-onBeforeUnmount(() => window.clearInterval(pollTimer))
+useResourcePolling(clients.load)
 </script>
 
 <template>
@@ -131,7 +123,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
         </div>
       </div>
 
-      <ErrorState v-if="clients.error" :message="clients.error" @retry="loadAll()" />
+      <ErrorState v-if="clients.error" :message="clients.error" @retry="clients.load()" />
       <LoadingState v-if="clients.loading && !clients.loaded" label="正在获取客户端状态…" />
       <div v-else-if="filteredClients.length" class="client-grid">
         <article v-for="client in filteredClients" :key="client.clientId" class="client-card" :class="{ 'client-card--offline': !client.online }" :aria-label="clientTitle(client)">
@@ -228,9 +220,10 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
                       <strong>{{ resource.name }}</strong>
                       <span>{{ resource.capability.label || providerLabel(resource.provider) }} · <code>{{ resource.id }}</code> · {{ resource.capability.kinds.join(' / ') }}<template v-if="resource.capability.target === 'slots'"> · 槽位 {{ resource.inUse }}/{{ resource.capacity }}</template><template v-if="resource.autoPipelines"> · 自动发现</template></span>
                     </div>
-                    <StatusBadge :status="resourceStatus(resource)" :label="resourceStatusLabel(resource)" />
+                    <StatusBadge v-if="client.online" :status="resourceStatus(resource)" :label="resourceStatusLabel(resource)" />
+                    <StatusBadge v-else status="disabled" label="客户端离线" />
                   </div>
-                  <div v-if="resource.pipelines.length" class="tag-list">
+                  <div v-if="resource.pipelines.length" class="tag-list" :class="{ 'tag-list--muted': !client.online || !resourceAvailable(resource) }">
                     <span v-for="pipeline in resource.pipelines" :key="pipeline" class="tag">{{ pipeline }}</span>
                   </div>
                   <p v-else-if="resource.autoPipelines" class="client-resource__none">等待自动发现管线</p>

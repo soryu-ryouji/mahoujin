@@ -61,7 +61,7 @@ func TestPostHeartbeat(t *testing.T) {
 	payload := heartbeat.Payload{
 		ClientID: "client-a", HostID: "host-a", WorkerURL: "http://192.168.1.11:9100",
 		GPUs:      []heartbeat.GPUMetrics{{Index: 0, Utilization: &utilization}},
-		Resources: []model.ClientResource{{ID: "comfyui", Name: "ComfyUI", Provider: "comfyui", Pipelines: []string{"image"}, AutoPipelines: true, Enabled: true}},
+		Resources: []model.ClientResource{{ID: "comfyui", Name: "ComfyUI", Provider: "comfyui", AutoPipelines: true, Enabled: true}},
 	}
 	result, err := PostHeartbeat(context.Background(), server.Client(), server.URL, "secret", payload)
 	if err != nil {

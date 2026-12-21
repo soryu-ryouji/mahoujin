@@ -6,7 +6,7 @@
 
 | 要接入的能力 | 改动位置 | 资源边界 |
 |---|---|---|
-| 新的 ComfyUI 模型或图像、音效、3D 工作流 | 保存 API Format 模板，或创建命名管线 | 每个物理 `hostId` 一次一单 |
+| 新的 ComfyUI 模型或图像、音效、3D 工作流 | 保存 API Format 模板，或在 Client 指定本地管线文件 | 每个物理 `hostId` 一次一单 |
 | ComfyUI 付费节点，例如 Gemini Nano Banana 3 | 在执行机配置专用手动资源和 Comfy 账户密钥 | 仍然占用该主机 |
 | 独立语音服务、云端生成网关 | 实现本文的 `http-job` 协议，在 Client 配置 `[[resources]]` | 每池独立并发，不占用本地 GPU |
 | 供应商原生接口、不同的生命周期 | 增加 Go Provider 或实现外部网关 | 由 Client 决定按主机互斥或按资源槽位并发 |
@@ -18,16 +18,10 @@
 - **任务**引用不可变版本。调度器从 `pipeline_revisions` 读取入队时的快照，重试与重启沿用相同配置。任务输入文件和产物由中心单独保存。
 - **凭据**由 Client 从本地环境变量解析。不要将密钥放进 `config`、工作流、`parameters` 或 `input`。这些字段可经管理 API 读取，也可能保存在快照中。
 
-## 中心 API
+## 发布和调用
 
-先启动配置好资源的 Client。`GET /api/v1/providers` 聚合已启用的资源，具体可用范围看 `GET /api/v1/nodes` 中的 `capability`。手动创建或更新管线时，Server 向已声明名称、后端和类型的 Client 验证配置，读取推断的输入约束。实际执行时 Client 再次校验。
-
-请求体的机器可读定义见[创建管线](pipeline.v1.schema.json)和[提交任务](job.v1.schema.json)。这两份 JSON Schema 描述请求外层结构，Server 还会按实际后端、模板和输入契约检查。
-
-所有管理请求使用中心 API token。`GET /api/v1/providers` 返回 `items` 数组。每项包含 `id`、`label`、`target`、`kinds`、`discovery`、`workflowWrite`、`fileUpload` 及可选 `example`。目录描述 Client 声明的能力并集，在线资源以 `/nodes` 为准。提交时必须有至少一个已启用资源同时声明管线、类型和所需的文件上传权限，否则返回 `409 provider_unavailable`。已入队任务在分配时会再次核验，忙碌时继续等待。
-
-1. 用 `POST /api/v1/pipelines` 创建[示例语音管线](../server/examples/http-job-voice.pipeline.json)。先将示例模型替换为网关能识别的模型。`PUT /api/v1/pipelines/{name}` 是完整替换，保留 `name`、`provider`、`kind`，同时传入需要保留的契约和配置。
-2. 用 `GET /api/v1/pipelines` 读取 `revision`、`inputSchema` 和 `outputs`。版本是管线名、后端、类型、配置和契约的 SHA-256 标识。仅修改管线描述不会改变版本。版本固定了执行定义，外部模型权重、第三方节点代码和服务实现仍由部署方维护。
+1. 在 Client 的 `pipeline_files` 中配置[管线文件](pipeline.v1.schema.json)并重启 Client。例如复制[示例语音管线](../server/examples/http-job-voice.pipeline.json)到 TOML 同目录，替换其中的模型名。Client 校验配置，按驱动补充模板必填字段并发布。Server 不提供管线增删改和工作流写入接口。
+2. Agent 携带中心 API token 请求 `GET /api/v1/pipelines`，一次获取 `items` 中的全部管线。根据 `description`、`kind` 和 `provider` 判断用途，查看 `resources` 与 `onlineResources`，需上传文件时确认 `uploadResources`。离线项保留，忙碌仍算在线。目录省略执行配置和内部地址。读取 `revision`、`inputSchema` 和 `outputs`。版本是管线名、后端、类型、配置和契约的 SHA-256 标识。仅修改管线描述不会改变版本。版本固定了执行定义，外部模型权重、第三方节点代码和服务实现仍由部署方维护。
 3. 为 `POST /api/v1/jobs` 设置唯一 `Idempotency-Key`，发送[任务示例](../server/examples/http-job-voice.job.json)。可选传入顶层 `pipelineRevision`。它检查当前版本，不能请求任意历史版本。不传时采用 Server 本次读取到的版本。
 4. 用 `GET /api/v1/jobs/{id}?wait=30` 等待终态。`GET /api/v1/jobs/{id}/pipeline` 返回该任务使用的定义。完成后按 `artifacts[].url` 鉴权下载。
 
@@ -50,9 +44,12 @@
 
 ## 本地和多机共享
 
-普通工作流按节点和路径独立管理。手动管线可在多台机器的 `pipelines` 中显式声明。需要自动共享时，在兼容节点上保存相同的 API Format 文件，例如 `user/default/workflows/shared/sdxl-v1/icon.json`，开启自动发现。
+每个 JSON 文件定义一条管线。`name` 是对外调用名，`description` 必填，用 1–500 字说明用途、输入方式和产物。ComfyUI 自动发现时，Client 根据工作流相对路径命名，根据文件名和必填参数生成简要说明。如需自定义说明、名称、参数范围或产物要求，使用文件发布。
 
-共享环境名使用 1–64 位字母、数字、点、下划线或连字符，以字母或数字开头。共享标识覆盖完整相对路径、后端、类型、规范化模板和输入契约。只有内容一致才会共用带摘要后缀的名称。修改源文件会产生另一个名称，旧任务仍需要一台能接旧管线的节点。共享模板在中心只读。环境名是部署方对模型和自定义节点兼容性的声明，中心未检查模型文件哈希。
+- 同名且定义一致的资源共同接单。比较时包含说明和输入输出契约，忽略 JSON 对象键序和格式空白。同名内容冲突时保留已发布版本，返回冲突提示，冲突资源不能执行该管线。
+- 唯一发布者可直接更新原名。共享管线升级时可使用新名称并行发布，再逐台撤回旧名称。Server 不自动改名。
+- 改名或撤回以 Client 的完整清单为准。最后一个发布者撤回后，旧名从目录移除。断线、探测失败和不完整的工作流扫描不会被当成撤回。永久退役前用同一 `clientId` 上报移除资源后的清单。
+- 历史任务保留版本快照，排队任务只派给仍提供对应执行版本的资源。升级前应先处理旧版队列。
 
 ### 经 ComfyUI 使用付费节点
 
@@ -63,12 +60,12 @@
 id = "partner"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
-pipelines = ["banana3-image"]
+pipeline_files = ["banana3-image.pipeline.json"]
 auto_pipelines = false
 comfy_api_key_env = "COMFY_PARTNER_KEY"
 ```
 
-`banana3-image` 是示例手动管线名。需在中心创建 `provider=comfyui`、`kind=image` 的管线，将安装了相应节点的 ComfyUI 导出的 API Format 工作流放入 `config.workflow`。例如将 `GeminiNanoBanana3` 图像输出接到 `SaveImage`，把需要运行时填写的参数改成 `{{prompt}}` 等占位符。具体节点是否可用取决于目标机版本、账号和额度。
+在 `banana3-image.pipeline.json` 中填写 `name`、`description`、`provider=comfyui`、`kind=image`，将安装了相应节点的 ComfyUI 导出的 API Format 工作流放入 `config.workflow`。例如将 `GeminiNanoBanana3` 图像输出接到 `SaveImage`，把需要运行时填写的参数改成 `{{prompt}}` 等占位符。具体节点是否可用取决于目标机版本、账号和额度。
 
 Client 仅在匹配已配置管线的 `POST /prompt` 上添加 `extra_data.api_key_comfy_org`，限制目标为回环地址或 HTTPS。此选项会给列表中的每条管线注入密钥。管线名用于路由，不能替代对工作流和管理员的信任。付费节点可能把输入发送到第三方并产生费用。不要让同一管线名同时指向不具备鉴权的资源。
 
@@ -84,7 +81,7 @@ base_url = "https://studio.example.com/v1"
 token_env = "STUDIO_TOKEN"
 capacity = 3
 kinds = ["audio"]
-pipelines = ["voice-preview"]
+pipeline_files = ["http-job-voice.pipeline.json"]
 ```
 
 地址需要 HTTPS，回环地址允许 HTTP。`token_env` 可省略，设置后环境变量必须非空。Client 对以下路径发送 `Authorization: Bearer <上游凭据>`，不跟随重定向。无论上游返回什么内容，都只向配置的基址发送请求。ID 使用 1–128 位字母、数字、点、下划线或连字符，以字母或数字开头。
@@ -127,6 +124,6 @@ pipelines = ["voice-preview"]
 
 ## 增加新的原生后端
 
-在 Client 实现 [Provider](provider/provider.go) 的检查、提交、等待、下载和取消方法。定义 `Descriptor`、配置校验和可选的输入校验与模板推断。发现、工作流写入和文件上传能力由实现的接口推断。在 [Client 资源绑定处](../client/worker/bindings.go) 注册驱动并指定调度模型。Server 可以接收新的 Provider 和 kind，不需要增加厂商分支。同步供应商接口若没有可恢复的任务 ID，可通过持久化网关适配，避免进程重启后重复扣费。
+在 Client 实现 [Provider](provider/provider.go) 的检查、提交、等待、下载和取消方法。定义 `Descriptor`、配置校验和可选的输入校验与模板推断。发现和文件上传能力由实现的接口推断。在 [Client 资源绑定处](../client/worker/bindings.go) 注册驱动并指定调度模型。Server 可以接收新的 Provider 和 kind，不需要增加厂商分支。同步供应商接口若没有可恢复的任务 ID，可通过持久化网关适配，避免进程重启后重复扣费。
 
 可执行示例见[模拟远端服务的端到端测试](../server/internal/api/pool_test.go)和[资源池故障恢复测试](../server/internal/store/pools_test.go)。

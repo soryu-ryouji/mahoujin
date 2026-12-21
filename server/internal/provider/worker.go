@@ -169,15 +169,3 @@ func (c *Remote) UploadFile(ctx context.Context, n model.Node, name, media strin
 	res, err := c.call(ctx, n, "upload?name="+url.QueryEscape(name), Request{}, data, media, nil)
 	return res.FileName, err
 }
-
-func (c *Remote) ValidateWorkflow(data []byte) error {
-	if !json.Valid(data) {
-		return errors.New("无效的 workflow JSON")
-	}
-	return nil
-}
-
-func (c *Remote) SaveWorkflow(ctx context.Context, n model.Node, name string, body []byte, overwrite bool) error {
-	_, err := c.rpc(ctx, n, "workflow", Request{FileName: name, Workflow: body, Overwrite: overwrite})
-	return err
-}

@@ -20,16 +20,33 @@ func invoke(w *Worker, op, token, binding, body string) *httptest.ResponseRecord
 	return out
 }
 
-func TestResourceEnforcesLocalPolicy(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected call: %s", r.URL) }))
-	defer upstream.Close()
-	upload := false
-	w, err := New("c", "h", "secret", []Resource{{ID: "node", BaseURL: upstream.URL, Enabled: true, Provider: "http-job", Kinds: []model.PipelineKind{"audio"}, Capacity: 2, Pipelines: []string{"voice"}, AllowFileUpload: &upload}})
+func TestPublicationRestrictsExecutionToPublishedConfiguration(t *testing.T) {
+	def := model.PipelineInput{Name: "demo", Kind: "audio", Provider: "http-job", Description: "输入文本生成音频", Config: json.RawMessage(`{"model":"tts"}`)}
+	w, err := New("a", "host", "token", []Resource{{ID: "node", Enabled: true, BaseURL: "http://localhost", Provider: "http-job",
+		Definitions: []model.PipelineInput{def}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := w.Resources()[0]
-	r.Pipelines[0] = "other"
+	r.Publications[0].Definition.Config = json.RawMessage(`{"model":"wrong"}`)
+	for _, modelName := range []string{"tts", "wrong"} {
+		p := model.Pipeline{Name: "demo", Kind: "audio", Provider: "http-job", Config: json.RawMessage(`{"model":"` + modelName + `"}`)}
+		if w.byID["node"].allows(t.Context(), p) != (modelName == "tts") {
+			t.Fatalf("unexpected authorization for model %s", modelName)
+		}
+	}
+}
+
+func TestResourceEnforcesLocalPolicy(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected call: %s", r.URL) }))
+	defer upstream.Close()
+	upload := false
+	w, err := New("c", "h", "secret", []Resource{{ID: "node", BaseURL: upstream.URL, Enabled: true, Provider: "http-job", Kinds: []model.PipelineKind{"audio"}, Capacity: 2, Definitions: []model.PipelineInput{{Name: "voice", Kind: "audio", Provider: "http-job", Description: "Test", Config: json.RawMessage(`{"model":"x"}`)}}, AllowFileUpload: &upload}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := w.Resources()[0]
+	r.Publications[0].Name = "other"
 	r.Capability.Kinds[0] = "image"
 	if r.Capacity != 2 || r.Capability.Target != "slots" || r.Capability.FileUpload || r.Capability.Discovery {
 		t.Fatal(r)
@@ -56,13 +73,13 @@ func TestResourceEnforcesLocalPolicy(t *testing.T) {
 func TestUnsupportedConfigFailsClosed(t *testing.T) {
 	for _, r := range []Resource{
 		{Provider: "unknown"}, {Provider: "comfyui", Capacity: 2}, {Provider: "comfyui", Kinds: []model.PipelineKind{"video"}},
-		{Provider: "http-job", AutoPipelines: true}, {Provider: "http-job", TokenEnv: "NO_SUCH_SECRET"}, {Provider: "http-job", AllowWorkflowWrite: true},
+		{Provider: "http-job", AutoPipelines: true}, {Provider: "http-job", TokenEnv: "NO_SUCH_SECRET"},
 		{Provider: "comfyui", ComfyKeyEnv: "KEY", AutoPipelines: true},
 	} {
 		r.ID = "node"
 		r.BaseURL = "https://example.test"
 		r.Enabled = true
-		r.Pipelines = []string{"foo"}
+		r.Definitions = []model.PipelineInput{{Name: "foo", Kind: "audio", Provider: model.Provider(r.Provider), Description: "Test", Config: json.RawMessage(`{"model":"x"}`)}}
 		if _, err := New("c", "h", "secret", []Resource{r}); err == nil {
 			t.Errorf("accepted %+v", r)
 		}
@@ -71,16 +88,23 @@ func TestUnsupportedConfigFailsClosed(t *testing.T) {
 
 func TestDiscoveredTemplateCannotBeReplacedByServer(t *testing.T) {
 	graph := json.RawMessage(`{"workflow":{"1":{"class_type":"Example","inputs":{"text":"{{prompt}}"}}}}`)
-	b := binding{public: model.ClientResource{AutoPipelines: true}, workflows: map[string]string{"workflows/voice.json": fingerprint("audio", graph)}}
-	p := model.Pipeline{Provider: "comfyui", Kind: "audio", Config: json.RawMessage(`{"source":{"provider":"comfyui","path":"workflows/voice.json"},"workflow":{"1":{"class_type":"Example","inputs":{"text":"{{prompt}}"}}}}`)}
+	p := model.Pipeline{Name: "voice", Provider: "comfyui", Kind: "audio", Config: graph}
+	b := binding{public: model.ClientResource{AutoPipelines: true}, workflows: map[string]string{"voice": p.Digest()}}
 	if !b.allows(t.Context(), p) {
-		t.Fatal("discovered graph rejected")
+		t.Fatal("original rejected")
 	}
-	for _, pair := range [][2]string{{"Example", "Replacement"}, {"voice.json", "other.json"}, {"comfyui", "other"}} {
+	for _, field := range []string{"graph", "name", "kind"} {
 		changed := p
-		changed.Config = json.RawMessage(strings.Replace(string(p.Config), pair[0], pair[1], 1))
+		switch field {
+		case "graph":
+			changed.Config = json.RawMessage(strings.Replace(string(graph), "Example", "Replaced", 1))
+		case "name":
+			changed.Name = "other"
+		case "kind":
+			changed.Kind = "image"
+		}
 		if b.allows(t.Context(), changed) {
-			t.Fatalf("accepted a changed workflow: %s", changed.Config)
+			t.Fatal("accepted modified " + field)
 		}
 	}
 }

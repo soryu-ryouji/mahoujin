@@ -108,80 +108,20 @@ func TestDiscoverNodeImportsAndSynchronizesWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(pipeline.Config), `"seed":2`) || !pipelineHasSource(pipeline.Config, model.PipelineSource{Provider: model.ProviderComfyUI, NodeID: node.ID, Path: "workflows/text2img.json"}) {
+	if !strings.Contains(string(pipeline.Config), `"seed":2`) || pipeline.Description == "" {
 		t.Fatalf("synchronized pipeline = %s", pipeline.Config)
 	}
-	pipelines, err := storage.ListPipelines(t.Context())
+	pipelines, err := storage.ListPipelines(t.Context(), time.Now().Add(-monitorStaleAfter))
 	if err != nil || len(pipelines) != 1 {
 		t.Fatalf("pipelines = %#v, err = %v", pipelines, err)
 	}
 
-	// Turning auto discovery off keeps the imported pipelines visible but
-	// makes them non-schedulable until the client declares them manually.
-	manualNode := result.Node
-	manualNode.AutoPipelines = false
-	manualNode.UpdatedAt = time.Now()
-	if err := storage.UpdateNode(t.Context(), manualNode); err != nil {
+	// An authoritative empty list retires the last published name.
+	if _, err := storage.SyncDiscoveredPipelines(t.Context(), node, &model.NodeDiscovery{WorkflowsComplete: true}); err != nil {
 		t.Fatal(err)
 	}
-	result = discover()
-	if result.Node.AutoPipelines || len(result.Node.Pipelines) != 0 || len(result.Node.DiscoveredPipelines) != 1 {
-		t.Fatalf("manual mode effective pipelines = %#v", result.Node)
-	}
-	if !strings.Contains(strings.Join(result.Warnings, "\n"), "autoPipelines") {
-		t.Fatalf("manual mode warning = %#v", result.Warnings)
-	}
-}
-
-func TestImportWorkflowDoesNotOverwriteManualPipeline(t *testing.T) {
-	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
-	now := time.Now()
-	manual := model.Pipeline{
-		Name: "comfyui-text2img", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI,
-		Config: json.RawMessage(`{"workflow":{"1":{"class_type":"Manual","inputs":{}}}}`), CreatedAt: now, UpdatedAt: now,
-	}
-	if err := storage.CreatePipeline(t.Context(), manual); err != nil {
-		t.Fatal(err)
-	}
-	node := model.Node{ID: "node-a", Name: "PC A", Provider: model.ProviderComfyUI, BaseURL: "http://127.0.0.1:8188", HostID: "pc-a", Pipelines: []string{}, CreatedAt: now, UpdatedAt: now}
-	if err := storage.CreateNode(t.Context(), node); err != nil {
-		t.Fatal(err)
-	}
-	source := model.PipelineSource{Provider: model.ProviderComfyUI, NodeID: node.ID, Path: "workflows/text2img.json"}
-	config, err := addPipelineSource(json.RawMessage(`{"workflow":{"1":{"class_type":"Remote","inputs":{}}}}`), source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseName := discoveredPipelineName(model.ProviderComfyUI, "text2img.json")
-	input := store.PipelineSyncInput{
-		BaseName: baseName, AlternateName: alternateDiscoveredPipelineName(baseName, node.ID, "text2img.json"),
-		Description: "imported", Config: config, Source: source,
-	}
-	results, err := storage.SyncDiscoveredPipelines(t.Context(), node, []store.PipelineSyncInput{input})
-	if err != nil || len(results) != 1 {
-		t.Fatalf("SyncDiscoveredPipelines() = %#v, %v", results, err)
-	}
-	if results[0].Pipeline == manual.Name || results[0].Status != "imported" {
-		t.Fatalf("sync result = %#v", results[0])
-	}
-	unchanged, err := storage.GetPipeline(t.Context(), manual.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(unchanged.Config) != string(manual.Config) {
-		t.Fatalf("manual pipeline overwritten: %s", unchanged.Config)
-	}
-	alternateName := results[0].Pipeline
-	if err := storage.DeletePipeline(t.Context(), manual.Name); err != nil {
-		t.Fatal(err)
-	}
-	results, err = storage.SyncDiscoveredPipelines(t.Context(), node, []store.PipelineSyncInput{input})
-	if err != nil || results[0].Pipeline != alternateName || results[0].Status != "existing" {
-		t.Fatalf("repeat sync after conflict removal = %#v, %v", results, err)
+	if remaining, err := storage.ListPipelines(t.Context(), time.Now().Add(-monitorStaleAfter)); err != nil || len(remaining) != 0 {
+		t.Fatal(remaining, err)
 	}
 }
 
@@ -293,44 +233,5 @@ func TestHeartbeatTriggersAutoDiscoveryThroughAgent(t *testing.T) {
 			t.Fatalf("auto discovery did not finish: %#v", node)
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestDiscoveredPipelineNames(t *testing.T) {
-	if got := discoveredPipelineName(model.ProviderComfyUI, "文生图.json"); got != "comfyui-workflow" {
-		t.Fatalf("Chinese workflow name = %q", got)
-	}
-	longName := discoveredPipelineName(model.ProviderComfyUI, strings.Repeat("long-name-", 20)+".json")
-	if len(longName) > 64 || !namePattern.MatchString(longName) {
-		t.Fatalf("long pipeline name = %q", longName)
-	}
-	alternate := alternateDiscoveredPipelineName(longName, "node-a", "text2img.json")
-	if len(alternate) > 64 || alternate == longName || !namePattern.MatchString(alternate) {
-		t.Fatalf("alternate pipeline name = %q", alternate)
-	}
-}
-
-func TestSharedWorkflowBindsOnlyIdenticalProfilesAndGraphs(t *testing.T) {
-	a := newAgentAPI(t, false, http.NotFound)
-	register := func(id, path, graph string) string {
-		n := model.Node{ID: id, Name: id, Provider: "comfyui", HostID: id, BaseURL: "http://localhost", AutoPipelines: true}
-		if err := a.store.CreateNode(t.Context(), n); err != nil {
-			t.Fatal(err)
-		}
-		input, err := a.importDefinition(n, model.DiscoveredWorkflow{Path: path, Kind: "image", Config: json.RawMessage(graph)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		results, err := a.store.SyncDiscoveredPipelines(t.Context(), n, []store.PipelineSyncInput{input})
-		if err != nil || len(results) != 1 || results[0].Pipeline == "" {
-			t.Fatalf("%v %v", results, err)
-		}
-		return results[0].Pipeline
-	}
-	const graph = `{"workflow":{"1":{"class_type":"SaveImage","inputs":{"text":"{{prompt}}"}}}}`
-	const path = "shared/profile-a/icon.json"
-	name := register("a", path, graph)
-	if register("b", path, graph) != name || register("c", path, strings.Replace(graph, "prompt", "caption", 1)) == name || register("d", "shared/profile-b/icon.json", graph) == name || register("e", "icon.json", graph) == name {
-		t.Fatal("incorrect sharing")
 	}
 }

@@ -87,15 +87,6 @@ type Discoverer interface {
 	Discover(ctx context.Context, node model.Node) (model.NodeDiscovery, error)
 }
 
-var ErrWorkflowExists = errors.New("workflow already exists")
-
-// WorkflowWriter is implemented by providers that can persist workflows back
-// to the resource machine.
-type WorkflowWriter interface {
-	ValidateWorkflow([]byte) error
-	SaveWorkflow(ctx context.Context, node model.Node, fileName string, body []byte, overwrite bool) error
-}
-
 // FileUploader 实现任务输入文件的上传：调度到节点后，把 dataDir 里的文件送到
 // 远端（例如 ComfyUI 的 input 目录），返回远端文件名供 workflow 模板替换。
 type FileUploader interface {
@@ -124,14 +115,11 @@ const JobHeader = "X-Mahoujin-Job-ID"
 const BindingHeader = "X-Mahoujin-Binding"
 
 type Request struct {
-	Pipeline  *model.Pipeline `json:"pipeline,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	JobID     string          `json:"jobId,omitempty"`
-	RemoteID  string          `json:"remoteId,omitempty"`
-	Artifact  *RemoteArtifact `json:"artifact,omitempty"`
-	FileName  string          `json:"fileName,omitempty"`
-	Workflow  json.RawMessage `json:"workflow,omitempty"`
-	Overwrite bool            `json:"overwrite,omitempty"`
+	Pipeline *model.Pipeline `json:"pipeline,omitempty"`
+	Input    json.RawMessage `json:"input,omitempty"`
+	JobID    string          `json:"jobId,omitempty"`
+	RemoteID string          `json:"remoteId,omitempty"`
+	Artifact *RemoteArtifact `json:"artifact,omitempty"`
 }
 
 type Response struct {
@@ -139,15 +127,13 @@ type Response struct {
 	Code      string               `json:"code,omitempty"`
 	RemoteID  string               `json:"remoteId,omitempty"`
 	Discovery *model.NodeDiscovery `json:"discovery,omitempty"`
-	Schema    *model.InputSchema   `json:"schema,omitempty"`
-	Artifacts []RemoteArtifact     `json:"artifacts,omitempty"`
-	FileName  string               `json:"fileName,omitempty"`
+
+	Artifacts []RemoteArtifact `json:"artifacts,omitempty"`
+	FileName  string           `json:"fileName,omitempty"`
 }
 
 func ErrorCode(err error) string {
 	switch {
-	case errors.Is(err, ErrWorkflowExists):
-		return "exists"
 	case IsRetryable(err):
 		return "retryable"
 	case IsSafe(err):
@@ -165,8 +151,6 @@ func (r Response) Err() error {
 	}
 	err := errors.New(r.Error)
 	switch r.Code {
-	case "exists":
-		return ErrWorkflowExists
 	case "retryable":
 		return Retryable(err)
 	case "safe":

@@ -1,6 +1,6 @@
 # Mahoujin
 
-AI Agent、DSH 和 Web 使用中心 API 提交任务。Server 保存管线和任务快照，根据 Client 上报的能力调度，并集中保存产物。每个 Client 自行决定开放哪些 GPU 或云端服务，持有上游凭据并执行任务。
+Client 定义并发布管线，持有上游凭据并执行任务。AI Agent、DSH 和 Web 通过 Server 读取当前管线目录。Server 汇总资源状态、调度任务，保存版本快照和产物。
 
 ```text
 Agent / DSH / Web  →  Server  →  Client A  →  ComfyUI
@@ -11,13 +11,13 @@ Agent / DSH / Web  →  Server  →  Client A  →  ComfyUI
 
 ## 选择接入方式
 
-- 新模型能跑 ComfyUI 工作流时，直接添加管线。多机可显式共享同一手动管线，或将相同模板放入 `workflows/shared/<环境名>/`。带付费节点的工作流可以在 Client 端启用凭据注入。
+- Client 可在 `pipeline_files` 中指定[管线文件](contracts/pipeline.v1.schema.json)，也可自动发现 ComfyUI API Format 工作流。名称、说明和执行配置均由 Client 提供。同名同内容共享，冲突时保留原版本并提示。
 - 独立推理服务或云端网关可实现 [HTTP Job 协议](contracts/pipelines.md)，用 Client 的 `[[resources]]` 声明网关地址、并发和允许执行的管线。
-- `GET /api/v1/providers` 返回已启用的后端与能力。`GET /api/v1/pipelines` 返回输入契约、产物要求和版本。任务入队后固定版本，调用方可以传 `pipelineRevision` 拒绝过期提交。
+- `GET /api/v1/providers` 返回已启用的后端与能力。`GET /api/v1/pipelines` 一次返回全部管线的使用说明、输入契约、产物要求、版本和可用状态。无在线资源的管线置灰，最后一个发布者撤回或改名后移除旧名。任务入队后固定版本，调用方可以传 `pipelineRevision` 拒绝过期提交。
 
 ## 调度规则
 
-- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Client 发现并由 Server 关联可执行的 API Format workflow。手动 `pipelines` 仍可作为补充或覆盖。
+- 推荐每台机器只运行一个 `mahoujin-client`，用 `resources` 声明该机所有生成服务；同一台机器不应为增加并行度起多个 client。ComfyUI 资源只需声明地址，Client 发现并由 Server 关联可执行的 API Format workflow。
 - 节点 ID 由 `clientId + resourceId` 派生；client 重启后身份不变。
 - 同一 `hostId` 同时最多运行一个 GPU 重任务，跨多个 ComfyUI 实例和不同端口生效。
 - 不同 `hostId` 并行执行。
@@ -169,7 +169,7 @@ base_url = "http://127.0.0.1:8188"
 
 配置文件只需在启动时指定一次，`resources` 是资源声明的唯一来源；修改后重启 client 生效。client 启动日志会逐条打印已声明的资源、provider、管线与自动发现开关。
 
-ComfyUI 资源只写地址即可。资源首次上线时 Client 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要固定管线或手动控制时，仍可在 `pipelines` 中显式声明；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
+ComfyUI 资源只写地址即可。资源首次上线时 Client 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要自定义名称或说明时，可在 `pipeline_files` 中列出本地 JSON 文件；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
 
 client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和资源列表，同时监听 `listen` 提供带鉴权的执行接口。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 
@@ -214,8 +214,8 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. ComfyUI 资源可以只写地址，由 Client 自动发现管线（workflow 必须是 API Format）。也可以手动创建管线，或调用 `POST /api/v1/nodes/{id}/discover` 立即同步。
-2. 在每台生成机器的 `mahoujin-client.toml` 中声明资源与 `host_id`。ComfyUI 资源省略 `pipelines` 即启用自动管线；需要手动控制时再写 `pipelines`。
+1. 在每台生成机器的 `mahoujin-client.toml` 中声明资源与 `host_id`。ComfyUI 资源省略 `pipeline_files` 即启用自动发现，工作流必须是 API Format。
+2. 如需定制管线，可将[示例](server/examples/comfyui-txt2img.pipeline.json)放在 TOML 同目录，修改后在资源中加入 `pipeline_files = ["comfyui-txt2img.pipeline.json"]`。
 3. 启动 client，资源会出现在“资源节点”页；同时在“客户端”页可以看到在线客户端数、每个客户端的资源/管线数量和 GPU 占用。client 停止后资源与客户端状态自动消失。
 4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看执行结果。
 
@@ -225,7 +225,7 @@ go run ./cmd/server
 
 - **HTTP Job** 支持远端异步图像、音频、3D 和视频任务。按池限制并发，未知任务保留单个名额。配置和示例见[接入协议](contracts/pipelines.md)。
 
-- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；上游请求由 Client 执行。手动创建和自动发现均支持图像、3D 和音频管线。自动发现优先识别 3D 输出（`Save3DAdvanced`、`SaveGLB` 等），其次识别音频输出（`SaveAudio`、`SaveAudioAdvanced` 等），其余默认按图像处理。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
+- **ComfyUI**：已实现健康检查、模型与 workflow 发现、API Format 管线自动导入与资源关联（首次心跳及每 5 分钟）、提交、历史轮询、取消确认、产物集中下载；上游请求由 Client 执行。文件发布和自动发现均支持图像、3D 和音频管线。自动发现优先识别 3D 输出（`Save3DAdvanced`、`SaveGLB` 等），其次识别音频输出（`SaveAudio`、`SaveAudioAdvanced` 等），其余默认按图像处理。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
 
 ## 验证
 
