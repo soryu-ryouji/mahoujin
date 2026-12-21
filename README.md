@@ -174,7 +174,9 @@ base_url = "http://127.0.0.1:8188"
 
 配置文件只需在启动时指定一次，`resources` 是资源声明的唯一来源；修改后重启 client 生效。client 启动日志会逐条打印已声明的资源、provider、管线与自动发现开关。
 
-ComfyUI 资源只写地址即可。资源首次上线时 Client 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要自定义名称或说明时，可在 `pipeline_files` 中列出本地 JSON 文件；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
+已独立运行的 ComfyUI 只写地址即可。如果希望 Client 启动时自动拉起本机 ComfyUI 或 HTTP Job，可在资源中配置 [`start_command` 和 `start_dir`](client/README.md#随-client-启动本机资源)，已运行的服务会直接复用。
+
+资源首次上线时 Client 读取 ComfyUI 已保存的 **API Format** workflow，之后每 5 分钟同步一次，把可执行 workflow 自动导入为管线并关联到该资源。需要自定义名称或说明时，可在 `pipeline_files` 中列出本地 JSON 文件；显式列表默认关闭自动发现，可用 `auto_pipelines = true` 同时开启。字段与默认规则见 [client/README.md](client/README.md)。
 
 client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和资源列表，同时监听 `listen` 提供带鉴权的执行接口。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 

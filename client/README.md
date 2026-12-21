@@ -98,6 +98,8 @@ base_url = "http://127.0.0.1:8188"
 | `provider` | 是 | Client 已安装的驱动，内置 `comfyui` 和 `http-job` |
 | `comfy_api_key_env` | 否 | 付费节点的本机密钥环境变量名，需指定管线文件和回环地址或 HTTPS，见[示例](../contracts/pipelines.md) |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
+| `start_command` | 否 | 启动本机服务的程序和参数数组，省略时只连接，不启动 |
+| `start_dir` | 否 | 启动程序的工作目录，默认是 TOML 所在目录；仅与 `start_command` 一起使用 |
 | `name` | 否 | 显示名称，省略时用 `id` |
 | `pipeline_files` | 否 | 管线 JSON 文件列表，每个文件一条，路径相对于 TOML 文件，支持绝对路径 |
 | `auto_pipelines` | 否 | 是否自动发现 ComfyUI 工作流 |
@@ -106,6 +108,26 @@ base_url = "http://127.0.0.1:8188"
 | `capacity` | 否 | 默认为 1。HTTP Job 可设 1–128，ComfyUI 固定为 1 且同主机互斥 |
 | `token_env` | 否 | HTTP Job 的 Bearer 密钥环境变量名。HTTPS 或回环 HTTP |
 | `allow_file_upload` | 否 | 允许任务参考文件上传，当前两种驱动默认开启 |
+
+### 随 Client 启动本机资源
+
+如果 ComfyUI 需要手动启动，在已有的 `[[resources]]` 下加 `start_dir` 和 `start_command` 即可。例如，Windows 便携版直接调用自带的 Python，避免启动脚本里的 `pause`，也不自动打开浏览器：
+
+```toml
+[[resources]]
+id = "comfyui-main"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+start_dir = 'D:\Tools\ComfyUI'
+start_command = ['.\python_embeded\python.exe', '-s', 'ComfyUI\main.py', '--windows-standalone-build', '--disable-auto-launch', '--listen', '127.0.0.1', '--port', '8188']
+```
+
+Linux / macOS 的虚拟环境可以写 `start_dir = '/opt/ComfyUI'` 和 `start_command = ['./.venv/bin/python', 'main.py', '--port', '8188']`。本机 `http-job` 服务也可以指定自己的启动命令。
+
+- 只允许回环地址（如 `localhost`、`127.0.0.1`、`[::1]`）。启动参数中的端口要和 `base_url` 一致，每个本机端口只能有一个启用的启动命令。
+- `start_dir` 的相对路径按 TOML 目录解析。数组第一项是可执行文件：相对路径按 `start_dir` 解析，裸程序名从 `PATH` 查找。其余每项是一个参数，不自动经过 shell。请只使用可信的本机配置；Server 无法下发命令。子进程不继承 `MAHOUJIN_*` 变量，输出不并入 Client 日志。
+- Client 启动时先检查服务（ComfyUI `/system_stats`，HTTP Job `/health`），只在连接被拒绝时启动一次。已有服务会复用；若端口已响应但健康检查失败，不再起第二个进程。`enabled = false` 和 `--once` 不启动服务。
+- 等待就绪期间，心跳保留该资源但暂时停用调度和自动发现，不影响其他资源。通过检查后下一次心跳启用。命令无法执行或等待超过 2 分钟时会告警，恢复常规健康检查。Client 不负责崩溃重启，退出或更新时也不会主动终止服务。
 
 ### 开放独立的音频服务
 

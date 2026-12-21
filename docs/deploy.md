@@ -38,6 +38,8 @@ Invoke-RestMethod 'http://127.0.0.1:8188/system_stats'
 
 返回 JSON 里的 `comfyui_version` 即实际版本。`run_nvidia_gpu.bat` 默认只监听本机；Mahoujin 的 client 也通过本机地址转发，不需要把 8188 暴露到局域网。
 
+手动验证通过后，可以在 Client 的资源配置中[设置自动启动](../client/README.md#随-client-启动本机资源)，以后只启动 Client 即可，已运行的 ComfyUI 不会重复启动。
+
 从源码安装时用 `git clone https://github.com/Comfy-Org/ComfyUI`，再按官方 README 建虚拟环境装依赖。只有便携包无法满足的特殊环境才走这条路。
 
 网络受限时 GitHub 直连可能被重置；下载 ComfyUI 和插件可以给 curl 加本机代理，例如：

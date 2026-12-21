@@ -321,6 +321,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	// Finish the handoff only after the local HTTP server has shut down.
 	defer updater.Close()
 	var advertised []model.ClientResource
+	var pending pendingStarts
 	if len(options.Resources) == 0 {
 		logger.Info("仅上报主机监控", "client_id", options.ClientID, "server", options.ServerURL)
 	} else {
@@ -346,6 +347,9 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}()
 		logger.Info("执行服务已启动", "client_id", options.ClientID, "server", options.ServerURL, "worker_url", options.AdvertiseURL)
 		warnUnreachableAdvertise(logger, options)
+		startupCtx, stopStartup := context.WithCancel(ctx)
+		defer stopStartup()
+		pending = startResources(startupCtx, logger, options, handler)
 	}
 	logger.Debug("运行配置", "host_id", options.HostID, "listen", options.Listen, "interval", options.Interval)
 	for _, r := range advertised {
@@ -426,7 +430,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 		payload := heartbeat.Payload{
 			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
-			System: systemMetrics, GPUs: gpus, Resources: resources, Software: updater.Status(),
+			System: systemMetrics, GPUs: gpus, Resources: pending.snapshot(resources), Software: updater.Status(),
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		now := time.Now()

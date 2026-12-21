@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +62,8 @@ type Resource struct {
 	Name            string               `toml:"name"`
 	Provider        string               `toml:"provider"`
 	BaseURL         string               `toml:"base_url"`
+	StartCommand    []string             `toml:"start_command"`
+	StartDir        string               `toml:"start_dir"`
 
 	AutoPipelines *bool `toml:"auto_pipelines"`
 	Enabled       *bool `toml:"enabled"`
@@ -136,6 +141,7 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 	}
 	result := make([]resource.Resource, 0, len(f.Resources))
 	seen := make(map[string]bool, len(f.Resources))
+	startPorts := map[int]string{}
 	for index, item := range f.Resources {
 		id := strings.TrimSpace(item.ID)
 		name := strings.TrimSpace(item.Name)
@@ -188,6 +194,16 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		if item.Enabled != nil {
 			enabled = *item.Enabled
 		}
+		start, port, err := item.normalizeStart(f.dir, baseURL)
+		if err != nil {
+			return nil, fmt.Errorf("资源 %s：%w", id, err)
+		}
+		if start != nil && enabled {
+			if other := startPorts[port]; other != "" {
+				return nil, fmt.Errorf("资源 %s 和 %s 不能同时为本机端口 %d 配置 start_command", id, other, port)
+			}
+			startPorts[port] = id
+		}
 		capacity := 1
 		if item.Capacity != nil {
 			capacity = *item.Capacity
@@ -198,10 +214,51 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		result = append(result, resource.Resource{
 			TokenEnv: strings.TrimSpace(item.TokenEnv), Capacity: capacity, Kinds: item.Kinds, AllowFileUpload: item.AllowFileUpload,
 			ComfyKeyEnv: strings.TrimSpace(item.ComfyKeyEnv), ID: id, Name: name, Provider: provider, BaseURL: baseURL,
-			AutoPipelines: autoPipelines, Enabled: enabled, Definitions: definitions,
+			AutoPipelines: autoPipelines, Enabled: enabled, Definitions: definitions, Start: start,
 		})
 	}
 	return result, nil
+}
+
+func (r Resource) normalizeStart(configDir, baseURL string) (*resource.Start, int, error) {
+	if r.StartCommand == nil && r.StartDir == "" {
+		return nil, 0, nil
+	}
+	if len(r.StartCommand) == 0 || strings.TrimSpace(r.StartCommand[0]) == "" {
+		return nil, 0, fmt.Errorf("start_command 需要非空的程序名和可选的参数列表")
+	}
+	if strings.ContainsRune(r.StartDir, 0) || slices.ContainsFunc(r.StartCommand, func(s string) bool { return strings.ContainsRune(s, 0) }) {
+		return nil, 0, fmt.Errorf("start_command 和 start_dir 不能包含空字符")
+	}
+	u, _ := url.Parse(baseURL) // Already validated by normalizeURL.
+	if !strings.EqualFold(u.Hostname(), "localhost") && !net.ParseIP(u.Hostname()).IsLoopback() {
+		return nil, 0, fmt.Errorf("start_command 仅限 base_url 为本机回环地址的资源")
+	}
+	port := 80
+	if u.Scheme == "https" {
+		port = 443
+	}
+	if u.Port() != "" {
+		port, _ = strconv.Atoi(u.Port())
+		if port < 1 || port > 65535 {
+			return nil, 0, fmt.Errorf("base_url 端口无效")
+		}
+	}
+	dir := r.StartDir
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(configDir, dir)
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, 0, fmt.Errorf("start_dir 无效：%w", err)
+	}
+	// exec.Command resolves bare names via PATH, but relative paths must
+	// resolve against the program's working directory on every platform.
+	argv := slices.Clone(r.StartCommand)
+	if !filepath.IsAbs(argv[0]) && filepath.Base(argv[0]) != argv[0] {
+		argv[0] = filepath.Join(dir, argv[0])
+	}
+	return &resource.Start{Command: argv, Dir: dir}, port, nil
 }
 
 func normalizeURL(value string) (string, error) {

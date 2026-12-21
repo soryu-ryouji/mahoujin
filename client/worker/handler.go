@@ -71,6 +71,16 @@ func (w *Worker) Resources() []model.ClientResource {
 	return result
 }
 
+// Check probes a local binding with the same driver and credentials as the
+// authenticated check operation. The raw provider error is private to Client.
+func (w *Worker) Check(ctx context.Context, id string) error {
+	b := w.byID[id]
+	if b == nil || !b.public.Enabled {
+		return errors.New("资源不存在或已停用")
+	}
+	return b.driver.Driver.Check(ctx, b.local)
+}
+
 func (w *Worker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+w.token)) != 1 {
 		http.Error(out, "unauthorized", 401)

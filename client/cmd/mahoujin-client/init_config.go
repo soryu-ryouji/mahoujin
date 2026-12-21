@@ -38,6 +38,11 @@ name = "GPU PC 01 / ComfyUI"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
 
+# 可选：随 Client 启动本机资源。已运行则复用，--once 和停用的资源不启动。
+# Windows 便携版示例：改好安装路径后取消下面两行的注释。端口须与 base_url 一致。
+# start_dir = 'D:\Tools\ComfyUI'
+# start_command = ['.\python_embeded\python.exe', '-s', 'ComfyUI\main.py', '--windows-standalone-build', '--disable-auto-launch', '--listen', '127.0.0.1', '--port', '8188']
+
 # 默认自动发现 API Format 工作流。同时使用本地管线文件时启用下列两项。
 # pipeline_files = ["manual-sfx.pipeline.json"]
 # auto_pipelines = true
