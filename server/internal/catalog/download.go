@@ -16,12 +16,30 @@ import (
 
 const maxFile int64 = 256 << 30
 
+// PyPI is strictly a source of public, prebuilt wheels. Match the original
+// filename (including interpreter/platform tags), not just the suffix.
+func (s source) downloadURL() (string, error) {
+	link, err := upstream(s.URL)
+	if err != nil {
+		return "", err
+	}
+	pypi := strings.HasPrefix(link, "https://files.pythonhosted.org/packages/")
+	if strings.HasSuffix(s.Path, ".whl") {
+		if !pypi || !strings.HasSuffix(link, "/"+filepath.Base(s.Path)) || s.TokenEnv != "" {
+			return "", errors.New("wheel 必须使用同名的 PyPI HTTPS 文件链接，不接受凭据")
+		}
+	} else if pypi {
+		return "", errors.New("PyPI 仅允许 wheel 文件")
+	}
+	return link, nil
+}
+
 // Accept file URLs, not a repository web page. Only an operator editing
 // local TOML can add an upstream. A Client cannot supply a download URL.
 func upstream(raw string) (string, error) {
 	u, err := url.Parse(raw)
-	bad := errors.New("需要 GitHub Release/归档或 Hugging Face resolve/blob 的 HTTPS 文件链接")
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Fragment != "" || u.RawPath != "" {
+	bad := errors.New("需要 GitHub、Hugging Face 或 PyPI wheel 的 HTTPS 文件链接")
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != u.Hostname() || u.Fragment != "" || u.RawPath != "" {
 		return "", bad
 	}
 	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
@@ -45,6 +63,10 @@ func upstream(raw string) (string, error) {
 		if len(parts) < 4 {
 			return "", bad
 		}
+	case "files.pythonhosted.org":
+		if len(parts) < 3 || parts[0] != "packages" || !strings.HasSuffix(u.Path, ".whl") || u.RawQuery != "" {
+			return "", bad
+		}
 	case "huggingface.co":
 		if len(parts) < 5 || parts[2] != "resolve" && parts[2] != "blob" {
 			return "", bad
@@ -61,7 +83,7 @@ func redirect(req *http.Request, via []*http.Request) error {
 	u := req.URL
 	host := u.Hostname()
 	allowed := host == "github.com" || host == "codeload.github.com" || strings.HasSuffix(host, ".githubusercontent.com") || host == "huggingface.co" || strings.HasSuffix(host, ".huggingface.co") || strings.HasSuffix(host, ".hf.co")
-	if len(via) > 8 || !allowed || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+	if len(via) > 8 || via[0].URL.Hostname() == "files.pythonhosted.org" || !allowed || u.Scheme != "https" || u.User != nil || u.Port() != "" {
 		return errors.New("不允许的上游跳转")
 	}
 	if host != via[0].URL.Hostname() {
@@ -129,7 +151,7 @@ func (c *Catalog) cache(ctx context.Context, s source) (int64, error) {
 	} else if !os.IsNotExist(err) {
 		return 0, errors.New("无法访问缓存分片")
 	}
-	link, err := upstream(s.URL)
+	link, err := s.downloadURL()
 	if err != nil {
 		return 0, err
 	}

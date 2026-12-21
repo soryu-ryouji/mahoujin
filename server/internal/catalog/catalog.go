@@ -31,10 +31,11 @@ type source struct {
 	TokenEnv string `toml:"token_env"`
 }
 type pack struct {
-	Name      string   `toml:"name"`
-	Version   string   `toml:"version"`
-	Pipelines []string `toml:"pipeline_files"`
-	Files     []source `toml:"files"`
+	Name          string   `toml:"name"`
+	Version       string   `toml:"version"`
+	Pipelines     []string `toml:"pipeline_files"`
+	RequiredNodes []string `toml:"required_nodes"`
+	Files         []source `toml:"files"`
 }
 type target struct {
 	Client  string   `toml:"client_id"`
@@ -96,7 +97,7 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		}
 		// Validate the complete layout before starting any downloads. File
 		// sizes are placeholders until the content has passed SHA-256.
-		m := bundle.Manifest{Name: b.Name, Version: b.Version, Pipelines: []bundle.File{}}
+		m := bundle.Manifest{Name: b.Name, Version: b.Version, Pipelines: []bundle.File{}, RequiredNodes: b.RequiredNodes}
 		for _, p := range b.Pipelines {
 			if !filepath.IsLocal(p) {
 				return nil, fmt.Errorf("%s: 管线须在目录配置文件所在目录之下", b.Name)
@@ -126,14 +127,14 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 					return nil, fmt.Errorf("%s: 不得将内部凭据作为上游 token", b.Name)
 				}
 			}
-			if _, err := upstream(s.URL); err != nil {
+			if _, err := s.downloadURL(); err != nil {
 				return nil, fmt.Errorf("%s (%s): %w", b.Name, s.Path, err)
 			}
 			m.Files = append(m.Files, bundle.File{Path: s.Path, SHA256: s.SHA256, Size: 1})
 		}
 		c.sign(&m)
 		if !m.Valid() {
-			return nil, fmt.Errorf("资源包 %q 名称、版本、安装路径或 SHA-256 无效", b.Name)
+			return nil, fmt.Errorf("资源包 %q 名称、版本、安装路径、SHA-256 或插件声明无效（插件须指定 required_nodes）", b.Name)
 		}
 		c.templates = append(c.templates, m)
 		c.pending[b.Name] = "等待缓存"

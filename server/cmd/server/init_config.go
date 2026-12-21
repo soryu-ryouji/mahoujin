@@ -31,7 +31,7 @@ data_dir = "./data"
 # 可选：前端静态目录；留空使用程序旁的 web/。
 # web_dir = "./web"
 
-# 可选：Server 从 GitHub / Hugging Face 缓存并分发 ComfyUI 和模型。
+# 可选：Server 从 GitHub / Hugging Face / PyPI 缓存并分发 ComfyUI、插件、wheel 和模型。
 # catalog_file = "comfyui/server-catalog.toml"
 
 # GPU 和云端服务均由 mahoujin-client.toml 的 [[resources]] 声明。

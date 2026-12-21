@@ -14,13 +14,18 @@ import (
 
 // CheckDeployment never submits a prompt. Ask the running instance for its
 // actual node registry and loader options after installing missing weights.
-func CheckDeployment(ctx context.Context, baseURL string, defs []model.PipelineInput) error {
+func CheckDeployment(ctx context.Context, baseURL string, defs []model.PipelineInput, requiredNodes ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	body, err := NewClient().readRemote(ctx, model.Node{BaseURL: baseURL}, "/object_info", maxObjectInfoBytes)
 	var registry map[string]objectInfoNode
 	if err != nil || json.Unmarshal(body, &registry) != nil {
 		return errors.New("无法读取 ComfyUI 节点列表")
+	}
+	for _, name := range requiredNodes {
+		if _, ok := registry[name]; !ok {
+			return fmt.Errorf("未加载插件节点 %.64s，请在空闲时重启 ComfyUI 并检查插件依赖后重试", name)
+		}
 	}
 	for _, def := range defs {
 		var cfg struct {

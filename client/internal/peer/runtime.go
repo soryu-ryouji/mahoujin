@@ -43,45 +43,75 @@ func (m *Manager) extractRuntime(ctx context.Context, item bundle.File) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	f, err := m.open(archive)
+	tmp, err := os.MkdirTemp(filepath.Join(m.cfg.Root, m.dir), "runtime-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := m.unpack(ctx, item, tmp, 64<<30); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, marker), []byte(item.SHA256), 0600); err != nil {
+		return err
+	}
+	if err := m.checkPath(filepath.Dir(dest), false); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(m.cfg.Root, dest))
+}
+
+// Never rely on the file timestamp cache to authorize executable content.
+func (m *Manager) verifiedCode(ctx context.Context, item bundle.File) (*os.File, error) {
+	f, err := m.open(filepath.FromSlash(item.Path))
+	if err != nil {
+		return nil, err
+	}
+	digest, err := hash(ctx, f)
+	if err != nil || digest != item.SHA256 {
+		f.Close()
+		return nil, problem("代码或依赖文件校验失败：" + item.Path)
+	}
+	return f, nil
+}
+
+func checkedEntries(f *os.File, item bundle.File, limit int64) ([]entry, int64, error) {
+	entries, err := archiveEntries(f, item)
+	if err != nil {
+		return nil, 0, problem("无法读取压缩包：" + item.Path)
+	}
+	if len(entries) == 0 || len(entries) > 300000 {
+		return nil, 0, problem("压缩包文件数量超出限制")
+	}
+	var total int64
+	for _, e := range entries {
+		if !validEntry(e.name) || !(e.mode.IsRegular() || e.mode.IsDir()) || e.size < 0 || e.size > limit-total {
+			return nil, 0, problem("压缩包含不安全的路径、链接或超大文件")
+		}
+		total += e.size
+	}
+	return entries, total, nil
+}
+
+func (m *Manager) unpack(ctx context.Context, item bundle.File, tmp string, limit int64) error {
+	f, err := m.verifiedCode(ctx, item)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	// Never rely on a timestamp-only cache to authorize executable content.
-	digest, err := hash(ctx, f)
+	entries, total, err := checkedEntries(f, item, limit)
 	if err != nil {
 		return err
-	}
-	if digest != item.SHA256 {
-		return problem("运行时压缩包校验失败")
-	}
-	entries, err := archiveEntries(f, item)
-	if err != nil {
-		return problem("无法读取运行时压缩包，请检查 7z 或 ZIP 格式")
-	}
-	if len(entries) == 0 || len(entries) > 300000 {
-		return problem("运行时文件数量超出限制")
-	}
-	var total int64
-	for _, e := range entries {
-		if !validEntry(e.name) || !(e.mode.IsRegular() || e.mode.IsDir()) || e.size < 0 || e.size > 64<<30-total {
-			return problem("运行时压缩包含不安全的路径、链接或超大文件")
-		}
-		total += e.size
 	}
 	free, err := freeBytes(m.cfg.Root)
 	if err != nil {
 		return err
 	}
 	if uint64(total) > free {
-		return problem("解压运行时的磁盘空间不足")
+		return problem("解压磁盘空间不足")
 	}
-	tmp, err := os.MkdirTemp(filepath.Join(m.cfg.Root, m.dir), "runtime-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -100,16 +130,7 @@ func (m *Manager) extractRuntime(ctx context.Context, item bundle.File) error {
 			return err
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(tmp, marker), []byte(item.SHA256), 0600); err != nil {
-		return err
-	}
-	if err := m.checkPath(filepath.Dir(dest), false); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(m.cfg.Root, dest))
+	return ctx.Err()
 }
 
 type entry struct {
@@ -176,7 +197,7 @@ func (e entry) extract(ctx context.Context, path string) error {
 	if err == nil {
 		var extra [1]byte
 		if n, end := in.Read(extra[:]); n != 0 || end != io.EOF {
-			err = errors.New("运行时文件校验失败")
+			err = errors.New("解压文件校验失败")
 		}
 	}
 	return errors.Join(err, out.Close())

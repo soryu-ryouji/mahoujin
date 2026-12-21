@@ -52,12 +52,12 @@ curl.exe -L --fail -C - -o ComfyUI_windows_portable_nvidia.7z `
 
 ### 2.2 自定义节点
 
-只装 workflow 实际用到的节点。下面三个是当前美术管线用到的：
+使用[中心资源目录自动安装](server-catalog.md#3-自动安装自定义节点和-python-依赖)时，Qwen 可随 `comfyui-gguf` 包安装插件和离线 wheel，不需要手工执行下面的命令。正式样例不依赖 Manager 或 Inspyrenet-Rembg。手工安装时只装 workflow 实际用到的节点：
 
 | 节点 | 用途 | 仓库 | 目标目录 |
 |---|---|---|---|
 | ComfyUI-Manager | 在页面里安装/更新节点和模型 | <https://github.com/Comfy-Org/ComfyUI-Manager> | `custom_nodes\ComfyUI-Manager` |
-| ComfyUI-GGUF | 加载 `.gguf` 扩散模型（Qwen-Image 2.1 量化版必需） | <https://github.com/leejet/ComfyUI-GGUF> | `custom_nodes\ComfyUI-GGUF` |
+| ComfyUI-GGUF | 加载 `.gguf` 扩散模型（Qwen-Image 2.1 量化版必需） | <https://github.com/city96/ComfyUI-GGUF> | `custom_nodes\ComfyUI-GGUF` |
 | ComfyUI-Inspyrenet-Rembg | 抠图 / 透明底兜底 | <https://github.com/john-mnz/ComfyUI-Inspyrenet-Rembg> | `custom_nodes\comfyui-inspyrenet-rembg` |
 
 安装示例（以 portable 的 `D:\Tools\ComfyUI` 为例）：
@@ -66,7 +66,7 @@ curl.exe -L --fail -C - -o ComfyUI_windows_portable_nvidia.7z `
 $comfy = 'D:\Tools\ComfyUI\ComfyUI'
 Set-Location "$comfy\custom_nodes"
 git clone https://github.com/Comfy-Org/ComfyUI-Manager.git
-git clone https://github.com/leejet/ComfyUI-GGUF.git
+git clone https://github.com/city96/ComfyUI-GGUF.git
 git clone https://github.com/john-mnz/ComfyUI-Inspyrenet-Rembg.git comfyui-inspyrenet-rembg
 
 & 'D:\Tools\ComfyUI\python_embeded\python.exe' -m pip install gguf `

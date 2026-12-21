@@ -21,7 +21,7 @@ import (
 // when the provider is ready or the startup grace period has elapsed.
 type pendingStarts map[string]<-chan struct{}
 
-func startResources(ctx context.Context, logger *slog.Logger, options clientConfig, w *worker.Worker) pendingStarts {
+func startResources(ctx context.Context, logger *slog.Logger, options clientConfig, w *worker.Worker, waitForDeployment bool) pendingStarts {
 	if options.Once {
 		return nil
 	}
@@ -34,6 +34,10 @@ func startResources(ctx context.Context, logger *slog.Logger, options clientConf
 	pending := pendingStarts{}
 	for _, r := range options.Resources {
 		if !r.Enabled || r.Start == nil {
+			continue
+		}
+		if r.Sync != nil && waitForDeployment {
+			logger.Info("等待首次部署后再启动 ComfyUI", "resource_id", r.ID)
 			continue
 		}
 		if r.Sync != nil && r.Sync.RuntimeSHA256 != "" {
@@ -73,7 +77,13 @@ func (p pendingStarts) snapshot(resources []model.ClientResource) []model.Client
 }
 
 func startResource(ctx context.Context, log *slog.Logger, r resource.Resource, w *worker.Worker, keyEnv string) {
-	probe, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	grace := 2 * time.Minute
+	if r.Sync != nil && len(r.Sync.PluginPins) > 0 {
+		// A fresh portable install can take nearly two minutes just to
+		// import PyTorch and register the custom nodes on Windows.
+		grace = 5 * time.Minute
+	}
+	probe, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
 	err := w.Check(probe, r.ID)
 	if probe.Err() != nil {

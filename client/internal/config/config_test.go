@@ -121,6 +121,17 @@ func TestServerBootstrapExample(t *testing.T) {
 	if s == nil || !s.AcceptServer || s.ShareCache || len(s.AcceptFrom) != 0 || rs[0].Start == nil || rs[0].AutoPipelines {
 		t.Fatal("not a standalone first install")
 	}
+	if len(s.PluginPins) != 3 || !filepath.IsAbs(s.PluginPython) || filepath.Base(s.PluginPython) != "python.exe" {
+		t.Fatal("missing portable plugin configuration")
+	}
+	python := f.Resources[0].Sync.PluginPython
+	for _, bad := range []string{"", "shell.exe", "python -m pip"} {
+		f.Resources[0].Sync.PluginPython = bad
+		if _, err = f.NormalizeResources(); err == nil {
+			t.Errorf("unsafe Python path %q", bad)
+		}
+	}
+	f.Resources[0].Sync.PluginPython = python
 	f.Resources[0].Sync.RuntimeSHA256 = "not-a-digest"
 	if _, err = f.NormalizeResources(); err == nil {
 		t.Fatal("invalid runtime pin accepted")

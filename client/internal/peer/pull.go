@@ -291,6 +291,10 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 		}
 		seen[d.Name] = true
 	}
+	plugins, err := m.planPlugins(files)
+	if err != nil {
+		return nil, err
+	}
 	var missing []bundle.File
 	var needed int64
 	staged := map[string]bool{}
@@ -347,6 +351,12 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	}
 	m.saveIndex()
 	t.progress("verifying", 0, 0)
+	// Extract the interpreter first, then install all approved wheels and
+	// custom nodes before the first ComfyUI process can scan custom_nodes.
+	defs := installedDefinitions(candidate)
+	nodes := requiredNodes(candidate)
+	// A model-only transfer still works without an installed interpreter.
+	start := len(m.cfg.PluginPins) > 0 && (len(defs) > 0 || len(nodes) > 0)
 	for _, f := range files {
 		if !bundle.RuntimePath(f.Path) {
 			continue
@@ -354,17 +364,20 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 		if err := m.extractRuntime(ctx, f); err != nil {
 			return nil, err
 		}
-		if m.startRuntime != nil && r.Start != nil {
-			if err := m.startRuntime(ctx); err != nil {
-				return nil, problem("运行时已安装，请检查本机启动配置和 ComfyUI 日志")
-			}
+		start = true
+	}
+	if err := m.installPlugins(ctx, plugins); err != nil {
+		return nil, err
+	}
+	if start && m.startRuntime != nil && r.Start != nil {
+		if err := m.startRuntime(ctx); err != nil {
+			return nil, problem("运行时或插件已安装，请检查本机启动配置和 ComfyUI 日志")
 		}
 	}
-	defs := installedDefinitions(candidate)
-	if len(defs) == 0 {
+	if len(defs) == 0 && len(nodes) == 0 {
 		return candidate, nil
 	}
-	if err := comfyui.CheckDeployment(ctx, r.BaseURL, defs); err != nil {
+	if err := comfyui.CheckDeployment(ctx, r.BaseURL, defs, nodes...); err != nil {
 		return nil, problem(err.Error())
 	}
 	return candidate, nil

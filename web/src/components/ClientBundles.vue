@@ -8,8 +8,14 @@ import { errorMessage, formatBytes } from '../utils/format'
 const props = defineProps<{ client: ClientInfo; peers: ClientInfo[]; catalog?: ServerCatalog }>()
 const emit = defineEmits<{ refresh: [] }>()
 const source = ref(props.client.sync?.acceptServer ? '@server' : '')
-function authorized(m: ResourceBundle) {
-  return !m.files?.some(f => f.path.startsWith('runtimes/') && f.sha256 !== props.client.sync?.runtimeSha256)
+function blockedBy(m: ResourceBundle) {
+  const sync = props.client.sync
+  if (m.files?.some(f => f.path.startsWith('runtimes/') && f.sha256 !== sync?.runtimeSha256)) return 'runtime_sha256'
+  const plugins = m.files?.filter(f => f.path.startsWith('plugins/')) ?? []
+  const dirs = new Set(plugins.map(f => f.path.split('/')[1]))
+  const pins = Object.keys(sync?.pluginPins ?? {}).filter(path => dirs.has(path.split('/')[1]))
+  if (pins.length !== plugins.length || plugins.some(f => sync?.pluginPins?.[f.path] !== f.sha256)) return 'plugin_pins'
+  return ''
 }
 const selected = ref<string[]>([])
 const busy = ref(false)
@@ -28,7 +34,7 @@ const offers = computed(() => {
   const all = sources.value.flatMap(p => p.sync?.offers ?? [])
   return [...new Map(all.map(m => [m.id, m])).values()]
 })
-const picked = computed(() => offers.value.filter(m => authorized(m) && selected.value.includes(m.id)))
+const picked = computed(() => offers.value.filter(m => !blockedBy(m) && selected.value.includes(m.id)))
 const total = computed(() => {
   const files = new Map(picked.value.flatMap(m => (m.files ?? []).map(f => [f.path, f.size] as const)))
   return [...files.values()].reduce((sum, size) => sum + size, 0)
@@ -79,9 +85,10 @@ async function submit(cancelId?: string) {
         <p v-if="source === '@server' && !offers.length">等待 Server 配置并缓存资源包。</p>
         <p v-if="source === '*'">按信任顺序选择能提供全部所选版本的在线源。</p>
         <label v-for="m in offers" :key="m.id">
-          <input v-model="selected" type="checkbox" :value="m.id" :disabled="busy || !authorized(m)" />
+          <input v-model="selected" type="checkbox" :value="m.id" :disabled="busy || !!blockedBy(m)" />
           <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }} {{ client.sync.installed?.includes(m.id) ? '（已安装）' : '' }}
-            <small v-if="!authorized(m)">请在本机核对并配置 runtime_sha256</small>
+            <small v-if="m.requiredNodes?.length">验证节点：{{ m.requiredNodes.join('、') }}</small>
+            <small v-if="blockedBy(m)">请在本机核对并配置 {{ blockedBy(m) }}</small>
             <small v-else>{{ m.pipelines.map(p => p.path).join('、') || m.files?.map(f => f.path).join('、') }}</small>
           </span>
         </label>

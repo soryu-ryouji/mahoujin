@@ -376,7 +376,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		warnUnreachableAdvertise(logger, options)
 		startupCtx, stopStartup := context.WithCancel(ctx)
 		defer stopStartup()
-		pending = startResources(startupCtx, logger, options, handler)
+		pending = startResources(startupCtx, logger, options, handler, syncer.WaitForDeployment())
 		for _, r := range options.Resources {
 			if r.Sync == nil || !r.Sync.AcceptServer || !r.Enabled {
 				continue

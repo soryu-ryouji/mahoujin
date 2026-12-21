@@ -5,7 +5,7 @@ key_env = 'MAHOUJIN_SYNC_KEY'
 # 首次上线自动部署。后续改版、失败或取消后由管理员在 Web 重新选择。
 # [[targets]]
 # client_id = 'gpu-b'
-# bundles = ['comfyui-nvidia', 'stable-audio']
+# bundles = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 
 # Windows / NVIDIA。解压到 <sync.root>/runtimes/comfyui-0.37.0/，保留压缩包原有层级。
 [[bundles]]
@@ -15,6 +15,25 @@ version = '0.37.0'
 url = 'https://github.com/Comfy-Org/ComfyUI/releases/download/v0.37.0/ComfyUI_windows_portable_nvidia.7z'
 path = 'runtimes/comfyui-0.37.0.7z'
 sha256 = '7805f634fab51f63a238aaf0cfe2a9833bb7c86ddfc8400a60919f44460d7d65'
+
+# 与运行时、Qwen 同批下发。在已有同名插件的机器上跳过此包。
+# 便携版已含 sentencepiece、numpy、pyyaml、requests、tqdm；只补齐额外 wheel。
+[[bundles]]
+name = 'comfyui-gguf'
+version = '373048b8'
+required_nodes = ['UnetLoaderGGUF']
+[[bundles.files]]
+url = 'https://github.com/city96/ComfyUI-GGUF/archive/373048b8403a7820620065210a691263d4da0a61.zip'
+path = 'plugins/ComfyUI-GGUF/plugin.zip'
+sha256 = '692c367072b6c1ec87ac9f3410c8e2563dfb8c0bb7f4abead09a8d6515c67169'
+[[bundles.files]]
+url = 'https://files.pythonhosted.org/packages/b3/bb/d71d6da82763528c2c2ed6b59a9d6142c6595545a4c448e2085d155e88c2/gguf-0.19.0-py3-none-any.whl'
+path = 'plugins/ComfyUI-GGUF/gguf-0.19.0-py3-none-any.whl'
+sha256 = '70bcd10edfe697fb2dad6e40af2234b9d8ece9a41a99761405121ebda1c3c1cd'
+[[bundles.files]]
+url = 'https://files.pythonhosted.org/packages/57/bf/2086963c69bdac3d7cff1cc7ff79b8ce5ea0bec6797a017e1be338a46248/protobuf-6.33.5-py3-none-any.whl'
+path = 'plugins/ComfyUI-GGUF/protobuf-6.33.5-py3-none-any.whl'
+sha256 = '69915a973dd0f60f31a08b8318b73eab2bd6a392c79184b3612226b0a3f8ec02'
 
 [[bundles]]
 name = 'stable-audio'
@@ -56,7 +75,7 @@ url = 'https://huggingface.co/Comfy-Org/BiRefNet/resolve/884af709e9b795d89dafbf9
 path = 'models/background_removal/birefnet.safetensors'
 sha256 = '9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154'
 
-# 另需在目标机器安装 ComfyUI-GGUF 和它的 Python 依赖。
+# 需要 UnetLoaderGGUF。首次装机请同时选择上面的 comfyui-gguf。
 [[bundles]]
 name = 'qwen-image-2.1'
 version = '1.0.0'

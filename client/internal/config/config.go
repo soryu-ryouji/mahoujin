@@ -30,6 +30,7 @@ const (
 	maxConfigFileBytes = 1 << 20
 )
 
+var pythonName = regexp.MustCompile(`(?i)^python(3(\.[0-9]+)?)?(\.exe)?$`)
 var providerPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
@@ -209,6 +210,26 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			}
 			if s.RuntimeSHA256 != "" && (!s.AcceptServer || !bundle.Digest.MatchString(s.RuntimeSHA256)) || s.ShareCache && !s.AcceptServer {
 				return nil, fmt.Errorf("资源 %s：运行时需固定 SHA-256，运行时与缓存共享均须启用 accept_server", id)
+			}
+			if !s.PluginPins.Valid() || (len(s.PluginPins) > 0 && !s.AcceptServer) {
+				return nil, fmt.Errorf("资源 %s：插件需要 accept_server 和完整的 plugin_pins 文件名及 SHA-256", id)
+			}
+			if s.PluginPython != "" {
+				if !filepath.IsAbs(s.PluginPython) {
+					s.PluginPython = filepath.Join(f.dir, s.PluginPython)
+				}
+				s.PluginPython, err = filepath.Abs(s.PluginPython)
+				if err != nil {
+					return nil, err
+				}
+				if !pythonName.MatchString(filepath.Base(s.PluginPython)) {
+					return nil, fmt.Errorf("资源 %s：plugin_python 必须指向本机 Python 解释器", id)
+				}
+			}
+			for path := range s.PluginPins {
+				if strings.HasSuffix(path, ".whl") && s.PluginPython == "" {
+					return nil, fmt.Errorf("资源 %s：离线安装 wheel 需要 plugin_python", id)
+				}
 			}
 			if !filepath.IsAbs(s.Root) {
 				s.Root = filepath.Join(f.dir, s.Root)

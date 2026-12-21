@@ -1,6 +1,6 @@
 # 在多台 Client 复用 ComfyUI 管线
 
-优先使用 [Server 资源目录](../../../docs/server-catalog.md)：将 [server-catalog.toml](server-catalog.toml) 和 `pipelines/` 放到中心，在 Client 参考 [server-target.toml](server-target.toml) 配置首次装机。链接固定到 GitHub Release 和 Hugging Face 提交，未包含模型本体、凭据或任务素材。 `resource.example.toml` 用于手动部署。需要在多台 Client 之间直传时，按[局域网部署指南](../../../docs/lan-deployment.md)配置 [lan-source.toml](lan-source.toml) 和接收端。`models.sha256` 仅供人工核对；直传索引以源机实际文件为准。
+优先使用 [Server 资源目录](../../../docs/server-catalog.md)：将 [server-catalog.toml](server-catalog.toml) 和 `pipelines/` 放到中心，在 Client 参考 [server-target.toml](server-target.toml) 配置首次装机。链接固定到 GitHub Release / 提交、Hugging Face 提交和 PyPI wheel，未包含模型本体、凭据或任务素材。 `resource.example.toml` 用于手动部署。需要在多台 Client 之间直传时，按[局域网部署指南](../../../docs/lan-deployment.md)配置 [lan-source.toml](lan-source.toml) 和接收端。`models.sha256` 仅供人工核对；直传索引以源机实际文件为准。
 
 | 管线 | 权重 | 主要产物 |
 |---|---|---|
@@ -9,7 +9,11 @@
 | `comfyui-trellis2-image-to-3d` | 与游戏版共用全部权重，不必重复复制 | GLB，目标 70 万面 |
 | `comfyui-stable-audio-sfx` | Stable Audio Open 1.0，2 个文件，约 5.35 GiB | MP3 音效 |
 
-## 部署
+## 首次自动安装
+
+新机器运行 Qwen 时，同批选择 `comfyui-nvidia`、`comfyui-gguf`、`qwen-image-2.1`。确认目标本机已核对并授权 `runtime_sha256`、`plugin_python` 和 `plugin_pins`。Client 会在首次启动前安装 ComfyUI-GGUF 和两个离线 wheel，再检查 `UnetLoaderGGUF`。已有可用插件时跳过 `comfyui-gguf`；其他两组管线也不需要该包。详见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
+
+## 手工部署
 
 1. 参考[组件部署](../../../docs/deploy.md)准备环境。样例使用 ComfyUI 0.37.0，Qwen 还需要 ComfyUI-GGUF 的 `UnetLoaderGGUF`。在授权允许的前提下，从可信来源准备所选管线的权重。清单按管线分组，路径相对于 `ComfyUI/models/`。
 2. 校验模型文件，确认 ComfyUI 的 `/object_info` 中有工作流所需的节点及模型选项。不要只凭同名文件判断版本，也不要直接覆盖已有的不同版本。

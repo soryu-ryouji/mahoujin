@@ -63,12 +63,13 @@ type File struct {
 }
 
 type Manifest struct {
-	Revision  string `json:"id"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	Pipelines []File `json:"pipelines"`
-	Files     []File `json:"files"`
-	Signature string `json:"signature"`
+	Revision      string   `json:"id"`
+	Name          string   `json:"name"`
+	Version       string   `json:"version"`
+	Pipelines     []File   `json:"pipelines"`
+	Files         []File   `json:"files"`
+	Signature     string   `json:"signature"`
+	RequiredNodes []string `json:"requiredNodes,omitempty"`
 }
 
 func (m Manifest) ID() string {
@@ -113,10 +114,19 @@ func (m Manifest) Valid() bool {
 	}
 	for _, f := range m.Files {
 		k := strings.ToLower(f.Path)
-		if (!ValidPath(f.Path) && !RuntimePath(f.Path)) || seen[k] || !Digest.MatchString(f.SHA256) || f.Size < 1 || f.Size > 256<<30 {
+		if (!ValidPath(f.Path) && !RuntimePath(f.Path) && PluginName(f.Path) == "") || seen[k] || !Digest.MatchString(f.SHA256) || f.Size < 1 || f.Size > 256<<30 {
 			return false
 		}
 		seen[k] = true
+	}
+	plugins := m.Plugins()
+	if !plugins.Valid() || len(m.RequiredNodes) > 64 || (len(plugins) > 0 && len(m.RequiredNodes) == 0) {
+		return false
+	}
+	for i, n := range m.RequiredNodes {
+		if len(n) > 128 || strings.TrimSpace(n) == "" || strings.ContainsAny(n, "\r\n\x00") || slices.Contains(m.RequiredNodes[:i], n) {
+			return false
+		}
 	}
 	return true
 }
@@ -153,6 +163,7 @@ type Inventory struct {
 	AcceptServer  bool       `json:"acceptServer,omitempty"`
 	ShareCache    bool       `json:"shareCache,omitempty"`
 	RuntimeSHA256 string     `json:"runtimeSha256,omitempty"`
+	PluginPins    PluginPins `json:"pluginPins,omitempty"`
 	Offers        []Manifest `json:"offers,omitempty"`
 	Installed     []string   `json:"installed,omitempty"`
 	Index         string     `json:"index,omitempty"`
@@ -160,6 +171,9 @@ type Inventory struct {
 }
 
 func (v Inventory) Valid() bool {
+	if !v.PluginPins.Valid() || (len(v.PluginPins) > 0 && !v.AcceptServer) {
+		return false
+	}
 	if v.RuntimeSHA256 != "" && (!v.AcceptServer || !Digest.MatchString(v.RuntimeSHA256)) || v.ShareCache && !v.AcceptServer {
 		return false
 	}
@@ -178,7 +192,7 @@ func (v Inventory) Valid() bool {
 	}
 	seen := map[string]bool{}
 	for _, m := range v.Offers {
-		if !m.Valid() || seen[m.Name] || len(m.Pipelines) == 0 || slices.ContainsFunc(m.Files, func(f File) bool { return RuntimePath(f.Path) }) {
+		if !m.Valid() || seen[m.Name] || len(m.Pipelines) == 0 || len(m.RequiredNodes) > 0 || slices.ContainsFunc(m.Files, func(f File) bool { return !ValidPath(f.Path) }) {
 			return false
 		}
 		seen[m.Name] = true

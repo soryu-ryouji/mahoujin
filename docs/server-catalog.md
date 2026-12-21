@@ -1,6 +1,6 @@
-# 从 GitHub、Hugging Face 首次部署 ComfyUI
+# 从 GitHub、Hugging Face 和 PyPI 首次部署 ComfyUI
 
-**Server 是资源来源，其他 Client 只是可选的下载加速节点。** 只有 Server 需要能访问上游。没有任何在线源 Client 时，也能给一台空机器部署运行时、权重、共享素材和正式管线。管线只有在目标 Client 验证并发布后才进入调度目录。
+**Server 是资源来源，其他 Client 只是可选的下载加速节点。** 只有 Server 需要能访问上游。没有任何在线源 Client 时，也能给一台空机器部署运行时、插件及其 Python 依赖、权重、共享素材和正式管线。管线只有在目标 Client 验证并发布后才进入调度目录。
 
 ## 1. Server 配置
 
@@ -10,7 +10,7 @@
 catalog_file = 'comfyui/server-catalog.toml'
 ```
 
-**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例包括 Windows NVIDIA 便携包、三个模型包、四条管线；Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例包括 Windows NVIDIA 便携包、ComfyUI-GGUF 插件包、三个模型包、四条管线；Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
 
 [完整清单](../client/examples/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，不需要 `pipelines/`：
 
@@ -31,9 +31,9 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 # token_env = 'HF_TOKEN'
 ```
 
-- `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
+- `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。Python wheel 只接受 PyPI 的 `https://files.pythonhosted.org/packages/.../<原文件名>.whl` 直链，不接受 `token_env`、查询参数或重定向。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
 - `sha256` 必填，64 位小写十六进制。GitHub Release API 可查看 `assets[].digest`；HF LFS 文件可查 `https://huggingface.co/api/models/<组织>/<仓库>?blobs=true` 中的 `siblings[].lfs.sha256`。普通 Git `blobId` 不是文件 SHA-256。也可用 `Get-FileHash -Algorithm SHA256` 核对可信本地副本。
-- `path` 使用 `/`，相对**目标 Client 的 `sync.root`**，不是 Server 路径。支持[允许的模型和输入目录](lan-deployment.md#2-源-client)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
+- `path` 使用 `/`，相对**目标 Client 的 `sync.root`**，不是 Server 路径。支持[允许的模型和输入目录](lan-deployment.md#2-源-client)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
 - `pipeline_files` 可选，放在对应 `[[bundles]]` 下、首个 `[[bundles.files]]` 之前。明确列出相对于**资源目录 TOML** 的 ComfyUI 管线 JSON。Server 校验、规范化后分发，不扫描任意工作流目录。纯运行时或纯模型包不发布管线。
 - 上游鉴权只在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
 - `[[targets]]` 可省略。指定后，仅在目标首次上线、无已安装包且没有历史部署计划时，在所选包全部就绪后自动创建一次部署。若要用完整样例自动装机，取消其 `[[targets]]` 三行的注释，修改 `client_id` 和 `bundles`，例如 `['comfyui-nvidia', 'stable-audio']`。失败、取消和版本升级需要在 Web 明确重试，不会反复强制安装。
@@ -51,11 +51,13 @@ comfy-data/                              # sync.root，不存在时创建
     python_embeded/python.exe
     ComfyUI/main.py
   models/                                # 模型跨运行时版本共用
-  custom_nodes/  input/  output/  user/
+  plugins/ComfyUI-GGUF/                   # 仅保留授权的 plugin.zip 和 wheel
+  custom_nodes/ComfyUI-GGUF/             # 安装结果，依赖在其 .mahoujin-deps/ 下
+  input/  output/  user/
   .mahoujin/                             # 本机状态、索引和分片
 ```
 
-`runtime_sha256` 是本机对**可执行代码**的额外授权，需独立核对 GitHub 发布摘要。未设置时不能安装运行时。Client 在隔离目录解压，拒绝越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，再将目录放到去掉压缩后缀的位置。保留上游目录结构，不覆盖已有安装。解压后仅按本机 `start_dir` / `start_command` 启动，Server 不能指定命令。样例使用 `--base-directory` 将数据放回 `sync.root`。不同便携包的顶层目录、Python 和 GPU 要求可能不同，换包需核对启动路径。**不会执行远端安装脚本或自动 pip 安装插件**。例如 Qwen GGUF 需要在目标的 `custom_nodes/` 准备 ComfyUI-GGUF 并给便携 Python 安装其依赖。
+`runtime_sha256` 是本机对**可执行代码**的额外授权，需独立核对 GitHub 发布摘要。未设置时不能安装运行时。Client 在隔离目录解压，拒绝越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，再将目录放到去掉压缩后缀的位置。保留上游目录结构，不覆盖已有安装。解压后仅按本机 `start_dir` / `start_command` 启动，Server 不能指定命令。样例使用 `--base-directory` 将数据放回 `sync.root`。不同便携包的顶层目录、Python 和 GPU 要求可能不同，换包需核对启动路径。插件和 wheel 需要另一份独立的本地授权，不能通过授权运行时一并放行。
 
 **已有 ComfyUI**：不选运行时包，在现有回环资源上关闭自动发现，在资源末尾加：
 
@@ -68,7 +70,28 @@ accept_server = true
 
 不要重复声明同名管线。目标可以使用 `pipeline_files = []` 和 `auto_pipelines = false`。每个 Client 只允许一个启用同步的回环 ComfyUI 资源，不能配置付费 API 密钥。服务可沿用本机启动设置。接收纯文件无需运行 ComfyUI；接收管线需要 `/object_info` 检查通过。
 
-## 3. 操作与排查
+## 3. 自动安装自定义节点和 Python 依赖
+
+**首次安装 Qwen**：使用样例中已配对的 `server-catalog.toml` 和 `server-target.toml`。在 Server 清单里取消 `[[targets]]` 的注释并替换 `client_id`，或在 Web 中同时勾选这三个包：
+
+```toml
+[[targets]]
+client_id = 'gpu-b'
+bundles = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
+```
+
+- `comfyui-gguf` 固定 `city96/ComfyUI-GGUF` 的提交 `373048b8`，补齐 `gguf==0.19.0`、`protobuf==6.33.5`。样例便携环境已提供 `sentencepiece`、NumPy、PyYAML、requests 和 tqdm。已有可用 `UnetLoaderGGUF` 时只选模型和管线，不重复装插件。TRELLIS.2 和 Stable Audio 样例不需要此插件。
+- 在目标本机**独立核对** ZIP 和每个 wheel 的来源及 SHA-256，再保留示例中的 `plugin_python` 和 `[resources.sync.plugin_pins]`。前者是实际运行 ComfyUI 的 Python 解释器路径（相对 Client TOML，须有 pip），不是命令；后者是带引号的完整相对路径到摘要的映射。未授权、缺少或多出一个 wheel、文件改名或摘要不同，都会拒绝部署。只授权指定插件；无需插件时去掉整段。独立 Client 来源不能发布或安装插件。
+- 首次部署先展开运行时，再离线安装插件，最后按 `start_command` 启动。已有解释器、尚未安装资源包且没有本地管线的机器配置插件授权后，也会等首次部署再启动。**把需要的插件和运行时放在同一批**。不会强杀已经运行的 ComfyUI；若它没加载新节点，请在空闲时重启 ComfyUI 并在 Web 重试，下载和安装结果可复用。没有配置自动启动时需自行启动服务。
+- Client 从 `/object_info` 检查 `required_nodes` 和管线用到的节点及模型选项。检查失败不发布新管线。安装和激活是不同步骤：失败、取消或回退管线不会自动删除已落盘的插件。替换版本前先停服并备份，不要直接覆盖已有 `custom_nodes/<插件名>` 或 `plugins/<插件名>`。旧清单仍在使用时需保留对应授权。
+
+### 添加其他插件
+
+1. 参考示例的 `[[bundles]]`，声明 `name`、`version`、`required_nodes = ['节点的 class_type']`。同一包中用 `[[bundles.files]]` 列出 `plugins/<插件名>/plugin.zip` 和每个 `plugins/<插件名>/<原文件名>.whl`。每个文件均需 `url` 和 `sha256`。GitHub 源码 ZIP 允许一层仓库顶层目录，插件根必须有 `__init__.py`。不接受链接、越界路径、自带 `prestartup_script.py` 或 `.mahoujin-*` 安装保留项。插件 ZIP 最多展开 1 GiB，每个插件的 wheel 合计最多展开 4 GiB。
+2. 以目标平台、Python 版本和运行时已有包为基准，在隔离环境确认缺少的直接及间接依赖。可从 `https://pypi.org/pypi/<包名>/<版本>/json` 的 `urls[]` 核对 `filename`、`url`、`digests.sha256`。**不会自动解析远端 requirements、运行 install.py、从源码构建或联网补依赖**。没有兼容 wheel、需要额外启动脚本或自定义安装器的插件，请先手工准备环境。
+3. 在目标本机为该插件添加完整授权。Client 复核文件后用本机 Python 调用隔离模式的 pip，固定 `--no-index --no-deps --only-binary=:all: --require-hashes --target`，锁文件由 Client 生成。安装在暂存目录完成后再移入 `custom_nodes/`，不写入便携版 `site-packages`，不覆盖手工安装。固定的本地启动钩子将 `.mahoujin-deps` 追加到搜索路径，优先使用运行时已有包，不处理 `.pth`。**这是磁盘隔离，不是进程沙箱**：插件会在 ComfyUI 进程内运行，多插件的同名依赖可能冲突。只授权审查过的代码。
+
+## 4. 操作与排查
 
 - Web「客户端」显示中心缓存状态。选择目标卡片的「Server 目录」，勾选已就绪资源包部署。Server 在 `<data_dir>/catalog/sha256/` 下缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
 - 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[resources.sync]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。直接选 Client 来源仍支持[旧直传方式](lan-deployment.md)，与 Server 目录分发不同。

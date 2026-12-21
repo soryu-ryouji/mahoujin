@@ -123,6 +123,9 @@ func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.
 	paths := map[string]bundle.File{}
 	for _, m := range selected {
 		d.Names = append(d.Names, m.Name+"@"+m.Version)
+		if (req.Source != bundle.Server && len(m.Plugins()) != 0) || !inv.PluginPins.Allows(m) {
+			return d, invalid("目标未授权资源包 %s 的插件或 Python 依赖，请核对 plugin_pins", m.Name)
+		}
 		for _, p := range m.Pipelines {
 			if slices.Contains(d.Pipelines, p.Path) || len(d.Pipelines) >= maxPipelinesPerResource {
 				return d, invalid("所选管线重复或超出单资源上限：%s", p.Path)

@@ -53,6 +53,7 @@ base_url = "http://127.0.0.1:8188"
 
 # 可选：局域网接收端，取消注释前需在本资源设置 auto_pipelines = false。
 # 同步密钥与 token 分开配置，accept_from 使用源 Client 的 client_id。
+# 运行时与插件需额外的本机授权；plugin_python 和 plugin_pins 见 examples/comfyui/server-target.toml。
 # [resources.sync]
 # root = 'D:\Tools\ComfyUI\ComfyUI'
 # key_env = 'MAHOUJIN_SYNC_KEY'

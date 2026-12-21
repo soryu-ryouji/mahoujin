@@ -59,14 +59,19 @@ func TestColdStartResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := clientConfig{Resources: resources, Once: true}
-	if p := startResources(t.Context(), slog.Default(), options, w); len(p) != 0 {
+	if p := startResources(t.Context(), slog.Default(), options, w, false); len(p) != 0 {
 		t.Fatal("--once started resources")
 	}
 	options.Once = false
+	resources[0].Sync = &resource.Sync{AcceptServer: true}
+	if p := startResources(t.Context(), slog.Default(), options, w, true); len(p) != 0 {
+		t.Fatal("launched before first plugin installation")
+	}
+	resources[0].Sync = nil
 	var logs bytes.Buffer
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	pending := startResources(ctx, slog.New(slog.NewTextHandler(&logs, nil)), options, w)
+	pending := startResources(ctx, slog.New(slog.NewTextHandler(&logs, nil)), options, w, false)
 	if len(pending) != 1 || pending["local"] == nil {
 		t.Fatal("expected only the enabled local resource to start")
 	}

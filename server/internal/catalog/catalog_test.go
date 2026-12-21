@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"mahoujin/contracts/bundle"
 )
 
@@ -27,9 +28,34 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.cfg.Bundles) != 4 || len(c.pipelines) != 4 {
+	if len(c.cfg.Bundles) != 5 || len(c.pipelines) != 4 {
 		t.Fatal("missing example packs")
 	}
+	var target struct {
+		Resources []struct {
+			Sync struct {
+				Pins bundle.PluginPins `toml:"plugin_pins"`
+			}
+		}
+	}
+	if _, err := toml.DecodeFile("../../../client/examples/comfyui/server-target.toml", &target); err != nil {
+		t.Fatal(err)
+	}
+	pins := target.Resources[0].Sync.Pins
+	if !pins.Valid() || len(pins) != 3 {
+		t.Fatal("missing example pins")
+	}
+	var plugins int
+	for _, m := range c.templates {
+		if !pins.Allows(m) {
+			t.Fatalf("example Client pins do not match %s", m.Name)
+		}
+		plugins += len(m.Plugins())
+	}
+	if plugins != len(pins) {
+		t.Fatal("unmatched plugin pins")
+	}
+
 	list, err := os.ReadFile("../../../client/examples/comfyui/models.sha256")
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +63,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 	n := 0
 	for _, b := range c.cfg.Bundles {
 		for _, s := range b.Files {
-			if !bundle.RuntimePath(s.Path) {
+			if strings.HasPrefix(s.Path, "models/") {
 				n++
 				if !strings.Contains(string(list), s.SHA256+" *"+strings.TrimPrefix(s.Path, "models/")) {
 					t.Fatal(s.Path)
@@ -52,6 +78,34 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 		if _, err := upstream(u); err == nil {
 			t.Fatal(u)
 		}
+	}
+}
+
+func TestWheelOrigin(t *testing.T) {
+	const file = "demo-1-py3-none-any.whl"
+	const path = "plugins/demo/" + file
+	const link = "https://files.pythonhosted.org/packages/ab/" + file
+	for _, bad := range []source{
+		{URL: link, Path: path, TokenEnv: "API_KEY"},
+		{URL: link, Path: "plugins/demo/plugin.zip"},
+		{URL: link, Path: "plugins/demo/other-1-py3-none-any.whl"},
+		{URL: link + "?key=x", Path: path},
+		{URL: "https://github.com/demo/example/archive/" + file, Path: path},
+		{URL: "https://files.pythonhosted.org/packages/ab/src.tar.gz", Path: path},
+	} {
+		if _, err := bad.downloadURL(); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	c := &Catalog{dir: t.TempDir(), http: downloadClient()}
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != link || r.Header.Get("Authorization") != "" {
+			t.Fatal("wheel credentials or redirect")
+		}
+		return &http.Response{Request: r, StatusCode: 302, Header: http.Header{"Location": {"https://github.com/demo/test/archive/b.zip"}}, Body: http.NoBody}, nil
+	})
+	if _, err := c.cache(t.Context(), source{URL: link, Path: path, SHA256: strings.Repeat("a", 64)}); err == nil || !strings.Contains(err.Error(), "跳转") {
+		t.Fatal(err)
 	}
 }
 

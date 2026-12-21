@@ -56,7 +56,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-在 Server TOML 顶层配置 `catalog_file = 'comfyui/server-catalog.toml'`，按[中心目录与首次部署](../docs/server-catalog.md)填写 GitHub Release、Hugging Face 文件链接和相对安装路径。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，可按目标自动部署或从 Web 发起。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仍可使用[独立直传](../docs/lan-deployment.md)。
+在 Server TOML 顶层配置 `catalog_file = 'comfyui/server-catalog.toml'`，按[中心目录与首次部署](../docs/server-catalog.md)填写 GitHub、Hugging Face、PyPI wheel 文件链接和相对安装路径。插件和 Python 依赖还需目标本机的 `plugin_pins` 授权。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，可按目标自动部署或从 Web 发起。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仍可使用[独立直传](../docs/lan-deployment.md)。
 
 ## Client 版本
 

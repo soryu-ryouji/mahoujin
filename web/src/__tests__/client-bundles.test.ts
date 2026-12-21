@@ -28,6 +28,27 @@ describe('LAN deployments', () => {
     }
   })
 
+  it('requires the exact plugin and wheel set pinned on the target', () => {
+    const zip = 'plugins/Example/plugin.zip'
+    const wheel = 'plugins/Example/demo-1-py3-none-any.whl'
+    const client = { clientId: 'dest', online: true, sync: { resource: 'gpu', acceptServer: true,
+      pluginPins: { [zip]: 'abc', [wheel]: 'def' } } } as unknown as ClientInfo
+    const catalog = { offers: [['abc'], ['abc', 'bad'], ['abc', 'def']].map((hashes, i) => ({
+      id: String(i), name: 'demo', version: String(i), pipelines: [], requiredNodes: ['ExampleNode'],
+      files: hashes.map((sha256, j) => ({ path: j ? wheel : zip, sha256, size: 10 })),
+    })) }
+    const el = document.createElement('div')
+    const app = createApp(ClientBundles, { client, peers: [], catalog })
+    app.mount(el)
+    try {
+      expect([...el.querySelectorAll('input')].map(input => input.disabled)).toEqual([true, true, false])
+      expect(el.textContent).toContain('plugin_pins')
+      expect(el.textContent).toContain('ExampleNode')
+    } finally {
+      app.unmount()
+    }
+  })
+
   it.each([false, true])('offers trusted online sources and posts manifest IDs (auto=%s)', async (auto) => {
     const client = { clientId: 'dest', online: true, sync: { resource: 'gpu', acceptFrom: auto ? ['source', 'mirror'] : ['source'] } } as ClientInfo
     const source = { clientId: 'source', online: true, sync: { resource: 'gpu', offers: [

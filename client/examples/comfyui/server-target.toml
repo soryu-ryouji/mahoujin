@@ -1,6 +1,6 @@
 # Windows NVIDIA 便携版首次安装示例。将此资源段加入本机 Client 的 TOML。
 # 保留本机的 server_url / client_id / host_id / token，先核对运行时的官方 SHA-256。
-# 只接收模型和管线时，删掉 start_dir、start_command、runtime_sha256，root 改为已有 ComfyUI 目录。
+# 只接收模型和管线时，删掉启动设置、runtime_sha256 和下方插件授权，root 改为已有 ComfyUI 目录。
 [[resources]]
 id = 'comfyui-main'
 provider = 'comfyui'
@@ -17,3 +17,11 @@ accept_server = true
 runtime_sha256 = '7805f634fab51f63a238aaf0cfe2a9833bb7c86ddfc8400a60919f44460d7d65'
 # share_cache = true       # 可选：允许此机器给其他机器提供已安装的中心缓存副本
 # accept_from = ['gpu-a']  # 可选：允许从 gpu-a 加速，失败时自动回到 Server
+
+# 可选：授权自动安装 ComfyUI-GGUF。使用前独立核对插件和每个 wheel，整段删除即不授权。
+# 解释器路径相对于 Client 配置文件，不会发给 Server。
+plugin_python = 'comfy-data/runtimes/comfyui-0.37.0/ComfyUI_windows_portable/python_embeded/python.exe'
+[resources.sync.plugin_pins]
+'plugins/ComfyUI-GGUF/plugin.zip' = '692c367072b6c1ec87ac9f3410c8e2563dfb8c0bb7f4abead09a8d6515c67169'
+'plugins/ComfyUI-GGUF/gguf-0.19.0-py3-none-any.whl' = '70bcd10edfe697fb2dad6e40af2234b9d8ece9a41a99761405121ebda1c3c1cd'
+'plugins/ComfyUI-GGUF/protobuf-6.33.5-py3-none-any.whl' = '69915a973dd0f60f31a08b8318b73eab2bd6a392c79184b3612226b0a3f8ec02'

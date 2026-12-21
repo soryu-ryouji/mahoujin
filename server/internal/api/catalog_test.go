@@ -19,6 +19,26 @@ import (
 	"mahoujin/server/internal/store"
 )
 
+func TestPluginAdmission(t *testing.T) {
+	const archive = "plugins/Example/plugin.zip"
+	const wheel = "plugins/Example/test-1-py3-none-any.whl"
+	digest := strings.Repeat("a", 64)
+	m := bundle.Manifest{Name: "plugin", Files: []bundle.File{{Path: archive, SHA256: digest, Size: 1}, {Path: wheel, SHA256: digest, Size: 2}}, RequiredNodes: []string{"Example"}}
+	req := bundle.Request{Source: bundle.Server, Target: "gpu"}
+	inv := &bundle.Inventory{AcceptServer: true, PluginPins: bundle.PluginPins{archive: digest}}
+	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
+		t.Fatal("missing wheel pin")
+	}
+	inv.PluginPins[wheel] = digest
+	if d, err := newDeployment(req, inv, []bundle.Manifest{m}); err != nil || d.Total != 3 {
+		t.Fatal(d, err)
+	}
+	req.Source = "peer"
+	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
+		t.Fatal("executable from a peer")
+	}
+}
+
 func TestInitialServerDeployment(t *testing.T) {
 	root := t.TempDir()
 	key := strings.Repeat("k", 32)

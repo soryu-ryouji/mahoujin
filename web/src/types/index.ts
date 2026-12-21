@@ -159,6 +159,7 @@ export interface ResourceBundle {
   version: string
   pipelines: BundleFile[]
   files: BundleFile[] | null
+  requiredNodes?: string[]
 }
 
 export interface ServerCatalog {
@@ -184,6 +185,7 @@ export interface ClientInfo {
     acceptFrom?: string[]
     acceptServer?: boolean
     runtimeSha256?: string
+    pluginPins?: Record<string, string>
     shareCache?: boolean
     offers?: ResourceBundle[]
     installed?: string[]

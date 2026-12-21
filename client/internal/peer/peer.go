@@ -79,7 +79,7 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 			id: id, base: resources, index: i, cfg: s, key: []byte(key), root: root, log: log, cache: map[string]fingerprint{},
 			inventory: bundle.Inventory{
 				Resource: r.ID, AcceptFrom: s.AcceptFrom, AcceptServer: s.AcceptServer,
-				ShareCache: s.ShareCache, RuntimeSHA256: s.RuntimeSHA256,
+				ShareCache: s.ShareCache, RuntimeSHA256: s.RuntimeSHA256, PluginPins: s.PluginPins,
 			},
 		}
 		if s.AcceptServer {
@@ -111,10 +111,10 @@ func (m *Manager) mac(fields ...string) string { return bundle.MAC(m.key, fields
 
 func (m *Manager) trusted(source string, b bundle.Manifest) bool {
 	if source == bundle.Server {
-		if !m.cfg.AcceptServer {
+		if !m.cfg.AcceptServer || !m.cfg.PluginPins.Allows(b) {
 			return false
 		}
-	} else if !slices.Contains(m.cfg.AcceptFrom, source) || len(b.Pipelines) == 0 {
+	} else if !slices.Contains(m.cfg.AcceptFrom, source) || len(b.Pipelines) == 0 || len(b.RequiredNodes) > 0 || len(b.Plugins()) > 0 {
 		return false
 	}
 	for _, f := range b.Files {
@@ -162,10 +162,21 @@ func (m *Manager) load(ctx context.Context) error {
 				return fmt.Errorf("已安装文件缺失或发生变化：%s", f.Path)
 			}
 		}
+		if err := m.checkInstalledPlugins(b); err != nil {
+			return err
+		}
 		m.inventory.Installed = append(m.inventory.Installed, b.Revision)
 	}
-	m.restoring = len(installedDefinitions(m.active)) != 0
+	m.restoring = len(installedDefinitions(m.active)) != 0 || len(requiredNodes(m.active)) != 0
 	return nil
+}
+
+func requiredNodes(items []installed) []string {
+	var nodes []string
+	for _, p := range items {
+		nodes = append(nodes, p.Manifest.RequiredNodes...)
+	}
+	return nodes
 }
 
 func installedDefinitions(items []installed) []model.PipelineInput {
@@ -183,12 +194,13 @@ func (m *Manager) CheckRestored(ctx context.Context) {
 		return
 	}
 	defs := installedDefinitions(m.active)
+	nodes := requiredNodes(m.active)
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
 		var last string
 		for {
-			err := comfyui.CheckDeployment(ctx, m.base[m.index].BaseURL, defs)
+			err := comfyui.CheckDeployment(ctx, m.base[m.index].BaseURL, defs, nodes...)
 			m.mu.Lock()
 			if err == nil {
 				m.restoring = false
@@ -211,13 +223,21 @@ func (m *Manager) CheckRestored(ctx context.Context) {
 	}()
 }
 
+// WaitForDeployment prevents an existing local runtime from scanning an
+// empty custom_nodes directory before its first plugin deployment. Do not
+// delay previously installed bundles or locally configured pipelines.
+// Called at startup or by the heartbeat owner while no activation can run.
+func (m *Manager) WaitForDeployment() bool {
+	return m != nil && len(m.cfg.PluginPins) > 0 && len(m.active) == 0 && len(m.base[m.index].Definitions) == 0 && m.base[m.index].Start != nil
+}
+
 func (m *Manager) Advertise(rs []model.ClientResource) []model.ClientResource {
 	if m == nil {
 		return rs
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.restoring {
+	if m.restoring || m.WaitForDeployment() {
 		rs = slices.Clone(rs)
 		rs[m.index].Enabled = false
 	}
@@ -336,6 +356,10 @@ func (m *Manager) Advance(ctx context.Context, c *bundle.Control, host, token st
 	// Draining may have taken hours. Do not publish files replaced or
 	// removed during that time, and never re-hash large files on a heartbeat.
 	for _, item := range m.candidate {
+		if err := m.checkInstalledPlugins(item.Manifest); err != nil {
+			m.fail(err)
+			return nil
+		}
 		for _, f := range item.Manifest.Files {
 			if !m.unchanged(f) {
 				m.fail(problem("激活前文件已变化，请重新部署：" + f.Path))
