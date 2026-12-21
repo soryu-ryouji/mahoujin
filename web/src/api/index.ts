@@ -9,6 +9,7 @@ import type {
   NodeMonitorResponse,
   Pipeline,
   PipelineInput,
+  ProviderInfo,
   PipelineUpdate,
   Summary,
 } from '../types'
@@ -51,6 +52,10 @@ export const hostsApi = {
 }
 
 export const pipelinesApi = {
+  async providers(): Promise<ProviderInfo[]> {
+    const response = await request<ListResponse<ProviderInfo>>('/providers')
+    return response.items
+  },
   async list(): Promise<Pipeline[]> {
     const response = await request<ListResponse<Pipeline>>('/pipelines')
     return response.items
@@ -67,6 +72,9 @@ export const pipelinesApi = {
 }
 
 export const jobsApi = {
+  releaseSlot: (id: string) => request<void>('/jobs/' + encodeURIComponent(id) + '/release-slot', {
+    method: 'POST', body: JSON.stringify({ confirmed: true }),
+  }),
   async list(status?: JobStatus, limit = 100): Promise<Job[]> {
     const query = new URLSearchParams({ limit: String(limit) })
     if (status) query.set('status', status)

@@ -1,10 +1,11 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { pipelinesApi } from '../api'
-import type { Pipeline, PipelineInput, PipelineUpdate } from '../types'
+import type { Pipeline, PipelineInput, PipelineUpdate, ProviderInfo } from '../types'
 import { errorMessage } from '../utils/format'
 
 export const usePipelinesStore = defineStore('pipelines', () => {
+  const providers = ref<ProviderInfo[]>([])
   const items = ref<Pipeline[]>([])
   const loading = ref(false)
   const error = ref('')
@@ -15,7 +16,9 @@ export const usePipelinesStore = defineStore('pipelines', () => {
     loading.value = true
     error.value = ''
     try {
-      items.value = await pipelinesApi.list()
+      const [catalog, list] = await Promise.all([pipelinesApi.providers(), pipelinesApi.list()])
+      providers.value = catalog
+      items.value = list
       loaded.value = true
     } catch (cause) {
       error.value = errorMessage(cause)
@@ -48,5 +51,5 @@ export const usePipelinesStore = defineStore('pipelines', () => {
     items.value = items.value.filter((item) => item.name !== name)
   }
 
-  return { items, loading, error, loaded, hasItems, load, create, update, remove }
+  return { providers, items, loading, error, loaded, hasItems, load, create, update, remove }
 })

@@ -1,10 +1,11 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { hostsApi, nodesApi } from '../api'
-import type { ClusterNode } from '../types'
+import { hostsApi, nodesApi, pipelinesApi } from '../api'
+import type { ClusterNode, ProviderInfo } from '../types'
 import { errorMessage } from '../utils/format'
 
 export const useNodesStore = defineStore('nodes', () => {
+  const providers = ref<ProviderInfo[]>([])
   const items = ref<ClusterNode[]>([])
   const loading = ref(false)
   const error = ref('')
@@ -15,7 +16,9 @@ export const useNodesStore = defineStore('nodes', () => {
     loading.value = true
     error.value = ''
     try {
-      items.value = await nodesApi.list()
+      const [list, catalog] = await Promise.all([nodesApi.list(), pipelinesApi.providers()])
+      items.value = list
+      providers.value = catalog
       loaded.value = true
     } catch (cause) {
       error.value = errorMessage(cause)
@@ -48,5 +51,5 @@ export const useNodesStore = defineStore('nodes', () => {
     return updatedNodes
   }
 
-  return { items, loading, error, loaded, hasItems, load, check, discover, unblock }
+  return { providers, items, loading, error, loaded, hasItems, load, check, discover, unblock }
 })

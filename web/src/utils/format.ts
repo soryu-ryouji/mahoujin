@@ -69,12 +69,13 @@ export const nodeHealthLabels: Record<NodeHealth, string> = {
 
 export const providerLabels: Record<Provider, string> = {
   comfyui: 'ComfyUI',
-  yue2: 'YuE2（已下线）',
+  'http-job': 'HTTP Job',
 }
 
 export const kindLabels: Record<PipelineKind, string> = {
   image: '图像生成',
   audio: '音频生成',
+  video: '视频生成',
   '3d': '3D 生成',
 }
 

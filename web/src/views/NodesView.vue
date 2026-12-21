@@ -31,7 +31,7 @@ const filteredNodes = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   return nodes.items.filter((node) => {
     const matchesHealth = !healthFilter.value || node.health === healthFilter.value
-    const matchesSearch = !keyword || [node.name, node.id, node.hostId, node.clientId, node.resourceId, node.localUrl, ...node.pipelines]
+    const matchesSearch = !keyword || [node.name, node.id, node.hostId, node.clientId, node.resourceId, node.workerUrl, node.provider, ...node.capability.kinds, ...node.pipelines]
       .some((value) => (value ?? '').toLowerCase().includes(keyword))
     return matchesHealth && matchesSearch
   })
@@ -55,7 +55,7 @@ function openDetails(node: ClusterNode) {
 }
 
 function providerLabel(node: ClusterNode): string {
-  return providerLabels[node.provider] ?? node.provider
+  return node.capability.label || providerLabels[node.provider] || node.provider
 }
 
 onMounted(() => {
@@ -83,14 +83,14 @@ onMounted(() => {
       <LoadingState v-if="nodes.loading && !nodes.loaded" label="正在获取资源列表…" />
       <div v-else-if="filteredNodes.length" class="responsive-table-wrap">
         <table class="data-table responsive-table node-table">
-          <thead><tr><th>资源</th><th>提供者 / 本地地址</th><th>主机 / Client</th><th>支持管线</th><th>健康状态</th><th>最后心跳</th><th class="align-right">操作</th></tr></thead>
+          <thead><tr><th>资源</th><th>执行后端 / 类型</th><th>主机 / 并发</th><th>支持管线</th><th>健康状态</th><th>最后心跳</th><th class="align-right">操作</th></tr></thead>
           <tbody><tr v-for="node in filteredNodes" :key="node.id" :class="{ 'row-muted': !node.enabled, 'row-blocked': node.blocked }">
-            <td data-label="资源"><div class="node-identity"><span class="node-identity__icon"><Server :size="16" /></span><div><strong>{{ node.name }}</strong><span class="mono">{{ node.resourceId }}</span></div></div><span v-if="!node.enabled" class="disabled-caption">已停用</span></td>
-            <td data-label="提供者 / 本地地址"><div class="node-endpoint"><strong>{{ providerLabel(node) }}</strong><span :title="node.localUrl || node.baseUrl">{{ node.localUrl || node.baseUrl }}</span></div></td>
-            <td data-label="主机 / Client"><span class="host-chip">{{ node.hostId }}</span><span v-if="node.blocked" class="node-lock-icon" title="主机锁定，需确认 GPU 空闲"><LockKeyhole :size="13" /></span><span v-if="node.clientId && node.clientId !== node.hostId" class="table-subline mono">{{ node.clientId }}</span></td>
+            <td data-label="资源"><div class="node-identity"><span class="node-identity__icon"><Server :size="16" /></span><div><strong>{{ node.name }}</strong><span class="mono">{{ node.resourceId || node.id }}</span></div></div><span v-if="!node.enabled" class="disabled-caption">已停用</span></td>
+            <td data-label="执行后端 / 类型"><div class="node-endpoint"><strong>{{ providerLabel(node) }}</strong><span :title="node.workerUrl">{{ node.capability.kinds.join(' · ') }}</span></div></td>
+            <td data-label="主机 / 并发"><span class="host-chip">{{ node.capability.target === 'slots' ? '槽位 · ' + node.inUse + ' / ' + node.capacity : node.hostId }}</span><span v-if="node.blocked" class="node-lock-icon" title="主机锁定，需确认 GPU 空闲"><LockKeyhole :size="13" /></span><span v-if="node.clientId && node.clientId !== node.hostId" class="table-subline mono">{{ node.clientId }}</span></td>
             <td data-label="支持管线">
               <div v-if="node.pipelines.length" class="tag-list">
-                <span v-if="node.autoPipelines" class="tag tag--accent" title="由 Server 从 ComfyUI workflow 自动发现">自动</span>
+                <span v-if="node.autoPipelines" class="tag tag--accent" title="由 Client 从工作流自动发现">自动</span>
                 <span v-for="pipeline in node.pipelines.slice(0, 2)" :key="pipeline" class="tag">{{ pipeline }}</span>
                 <span v-if="node.pipelines.length > 2" class="tag">+{{ node.pipelines.length - 2 }}</span>
               </div>

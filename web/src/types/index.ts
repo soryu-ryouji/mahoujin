@@ -1,18 +1,37 @@
-export type Provider = 'comfyui' | 'yue2' // Includes historical pipelines and jobs.
-export type PipelineKind = 'image' | 'audio' | '3d'
+export type Provider = string
+export type PipelineKind = string
+
+export interface ProviderInfo {
+  id: Provider
+  label: string
+  target: 'host' | 'slots'
+  kinds: PipelineKind[]
+  discovery: boolean
+  workflowWrite: boolean
+  fileUpload: boolean
+  example?: Record<string, unknown>
+}
+
+export interface PipelineContract {
+  inputSchema?: Record<string, unknown>
+  outputs?: { mediaType: string }[]
+}
+
 export type NodeHealth = 'unknown' | 'online' | 'offline'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface ClusterNode {
+  capacity: number
+  inUse: number
   id: string
   name: string
   provider: Provider
   baseUrl: string
-  localUrl: string
+  capability: ProviderInfo
   hostId: string
   clientId: string
   resourceId: string
-  agentUrl: string
+  workerUrl: string
   pipelines: string[]
   manualPipelines: string[]
   discoveredPipelines: string[]
@@ -94,7 +113,7 @@ export interface SystemMetrics {
 export interface ClientMonitor {
   clientId: string
   hostId: string
-  agentUrl: string
+  workerUrl: string
   receivedAt: string
   stale: boolean
   system: SystemMetrics | null
@@ -103,6 +122,9 @@ export interface ClientMonitor {
 }
 
 export interface ClientResourceStatus {
+  capability: ProviderInfo
+  capacity: number
+  inUse: number
   id: string
   name: string
   provider: Provider
@@ -119,7 +141,7 @@ export interface ClientResourceStatus {
 export interface ClientInfo {
   clientId: string
   hostId: string
-  agentUrl: string
+  workerUrl: string
   peerIp: string
   online: boolean
   stale: boolean
@@ -148,7 +170,8 @@ export interface NodeMonitorResponse {
   monitor: ClientMonitor | null
 }
 
-export interface Pipeline {
+export interface Pipeline extends PipelineContract {
+  revision: string
   name: string
   kind: PipelineKind
   provider: Provider
@@ -158,10 +181,10 @@ export interface Pipeline {
   updatedAt: string
 }
 
-export interface PipelineInput {
+export interface PipelineInput extends PipelineContract {
   name: string
   kind: PipelineKind
-  provider: 'comfyui'
+  provider: Provider
   description: string
   config: Record<string, unknown>
 }
@@ -179,6 +202,8 @@ export interface Artifact {
 }
 
 export interface Job {
+  slotHeld?: boolean
+  pipelineRevision: string
   id: string
   idempotencyKey: string
   pipeline: string

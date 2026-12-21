@@ -32,7 +32,7 @@ import JobThumb from '../components/JobThumb.vue'
 import LoadingState from '../components/LoadingState.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { fetchArtifact } from '../api'
+import { fetchArtifact, jobsApi } from '../api'
 import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useJobsStore } from '../stores/jobs'
 import type { Artifact, Job, JobStatus } from '../types'
@@ -55,6 +55,16 @@ function storedViewMode(): JobViewMode {
 const statusFilter = ref<JobStatus | ''>('')
 const viewMode = ref<JobViewMode>(storedViewMode())
 const detailOpen = ref(false)
+async function releaseSlot(id: string) {
+  if (!window.confirm('已在远端确认任务结束或从未接单？释放名额后会继续派单。')) return
+  try {
+    await jobsApi.releaseSlot(id)
+    jobs.replace(await jobsApi.get(id))
+  } catch (e) {
+    toasts.push(errorMessage(e), 'error')
+  }
+}
+
 const cancelOpen = ref(false)
 const cancelTarget = ref<Job | null>(null)
 const cancelling = ref(false)
@@ -325,7 +335,7 @@ onBeforeUnmount(() => {
                   <JobThumb :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
                   <div class="job-cell__text">
                     <button class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
-                    <span><template v-if="jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                    <span><template v-if="jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] ?? job.provider }} · <span class="mono">{{ shortId(job.id) }}</span></span>
                     <div v-if="hasAudioArtifact(job)" class="job-cell__progress-slot">
                       <AudioProgress v-if="audioJob?.id === job.id" :current="audioCurrent" :duration="audioDuration" @seek="seekAudio" />
                     </div>
@@ -333,7 +343,7 @@ onBeforeUnmount(() => {
                 </div>
               </td>
               <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
-              <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '未分配主机' }}</small></div><span v-else class="subtle">等待调度</span></td>
+              <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '按槽位执行' }}</small></div><span v-else class="subtle">等待调度</span></td>
               <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
               <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
               <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
@@ -352,10 +362,12 @@ onBeforeUnmount(() => {
     <AppModal :open="detailOpen" title="任务详情" :description="jobs.selected?.id" width="large" @close="closeDetail">
       <LoadingState v-if="jobs.detailLoading && !jobs.selected" label="正在读取任务详情…" />
       <div v-else-if="jobs.selected" class="job-detail">
-        <div class="job-detail__hero"><div><span class="job-detail__pipeline-icon"><Braces :size="24" /></span><div><h3>{{ selectedTitle }}</h3><p><template v-if="selectedTitle !== jobs.selected.pipeline">{{ jobs.selected.pipeline }} · </template>{{ kindLabels[jobs.selected.kind] }} · {{ providerLabels[jobs.selected.provider] }}</p></div></div><StatusBadge :status="jobs.selected.status" :label="jobStatusLabels[jobs.selected.status]" /></div>
+        <div class="job-detail__hero"><div><span class="job-detail__pipeline-icon"><Braces :size="24" /></span><div><h3>{{ selectedTitle }}</h3><p><template v-if="selectedTitle !== jobs.selected.pipeline">{{ jobs.selected.pipeline }} · </template>{{ kindLabels[jobs.selected.kind] }} · {{ providerLabels[jobs.selected.provider] ?? jobs.selected.provider }}</p></div></div><StatusBadge :status="jobs.selected.status" :label="jobStatusLabels[jobs.selected.status]" /></div>
         <div v-if="jobs.detailLoading" class="detail-updating"><span class="spinner" />正在同步最新状态…</div>
         <div v-if="jobs.selected.error" class="job-failure"><CircleAlert :size="20" /><div><strong>失败原因</strong><p>{{ jobs.selected.error }}</p></div></div>
+        <button v-if="jobs.selected.slotHeld" class="button button--secondary" @click="releaseSlot(jobs.selected.id)">确认远端状态并释放并发名额</button>
         <div class="detail-grid">
+          <div><span><Hash :size="13" />管线版本</span><strong class="mono" :title="jobs.selected.pipelineRevision">{{ jobs.selected.pipelineRevision.slice(0, 12) }}</strong></div>
           <div><span><Hash :size="13" />任务 ID</span><strong class="mono">{{ jobs.selected.id }}</strong></div>
           <div><span><Server :size="13" />节点 / 主机</span><strong class="mono">{{ jobs.selected.nodeId || '未分配' }} / {{ jobs.selected.hostId || '—' }}</strong></div>
           <div><span><TimerReset :size="13" />尝试次数</span><strong>{{ jobs.selected.attempt }} / {{ jobs.selected.maxAttempts }}</strong></div>

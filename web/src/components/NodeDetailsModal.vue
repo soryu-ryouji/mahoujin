@@ -33,7 +33,7 @@ const pipelineTags = computed(() => {
   return node.pipelines.map((name) => ({ name, auto: !manual.has(name) && discovered.has(name) }))
 })
 
-const canDiscover = computed(() => currentNode.value?.provider === 'comfyui')
+const canDiscover = computed(() => currentNode.value?.enabled && currentNode.value.capability.discovery)
 
 const workflowStatusLabels: Record<string, string> = {
   imported: '已导入', updated: '已更新', existing: '已同步', conflict: '名称冲突', unsupported: '不可执行', pending: '待导入',
@@ -90,6 +90,7 @@ watch(
     discovery.value = null
     monitor.value = null
     error.value = ''
+    loading.value = false
     if (open) void discover()
   },
   { immediate: true },
@@ -102,29 +103,39 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppModal :open="open" :title="currentNode?.name ?? '节点详情'" :description="currentNode ? `${currentNode.localUrl || currentNode.baseUrl} · ${currentNode.hostId}` : ''" width="large" @close="emit('close')">
+  <AppModal :open="open" :title="currentNode?.name ?? '节点详情'" :description="currentNode ? `${currentNode.clientId} · ${currentNode.resourceId}` : ''" width="large" @close="emit('close')">
     <div v-if="currentNode" class="node-details">
       <div class="detail-summary">
         <StatusBadge :status="currentNode.health" :label="nodeHealthLabels[currentNode.health]" />
         <span>{{ currentNode.id }}</span>
         <span v-if="discovery">导入 {{ discovery.imported }} · 更新 {{ discovery.updated }} · 未变化 {{ discovery.existing }}</span>
       </div>
+      <div class="environment-line">
+        <span>{{ currentNode.capability.label }} · {{ currentNode.capability.kinds.join(' / ') }}</span>
+        <span>{{ currentNode.capability.target === 'slots' ? '按槽位并发' : '主机独占' }}</span>
+        <span>文件上传 {{ currentNode.capability.fileUpload ? '开' : '关' }}</span>
+        <span>工作流写入 {{ currentNode.capability.workflowWrite ? '开' : '关' }}</span>
+      </div>
       <LoadingState v-if="loading" label="正在读取节点资源并同步 API Format 管线…" class="loading-state--compact" />
       <ErrorState v-else-if="error" :message="error" @retry="discover" />
 
+      <section v-else-if="!canDiscover" class="detail-section">
+        <div class="detail-section__heading"><h3><Server :size="16" />Client 执行资源</h3><span>占用 {{ currentNode.inUse }} / {{ currentNode.capacity }}</span></div>
+        <p class="subtle">Client 未开放自动发现。占用数包含运行中和上游状态未确认的任务。</p>
+        <div class="tag-list"><span v-for="name in currentNode.pipelines" :key="name" class="tag">{{ name }}</span></div>
+      </section>
       <template v-else-if="discovery">
         <section class="detail-section">
           <div class="detail-section__heading"><h3><Server :size="16" />资源来源</h3><span>由 mahoujin-client 上报</span></div>
           <div class="environment-line">
             <span>client {{ currentNode.clientId || '—' }}</span>
             <span>资源 {{ currentNode.resourceId || '—' }}</span>
-            <span>本地地址 {{ currentNode.localUrl || '—' }}</span>
-            <span>转发地址 {{ currentNode.agentUrl || '—' }}</span>
+            <span>执行地址 {{ currentNode.workerUrl || '—' }}</span>
             <span>自动发现 {{ currentNode.autoPipelines ? '开' : '关' }}</span>
             <span>最后发现 {{ formatDate(currentNode.lastDiscoveredAt, true) }}</span>
             <span>最后心跳 {{ formatDate(currentNode.lastHeartbeatAt, true) }}</span>
           </div>
-          <p class="subtle">资源由 client 配置决定；启用自动发现后，Server 通过 agent 读取 ComfyUI 的 API Format workflow 并自动关联管线。停止 client 后该节点会被 Server 自动移除。</p>
+          <p class="subtle">Client 从本地服务发现可执行工作流，Server 按该资源开放的类型导入管线。</p>
           <div v-if="currentNode.discoveryError" class="inline-alert inline-alert--warning"><TriangleAlert :size="16" />{{ currentNode.discoveryError }}</div>
         </section>
 
@@ -209,7 +220,7 @@ onBeforeUnmount(() => {
     </div>
     <template #footer>
       <button class="button button--secondary" type="button" @click="emit('close')">关闭</button>
-      <button class="button button--primary" type="button" :disabled="loading || !canDiscover" @click="discover"><RefreshCw :size="16" :class="{ spin: loading }" />重新发现并同步</button>
+      <button class="button button--primary" type="button" v-if="canDiscover" :disabled="loading" @click="discover"><RefreshCw :size="16" :class="{ spin: loading }" />重新发现并同步</button>
     </template>
   </AppModal>
 </template>

@@ -25,7 +25,7 @@ const filteredClients = computed(() => {
     const haystack = [
       client.clientId,
       client.hostId,
-      client.agentUrl,
+      client.workerUrl,
       ...client.resources.map((resource) => resource.name),
       ...client.resources.flatMap((resource) => resource.pipelines),
     ]
@@ -90,7 +90,7 @@ function clientAddress(client: ClientInfo): string {
   if (peer) {
     return peer
   }
-  const raw = (client.agentUrl || '').trim()
+  const raw = (client.workerUrl || '').trim()
   if (!raw) {
     return 'IP 未上报'
   }
@@ -226,7 +226,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
                   <div class="client-resource__head">
                     <div class="client-resource__identity">
                       <strong>{{ resource.name }}</strong>
-                      <span>{{ providerLabel(resource.provider) }} · <code>{{ resource.id }}</code><template v-if="resource.autoPipelines"> · 自动发现</template></span>
+                      <span>{{ resource.capability.label || providerLabel(resource.provider) }} · <code>{{ resource.id }}</code> · {{ resource.capability.kinds.join(' / ') }}<template v-if="resource.capability.target === 'slots'"> · 槽位 {{ resource.inUse }}/{{ resource.capacity }}</template><template v-if="resource.autoPipelines"> · 自动发现</template></span>
                     </div>
                     <StatusBadge :status="resourceStatus(resource)" :label="resourceStatusLabel(resource)" />
                   </div>
@@ -254,7 +254,7 @@ onBeforeUnmount(() => window.clearInterval(pollTimer))
       <EmptyState
         v-else-if="!clients.error"
         title="等待客户端连接"
-        description="在目标机器运行 mahoujin-client --config mahoujin-client.json。配置里的 resources 声明资源与管线；只上报 GPU 的客户端也会显示在这里。"
+        description="在目标机器运行 mahoujin-client --config mahoujin-client.toml。配置里的 resources 声明资源与管线；只上报 GPU 的客户端也会显示在这里。"
         :icon="MonitorSmartphone"
       />
     </section>

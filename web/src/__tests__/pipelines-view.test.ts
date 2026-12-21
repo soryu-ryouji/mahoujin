@@ -7,11 +7,14 @@ import PipelinesView from '../views/PipelinesView.vue'
 
 const workflow = { '20': { class_type: 'SaveAudioAdvanced', inputs: { format: 'mp3' } } }
 const audio: Pipeline = {
-  name: 'sfx', provider: 'comfyui', kind: 'audio', config: { workflow }, description: '',
+  revision: 'abc123', name: 'sfx', provider: 'comfyui', kind: 'audio', config: { workflow }, description: '',
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
 }
 
-async function mountView(pipeline?: Pipeline) {
+async function mountView(pipeline?: Pipeline, pool = false) {
+  vi.spyOn(pipelinesApi, 'providers').mockResolvedValue([{ id: 'comfyui', label: 'ComfyUI', kinds: ['image','audio','3d'], target: 'host', fileUpload: true, discovery: true, workflowWrite: true },
+    ...(pool ? [{ id: 'http-job', label: 'HTTP Job', target: 'slots' as const, kinds: ['audio'], fileUpload: true, discovery: false, workflowWrite: false, example: { model: 'tts' } }] : []),
+  ])
   vi.spyOn(pipelinesApi, 'list').mockResolvedValue(pipeline ? [pipeline] : [])
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -40,10 +43,10 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('audio pipeline form', () => {
   it('keeps retired pipelines visible but read-only', async () => {
-    const { container, unmount } = await mountView({ ...audio, name: 'legacy', provider: 'yue2' })
+    const { container, unmount } = await mountView({ ...audio, name: 'legacy', provider: 'offline-service' })
     try {
       const row = container.querySelector('tbody tr')!
-      expect(row.textContent).toContain('YuE2（已下线）')
+      expect(row.textContent).toContain('offline-service')
       expect(row.textContent).toContain('只读')
       expect(row.querySelector('button')).toBeNull()
     } finally {
@@ -82,4 +85,24 @@ describe('audio pipeline form', () => {
       unmount()
     }
   })
+})
+
+it('uses the catalog and persists the selected backend and contract', async () => {
+  const create = vi.spyOn(pipelinesApi, 'create').mockResolvedValue(audio)
+  const { container, unmount } = await mountView(undefined, true)
+  try {
+    container.querySelector<HTMLButtonElement>('.filter-bar button')!.click()
+    await nextTick()
+    const form = document.querySelector<HTMLFormElement>('#pipeline-form')!
+    change(form.querySelector('input')!, 'voice')
+    change(form.querySelectorAll('select')[1]!, 'http-job')
+    await nextTick()
+    const contract = { inputSchema: { type: 'object', required: ['text'] }, outputs: [{ mediaType: 'audio/mpeg' }] }
+    change(form.querySelectorAll('textarea')[1]!, JSON.stringify(contract))
+    await nextTick()
+    form.requestSubmit()
+    expect(create).toHaveBeenCalledWith({ name: 'voice', provider: 'http-job', kind: 'audio', config: { model: 'tts' }, description: '', ...contract })
+  } finally {
+    unmount()
+  }
 })
