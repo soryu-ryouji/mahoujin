@@ -103,7 +103,7 @@ func TestCreateJobAcceptsInlineImage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	providers := provider.NewRegistry(comfyui.NewClient(), provider.YuE2{})
+	providers := provider.NewRegistry(comfyui.NewClient())
 	application := New(storage, scheduler.New(storage, providers, directory, slog.New(slog.DiscardHandler)),
 		"secret", "", slog.New(slog.DiscardHandler))
 

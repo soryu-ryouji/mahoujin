@@ -66,7 +66,7 @@ onMounted(() => {
 <template>
   <div class="nodes-page page">
     <section v-if="nodes.items.some(node => node.blocked)" class="host-lock-banner" role="alert">
-      <span><LockKeyhole :size="20" /></span><div><strong>主机锁定 / 需确认 GPU 空闲</strong><p>远端任务停止状态尚未确认，同 hostId 的所有资源均已暂停派单。实际检查 ComfyUI / YuE2 均空闲后，再使用对应资源的解锁操作。</p></div>
+      <span><LockKeyhole :size="20" /></span><div><strong>主机锁定 / 需确认 GPU 空闲</strong><p>远端任务停止状态尚未确认，同 hostId 的所有资源均已暂停派单。实际检查该主机的所有生成服务均空闲后，再使用对应资源的解锁操作。</p></div>
     </section>
 
     <section class="panel">

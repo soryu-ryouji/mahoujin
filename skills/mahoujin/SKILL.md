@@ -1,11 +1,11 @@
 ---
 name: mahoujin
-description: 通过 Mahoujin 中心 HTTP API 使用多机 GPU 资源，发现图像/3D/音频管线，提交 ComfyUI 或 YuE2 任务，等待结果、取消任务并下载产物。用户要求用 Mahoujin 生图、生成 3D 模型、生成歌曲/BGM、查看节点或 GPU、排查任务、批量生成时使用。不需要 MCP；不要绕过中心 Server 直接访问生成节点。
+description: 通过 Mahoujin 中心 HTTP API 使用多机 GPU 资源，发现图像/3D/音频管线，提交 ComfyUI 任务，等待结果、取消任务并下载产物。用户要求用 Mahoujin 生图、生成 3D 模型、生成音效、查看节点或 GPU、排查任务、批量生成时使用。不需要 MCP；不要绕过中心 Server 直接访问生成节点。
 ---
 
 # Mahoujin
 
-Mahoujin 是中心调度器。AI 只连接 Mahoujin Server，不直接调用 ComfyUI、YuE2 Studio 或 yue-server，也不处理它们的私有响应格式。
+Mahoujin 是中心调度器。AI 只连接 Mahoujin Server，不直接调用生成机上的 ComfyUI，也不处理其私有响应格式。
 
 ## 准备连接
 
@@ -35,10 +35,11 @@ python scripts/mahoujin.py nodes
 # 发现管线；3D 任务可加 --kind 3d，音频任务可加 --kind audio
 python scripts/mahoujin.py pipelines
 
-# 一步完成提交、等待和下载
+# 音效示例：先确认该工作流已安装、节点在线，按实际管线名提交
+python scripts/mahoujin.py nodes --pipeline comfyui-stable-audio-sfx
 python scripts/mahoujin.py generate \
-  --pipeline yue2-song \
-  --input examples/yue2-song.input.json \
+  --pipeline comfyui-stable-audio-sfx \
+  --input examples/comfyui-stable-audio-sfx.input.json \
   --output-dir ./mahoujin-output
 ```
 
@@ -71,7 +72,7 @@ python scripts/mahoujin.py generate \
 1. **识别意图**：区分生成、状态查询、取消和管线管理。查询状态时不要创建任务。
 2. **检查现状**：运行 `summary` 和 `pipelines`，再用 `nodes --pipeline <名称>` 确认有在线、启用且未锁定的支持节点。确认到这一步就够，不要按 GPU 占用、显存或忙碌程度去挑机器：节点由 Server 自己选，任务没空机时排队等。
 3. **选择已存在的管线**：不要编造管线名称。找不到时报告缺少的管线；只有用户明确要求管理管线时才创建或修改。
-4. **准备 input**：根据 [ComfyUI 输入规则](references/comfyui.md) 或 [YuE2 输入规则](references/yue2.md) 编写 JSON 对象。保留用户指定的语言、人声、风格、尺寸、seed 等限制。
+4. **准备 input**：根据 [ComfyUI 输入规则](references/comfyui.md) 编写 JSON 对象。保留用户指定的风格、时长、尺寸、seed 等限制。
 5. **提交一次**：默认 `maxAttempts = 1`。新任务使用新幂等键；网络重试必须沿用原键。
 6. **等待结果**：提交后用脚本的 `wait` 或 `generate` 阻塞等待，脚本内部走服务端长轮询（`GET /api/v1/jobs/{id}?wait=5`）。不要自己写循环反复调 `get`——那会逐条消耗上下文，而且没有服务端队列等待这回事。脚本超时只代表本地等待超时，不代表远端失败或已取消。
 7. **下载并汇报**：成功后保存所有产物，返回实际文件路径、任务 ID、节点和错误信息。失败时不要声称生成了文件。
@@ -81,8 +82,8 @@ python scripts/mahoujin.py generate \
 ```bash
 # 提交；记录返回的 job id 和 idempotencyKey
 python scripts/mahoujin.py submit \
-  --pipeline yue2-song \
-  --input examples/yue2-song.input.json
+  --pipeline comfyui-stable-audio-sfx \
+  --input examples/comfyui-stable-audio-sfx.input.json
 
 # 查询与等待
 python scripts/mahoujin.py get <job-id>
@@ -110,7 +111,7 @@ python scripts/mahoujin.py cancel <job-id>
 - `failed`：读取 `error`，不要盲目重试。
 - `cancelled`：任务已取消，不要下载或声称成功。
 
-同一物理主机同时最多运行一个 GPU 重任务；不同主机可并行。可以连续提交到中心队列，但不要自行并发直连节点。主机 `blocked` 时不要自动解锁：必须实际确认该机的 ComfyUI、YuE2 和其他 GPU 任务均空闲，再由用户明确授权解锁。
+同一物理主机同时最多运行一个 GPU 重任务；不同主机可并行。可以连续提交到中心队列，但不要自行并发直连节点。主机 `blocked` 时不要自动解锁：必须实际确认该机的 所有 ComfyUI 实例和其他 GPU 任务均空闲，再由用户明确授权解锁。
 
 ## 边界
 
@@ -119,6 +120,6 @@ python scripts/mahoujin.py cancel <job-id>
 - 不用管理 token 调用 client 心跳或 agent 接口。
 - 不下载到系统目录，不覆盖已有文件；确需覆盖时先取得用户同意并使用 `--force`。
 - 不把示例里的模型名当作目标机真实模型；ComfyUI checkpoint 必须以节点实际安装为准。
-- YuE2 示例要求 Server 已接入 YuE2 Provider。节点首次心跳时 Server 会自动创建 `yue2-song`；如果管线仍不存在，先报告接入或心跳问题，不把示例视为已完成接入的证明。
+- `kind=audio` 只代表音频产物。音效工作流不提供带歌词的完整歌曲生成，不要把旧管线的输入直接提交给音效工作流。
 
-需要手写 HTTP、理解完整字段或处理错误时读取 [API 参考](references/api.md)。需要创作歌曲时读取 [YuE2 指南](references/yue2.md)，需要调整 ComfyUI 参数时读取 [ComfyUI 指南](references/comfyui.md)。
+需要手写 HTTP、理解完整字段或处理错误时读取 [API 参考](references/api.md)。需要调整 ComfyUI 参数时读取 [ComfyUI 指南](references/comfyui.md)。

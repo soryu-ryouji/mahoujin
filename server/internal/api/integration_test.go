@@ -46,7 +46,7 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	}
 	defer storage.Close()
 	comfyClient := &comfyui.Client{HTTPClient: comfy.Client(), PollInterval: time.Millisecond}
-	providers := provider.NewRegistry(comfyClient, provider.YuE2{})
+	providers := provider.NewRegistry(comfyClient)
 	jobs := scheduler.New(storage, providers, t.TempDir(), slog.New(slog.DiscardHandler))
 	application := New(storage, jobs, "secret", "", slog.New(slog.DiscardHandler))
 	runContext, cancel := context.WithCancel(context.Background())
@@ -147,7 +147,7 @@ func newAgentAPI(t *testing.T, handler http.HandlerFunc) (application *API, agen
 	}
 	t.Cleanup(func() { storage.Close() })
 	comfyClient := &comfyui.Client{HTTPClient: provider.NewAgentHTTPClient("client-secret"), PollInterval: time.Millisecond}
-	jobs := scheduler.New(storage, provider.NewRegistry(comfyClient, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler))
+	jobs := scheduler.New(storage, provider.NewRegistry(comfyClient), t.TempDir(), slog.New(slog.DiscardHandler))
 	application = New(storage, jobs, "secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 	runDone := make(chan error, 1)
@@ -274,8 +274,22 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 	})
 
 	heartbeat := `{"clientId":"pc","hostId":"pc","agentUrl":"` + agentURL + `","resources":[{"id":"comfyui",
-		"provider":"comfyui","baseUrl":"` + comfyURL + `","pipelines":["manual-sfx"],"autoPipelines":true,"enabled":true}]}`
-	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeat, "client-secret"), http.StatusOK)
+		"provider":"comfyui","baseUrl":"` + comfyURL + `","pipelines":["manual-sfx"],"autoPipelines":true,"enabled":true},
+		{"id":"retired","provider":"yue2","baseUrl":"http://localhost:8000","pipelines":[],"enabled":true,"autoPipelines":true}]}`
+	reply := performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeat, "client-secret")
+	assertStatus(t, reply, http.StatusOK)
+	var result struct {
+		Resources []model.Node
+		Monitor   model.ClientMonitor
+		Warnings  []string
+	}
+	if err := json.Unmarshal(reply.Body.Bytes(), &result); err != nil || len(result.Resources) != 1 || len(result.Monitor.Resources) != 1 ||
+		!strings.Contains(strings.Join(result.Warnings, " "), "YuE2") {
+		t.Fatalf("mixed heartbeat: %s err=%v", reply.Body, err)
+	}
+	if _, err := application.store.GetPipeline(t.Context(), "yue2-song"); err != store.ErrNotFound {
+		t.Fatalf("retired pipeline recreated: %v", err)
+	}
 	nodeID := store.NodeID("pc", "comfyui")
 	deadline := time.Now().Add(3 * time.Second)
 	for {

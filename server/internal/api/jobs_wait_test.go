@@ -39,7 +39,7 @@ func newWaitTestAPI(t *testing.T) (*API, *store.Store, model.Job) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers := provider.NewRegistry(comfyui.NewClient(), provider.YuE2{})
+	providers := provider.NewRegistry(comfyui.NewClient())
 	application := New(storage, scheduler.New(storage, providers, t.TempDir(), slog.New(slog.DiscardHandler)),
 		"secret", "", slog.New(slog.DiscardHandler))
 	return application, storage, job

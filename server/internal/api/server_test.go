@@ -24,7 +24,7 @@ func TestAuthenticationCRUDAndIdempotentJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	providers := provider.NewRegistry(comfyui.NewClient(), provider.YuE2{})
+	providers := provider.NewRegistry(comfyui.NewClient())
 	jobs := scheduler.New(storage, providers, t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	application := New(storage, jobs, "secret", "", slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -150,7 +150,7 @@ func TestRejectsInvalidClientResourcesAndMissingIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "secret", "", nil)
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "secret", "", nil)
 	application.SetClientToken("client-secret")
 	invalidResource := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"file:///tmp/socket","pipelines":[],"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", invalidResource, "client-secret"), http.StatusBadRequest)

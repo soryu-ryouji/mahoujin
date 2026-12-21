@@ -69,7 +69,7 @@ export const nodeHealthLabels: Record<NodeHealth, string> = {
 
 export const providerLabels: Record<Provider, string> = {
   comfyui: 'ComfyUI',
-  yue2: 'YuE2',
+  yue2: 'YuE2（已下线）',
 }
 
 export const kindLabels: Record<PipelineKind, string> = {

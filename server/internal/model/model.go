@@ -9,7 +9,7 @@ type Provider string
 
 const (
 	ProviderComfyUI Provider = "comfyui"
-	ProviderYuE2    Provider = "yue2"
+	ProviderYuE2    Provider = "yue2" // Historical records only; never schedule new work.
 )
 
 type PipelineKind string

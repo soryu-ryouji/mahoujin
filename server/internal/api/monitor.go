@@ -169,7 +169,22 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	if heartbeat.GPUs == nil {
 		heartbeat.GPUs = []model.GPUMetrics{}
 	}
-	resources, err := normalizeClientResources(heartbeat.Resources)
+	// Filter retired resources before validating URLs, IDs or pipeline names:
+	// an obsolete entry must not prevent a healthy ComfyUI heartbeat.
+	if len(heartbeat.Resources) > maxClientResources {
+		a.handleError(writer, invalid("单个 client 上报的资源不能超过 %d 个", maxClientResources))
+		return
+	}
+	warnings := []string{}
+	active := heartbeat.Resources[:0]
+	for _, resource := range heartbeat.Resources {
+		if strings.EqualFold(strings.TrimSpace(string(resource.Provider)), string(model.ProviderYuE2)) {
+			warnings = append(warnings, fmt.Sprintf("资源 %s 的 YuE2 已下线，已忽略；请从 client 配置中移除", resource.ID))
+			continue
+		}
+		active = append(active, resource)
+	}
+	resources, err := normalizeClientResources(active)
 	if err != nil {
 		a.handleError(writer, err)
 		return
@@ -191,18 +206,15 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		a.handleError(writer, err)
 		return
 	}
-	nodes = a.ensureYuE2Pipelines(request.Context(), nodes)
+	warnings = append(warnings, a.resourceWarnings(request.Context(), nodes)...)
 	monitor := a.monitor.record(heartbeat, receivedAt, peerAddress(request))
 	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"monitor": monitor, "resources": nodes, "warnings": a.resourceWarnings(request.Context(), nodes),
+		"monitor": monitor, "resources": nodes, "warnings": warnings,
 	})
 }
 
 func normalizeClientResources(input []model.ClientResource) ([]model.ClientResource, error) {
-	if len(input) > maxClientResources {
-		return nil, invalid("单个 client 上报的资源不能超过 %d 个", maxClientResources)
-	}
 	resources := make([]model.ClientResource, 0, len(input))
 	seen := make(map[string]bool, len(input))
 	for _, resource := range input {

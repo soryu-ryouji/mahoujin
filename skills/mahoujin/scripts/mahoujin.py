@@ -295,7 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pipelines = commands.add_parser("pipelines", help="列出管线")
     pipelines.add_argument("--kind", choices=["image", "3d", "audio"])
-    pipelines.add_argument("--provider", choices=["comfyui", "yue2"])
+    pipelines.add_argument("--provider", choices=["comfyui"], default="comfyui")
 
     nodes = commands.add_parser("nodes", help="列出节点")
     nodes.add_argument("--pipeline", help="只显示声明支持该管线的节点")
@@ -351,8 +351,7 @@ def main(arguments: list[str] | None = None) -> int:
             items = result.get("items", [])
             if args.kind:
                 items = [item for item in items if item.get("kind") == args.kind]
-            if args.provider:
-                items = [item for item in items if item.get("provider") == args.provider]
+            items = [item for item in items if item.get("provider") == args.provider]
             print_json({"items": items})
         elif args.command == "nodes":
             result = client.request("GET", "/api/v1/nodes")

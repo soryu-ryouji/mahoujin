@@ -31,13 +31,9 @@ name = "GPU PC 01 / ComfyUI"
 provider = "comfyui"
 base_url = "http://127.0.0.1:8188"
 
-# YuE2 资源只写地址；Server 首次心跳会自动创建 yue2-song。
-# [[resources]]
-# id = "yue2-main"
-# name = "GPU PC 01 / YuE2"
-# provider = "yue2"
-# base_url = "http://127.0.0.1:18087"
-# enabled = true
+# 默认自动发现 API Format 工作流。需要同时声明手动管线时设置：
+# pipelines = ["manual-sfx"]
+# auto_pipelines = true
 `
 
 // runClientSubcommand handles commands that do not start the client.

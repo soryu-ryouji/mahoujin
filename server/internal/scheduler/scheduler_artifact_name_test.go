@@ -9,12 +9,12 @@ import (
 )
 
 func TestArtifactNameUsesJobTitle(t *testing.T) {
-	job := model.Job{Input: []byte(`{"title":"  雨停之后  ","style":"city pop"}`)}
+	job := model.Job{Input: []byte(`{"title":"  雨停之后  ","prompt":"rain drops"}`)}
 	title := jobArtifactTitle(job)
 	if title != "雨停之后" {
 		t.Fatalf("title = %q", title)
 	}
-	remote := provider.RemoteArtifact{Name: "yue2-abc.mp3"}
+	remote := provider.RemoteArtifact{Name: "sfx_00001_.mp3"}
 	if got := artifactName(title, remote, 0, 1); got != "雨停之后.mp3" {
 		t.Fatalf("single artifact name = %q", got)
 	}
@@ -24,10 +24,10 @@ func TestArtifactNameUsesJobTitle(t *testing.T) {
 }
 
 func TestArtifactNameFallsBackWithoutTitle(t *testing.T) {
-	if got := jobArtifactTitle(model.Job{Input: []byte(`{"style":"city pop"}`)}); got != "" {
+	if got := jobArtifactTitle(model.Job{Input: []byte(`{"prompt":"rain drops"}`)}); got != "" {
 		t.Fatalf("title without title field = %q", got)
 	}
-	if got := artifactName("", provider.RemoteArtifact{Name: "yue2-abc.mp3"}, 0, 1); got != "" {
+	if got := artifactName("", provider.RemoteArtifact{Name: "sfx_00001_.mp3"}, 0, 1); got != "" {
 		t.Fatalf("name without title = %q", got)
 	}
 }

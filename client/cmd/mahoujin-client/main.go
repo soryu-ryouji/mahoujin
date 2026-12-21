@@ -328,9 +328,6 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		if resource.Enabled && !resource.AutoPipelines && len(resource.Pipelines) == 0 {
 			logger.Warn("资源未声明管线且未启用自动发现，Server 不会把任务分配给它", "id", resource.ID)
 		}
-		if resource.AutoPipelines && resource.Provider != "comfyui" && resource.Provider != "yue2" {
-			logger.Warn("当前仅 ComfyUI 和 YuE2 支持自动管线", "id", resource.ID, "provider", resource.Provider)
-		}
 	}
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	// 先取一次基线，下一次心跳就能算出 CPU 使用率。

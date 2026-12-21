@@ -129,7 +129,7 @@ CREATE INDEX IF NOT EXISTS artifacts_job_id_idx ON artifacts(job_id);
 		}
 	}
 	if err := s.retireLegacyNodes(); err != nil {
-		return fmt.Errorf("retire manually registered nodes: %w", err)
+		return fmt.Errorf("retire legacy nodes: %w", err)
 	}
 	return nil
 }
@@ -163,16 +163,24 @@ func (s *Store) ensureColumn(table, column, statement string) error {
 	return err
 }
 
-// retireLegacyNodes removes node rows created through the former manual node
-// API. Resources now only exist while a client reports them. A node that still
-// owns a running job is kept but disabled until a later restart cleans it up.
+// Check before scheduler recovery: an old remote job must never be marked as
+// failed locally just because its provider is no longer installed.
 func (s *Store) retireLegacyNodes() error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM nodes WHERE client_id = '' AND NOT EXISTS
+	var id, status string
+	err = tx.QueryRow(`SELECT id, status FROM jobs WHERE provider = 'yue2' AND status IN ('queued', 'running') LIMIT 1`).Scan(&id, &status)
+	if err == nil {
+		return fmt.Errorf("YuE2 任务 %s 仍为 %s，无法升级；请先使用过渡版本 1b36418 处理存量任务并核实远端队列", id, status)
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	// Remove stale registrations only, never pipelines, jobs or host_blocks.
+	if _, err := tx.Exec(`DELETE FROM nodes WHERE (client_id = '' OR provider = 'yue2') AND NOT EXISTS
 (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`); err != nil {
 		return err
 	}

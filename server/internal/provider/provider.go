@@ -100,11 +100,8 @@ type Registry struct {
 	providers map[model.Provider]Provider
 }
 
-func NewRegistry(comfyui Provider, yue2 Provider) *Registry {
-	return &Registry{providers: map[model.Provider]Provider{
-		model.ProviderComfyUI: comfyui,
-		model.ProviderYuE2:    yue2,
-	}}
+func NewRegistry(comfyui Provider) *Registry {
+	return &Registry{providers: map[model.Provider]Provider{model.ProviderComfyUI: comfyui}}
 }
 
 func (r *Registry) Get(provider model.Provider) (Provider, error) {

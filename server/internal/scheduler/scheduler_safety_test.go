@@ -82,7 +82,7 @@ func setupSafetyScheduler(t *testing.T, implementation *controlledProvider) (*st
 		Health: model.HealthUnknown, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	scheduler := New(storage, provider.NewRegistry(implementation, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler))
+	scheduler := New(storage, provider.NewRegistry(implementation), t.TempDir(), slog.New(slog.DiscardHandler))
 	scheduler.interval = 5 * time.Millisecond
 	scheduler.probeEvery = time.Hour
 	scheduler.jobTimeout = 5 * time.Second
@@ -232,7 +232,7 @@ func TestPartialSubmissionHoldsHostUntilQueueConfirmation(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer storage.Close()
-			s := New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil)
+			s := New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil)
 			defer s.workers.Wait()
 			defer release.Store(true)
 			now := time.Now()
@@ -319,7 +319,7 @@ func testRestartDuringPartialCleanup(t *testing.T, snapshot string) {
 	defer storage.Close()
 	// Wait would return a successful partial output. Only cancellation is valid.
 	implementation := &controlledProvider{cancelErr: context.DeadlineExceeded}
-	s := New(storage, provider.NewRegistry(implementation, provider.YuE2{}), t.TempDir(), nil)
+	s := New(storage, provider.NewRegistry(implementation), t.TempDir(), nil)
 	if err := storage.FailOrphanedSubmissions(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestArtifactResumeDoesNotDuplicateDownload(t *testing.T) {
 		Status: model.JobRunning, Attempt: 1, MaxAttempts: 1, NodeID: "node", HostID: "host", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	scheduler := New(storage, provider.NewRegistry(implementation, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler))
+	scheduler := New(storage, provider.NewRegistry(implementation), t.TempDir(), slog.New(slog.DiscardHandler))
 	remote := provider.RemoteArtifact{Name: "same.png", MediaType: "image/png", Reference: "full-reference"}
 	for range 2 {
 		if err := scheduler.saveArtifact(context.Background(), implementation, model.Node{}, "job-0", remote, ""); err != nil {

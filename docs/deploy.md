@@ -1,23 +1,20 @@
 # 生成组件下载与节点部署
 
-本文补全 Mahoujin 依赖的外部组件获取方式：ComfyUI 及其模型、插件，YuE2 运行库与模型，以及把 YuE2 做成可一键部署节点包的流程。
-
-README、`client/README.md`、`skills/mahoujin/` 讲的是 Mahoujin 自身的构建、配置和调用，不包含这些组件的安装步骤。`tools/yue2-node/README.md` 只讲从已安装的 Studio 打包，也不包含 Studio、运行库和模型的首次获取。
+本文介绍 ComfyUI 及其图像、3D 和音效模型、插件的安装与验收。Mahoujin 自身的构建、配置和调用见 [README](../README.md)、[Client 说明](../client/README.md) 和 [Skill](../skills/mahoujin/SKILL.md)。从双后端版本升级前请先阅读[迁移说明](comfyui-migration.md)。
 
 ## 1. 组件清单
 
 | 机器 | 组件 | 版本 / 要求 | 体积 | 必需 |
 |---|---|---|---|---|
-| 生成机 | NVIDIA 驱动 | 580 或更新（YuE2 CUDA 13 与 ComfyUI 都依赖） | — | 是 |
-| 生成机 | ComfyUI | 0.37 以上，建议最新稳定版 | 约 2 GB（portable 含 Python/PyTorch） | 生图时必需 |
+| 生成机 | NVIDIA 驱动 | 与所选 ComfyUI / PyTorch 的 CUDA 版本兼容 | — | 是 |
+| 生成机 | ComfyUI | 0.37 以上，建议最新稳定版 | 约 2 GB（portable 含 Python/PyTorch） | 是 |
 | 生成机 | 生图模型 | 由 workflow 决定，见第 2.3 节 | 4～17 GB / 套 | 生图时必需 |
 | 生成机 | ComfyUI 自定义节点 | ComfyUI-GGUF 等，由 workflow 决定 | 几 MB | 按 workflow |
-| 生成机 | YuE2 运行库 | `yue2.cpp` 892b9b0，CUDA 13，Windows x64 | 约 200 MB（含 cuBLAS） | 音频时必需 |
-| 生成机 | YuE2 模型 | Q6_K 主模型 + VAE + companion + 转谱 | 约 4.3 GiB | 音频时必需 |
+| 生成机 | 音效模型 | Stable Audio Open 1.0 + T5 Base，见第 3 节 | 约 5.4 GB | 音效示例需要 |
 | 生成机 | `mahoujin-client` | 与本仓库同版本 | 约 15 MB | 是 |
 | 调度机 | `mahoujin` Server + `web/` | 与本仓库同版本 | 约 20 MB | 是 |
 
-同一台机器可以同时声明 ComfyUI 和 YuE2，但两者不能同时执行生成任务；Mahoujin 按 `host_id` 串行调度。装组件、下载模型不占显存，可以并行；开始生成前先看显存。
+同一台机器可以声明多个 ComfyUI 实例，必须使用同一个 `host_id`；Mahoujin 按 `host_id` 串行调度。装组件、下载模型不占显存，可以并行；开始生成前先看显存。
 
 ## 2. ComfyUI 全套组件
 
@@ -281,159 +278,22 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 - WebP 贴图在 iOS 14+ / Android 4.0+ 的 WebGL 里都可用；要兼容极老机型可以改回 PNG，但体积会翻几倍。
 - 小游戏单模型预算参考：主角 1–2 MB、道具 0.3–0.8 MB、场景小物件 0.2 MB 以内。生成完先用 `-Preset small` 压，再按引擎支持情况决定是否启用几何压缩。
 
+## 3. Stable Audio 音效（可选）
 
-## 3. YuE2 全套组件
-
-### 3.1 两种部署形态
-
-| 形态 | 用途 | 是否带界面 | 是否适合目标节点 |
-|---|---|---|---|
-| YuE2 Studio | 写歌、试听、调参数，官方桌面程序 | 有 | 不建议，依赖桌面环境 |
-| 独立节点包 | 只跑 `yue-server` + `mahoujin-client` | 无 | 建议，一键部署 |
-
-节点包不依赖 Studio、Python、CUDA Toolkit 或 Go。制作机需要 Studio（或它的安装包）提供 `yue-server` 和 CUDA 13 运行库。
-
-### 3.2 固定版本
-
-- 引擎：`yue2.cpp` commit `892b9b0311512a1c45e42d6403881d17a991b87c`（2026-11-20）。
-- 后端：CUDA 13，Windows x64。
-- 驱动：NVIDIA 580 或更新；旧驱动不能靠删参数绕过。
-- 主模型：YuE2-3B-Q6_K；同包附带 VAE、decoder companion、SheetSage2、MERT。
-- 参考显卡：RTX 4060 8 GB。
-
-版本和哈希都固定在 [tools/yue2-node/models.json](../tools/yue2-node/models.json)，不要手工替换包内文件。
-
-### 3.3 获取运行库
-
-官方安装包：<https://github.com/timoncool/YuE2-Studio/releases>，下载 `YuE2.Studio_5.0.0_x64-setup.exe` 或 `YuE2-Studio-5.0.0-portable-windows-x64.zip`。安装包里的 `resources\yue2-cpp` 就是固定版本的运行库。
-
-不安装 Studio，直接用 7z 从安装包提取（制作机需要 7-Zip）：
+1. 按[音效说明](../tools/sfx/README.md)安装 `stable-audio-open-1.0.safetensors` 和 `t5-base.safetensors`，确认加载节点能选择它们。
+2. 将 [API Format 模板](../tools/sfx/comfyui-stable-audio-sfx.workflow.json) 保存到生成机 `ComfyUI/user/default/workflows/stable-audio-sfx.json`，启用自动发现或在控制台手动同步。无需为音频另起服务。
+3. 按 [Skill 说明](../skills/mahoujin/SKILL.md) 配置中心地址和管理 token。在仓库根目录执行下列命令；若发现的名称带后缀，请使用实际管线名。
 
 ```powershell
-7z x 'C:\Users\ryouji\Downloads\YuE2.Studio_5.0.0_x64-setup.exe' `
-  '-oD:\Tools\YuE2 Studio' 'resources\yue2-cpp\*' -y
-Get-Content 'D:\Tools\YuE2 Studio\resources\yue2-cpp\runtime.json'
+$cli = 'skills/mahoujin/scripts/mahoujin.py'
+python $cli pipelines --kind audio
+python $cli nodes --pipeline comfyui-stable-audio-sfx
+# 确认存在在线、启用且未锁定的匹配节点后再提交
+python $cli generate --pipeline comfyui-stable-audio-sfx --input tools/sfx/test.input.json `
+  --output-dir "output/sfx-check-$(Get-Date -Format yyyyMMdd-HHmmss)"
 ```
 
-`runtime.json` 的 `commit` 必须等于上面固定的 commit，否则先更新 `models.json` 再重新验证，不要混用版本。
-
-**cuBLAS 不在 Studio 包里。** Studio 运行时依赖系统 CUDA 或它自己的更新机制；独立节点包必须自带。`package.ps1` 会按以下顺序找 `cublas64_13.dll`、`cublasLt64_13.dll`、`cudart64_13.dll`：
-
-1. `-CudaRuntimeDirectory` 指定的目录；
-2. `CUDA_PATH\bin`；
-3. `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13*\bin`。
-
-都没有时装 CUDA 13 Toolkit，或直接指向 ComfyUI 便携包自带的 PyTorch CUDA 库：
-
-```powershell
-'D:\Tools\ComfyUI\python_embeded\Lib\site-packages\torch\lib'
-```
-
-### 3.4 模型
-
-| 文件 | 作用 | 字节数 | 来源 |
-|---|---|---|---|
-| `YuE2-3B-Q6_K.gguf` | 歌曲生成主模型 | 2,943,331,072 | `Serveurperso/YuE2-GGUF` |
-| `YuE2-Vae-F32.gguf` | 音频 VAE | 530,497,344 | `Serveurperso/YuE2-GGUF` |
-| `nar_lora_joint_v9.safetensors` | decoder companion | 140,560,592 | `Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4` |
-| `SheetSage2-Q8_0.gguf` | 录音转谱 | 105,629,856 | `Serveurperso/YuE2-GGUF` |
-| `MERT-v2-FullSong-Q8_0.gguf` | SheetSage2 的编码器 | 902,283,712 | `Serveurperso/YuE2-GGUF` |
-
-完整 URL、SHA-256 见 `tools/yue2-node/models.json`。五个文件合计约 4.3 GiB。
-
-下载到缓存目录，`package.ps1` 会复用并校验：
-
-```powershell
-$env:HTTPS_PROXY = 'http://127.0.0.1:7890'
-$cache = 'D:\Tools\yue2-models'
-New-Item -ItemType Directory -Path $cache -Force | Out-Null
-$assets = Get-Content .\tools\yue2-node\models.json -Raw | ConvertFrom-Json
-foreach ($m in $assets.models) {
-  curl.exe -L --fail --retry 10 --retry-all-errors -C - `
-    --output (Join-Path $cache ($m.name + '.part')) $m.url
-  if ((Get-Item (Join-Path $cache ($m.name + '.part'))).Length -ne [long]$m.bytes) {
-    throw "大小不符：$($m.name)"
-  }
-  Move-Item (Join-Path $cache ($m.name + '.part')) (Join-Path $cache $m.name) -Force
-}
-```
-
-没有代理时把 `$m.url` 里的 `https://huggingface.co/` 换成 `https://hf-mirror.com/`，或给 `package.ps1` 传 `-HuggingFaceMirror 'https://hf-mirror.com'` 让它直接下载。
-
-### 3.5 一键构建节点包
-
-在仓库根目录执行：
-
-```powershell
-.\tools\yue2-node\package.ps1 `
-  -StudioRoot 'D:\Tools\YuE2 Studio' `
-  -ModelDirectory 'D:\Tools\yue2-models' `
-  -CudaRuntimeDirectory 'D:\Tools\ComfyUI\python_embeded\Lib\site-packages\torch\lib'
-```
-
-脚本会：
-
-1. 复制 `node/` 下的 `configure.ps1`、`start.ps1`、`stop.ps1`、`verify.ps1` 和目标机 README；
-2. 复制 CUDA 13 运行库，补齐 cuBLAS/cudart；
-3. 复制五个模型，逐个校验字节数和 SHA-256；
-4. 构建 `mahoujin-client.exe`；
-5. 生成 `manifest.json`、完整目录和 ZIP。
-
-输出：
-
-```text
-release\yue2-node-windows-x64-cuda13-full\
-release\yue2-node-windows-x64-cuda13-full.zip
-release\yue2-node-windows-x64-cuda13-full.zip.sha256
-```
-
-首次构建至少留 16 GiB 磁盘空间（模型缓存、目录和 ZIP）。输出目录或 ZIP 已存在时脚本会停止；更新时先删除旧输出，确认无误后再重建。
-
-### 3.6 目标机一键部署
-
-把 ZIP 复制到目标机，解压到例如 `D:\AI\yue2-node`，打开 PowerShell：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\verify.ps1                  # 完整校验；-Quick 只查缺失和大小
-.\configure.ps1 -ServerUrl 'http://中心服务器IP:8080' -NodeId 'gpu-pc-01'
-.\start.ps1
-```
-
-`configure.ps1` 会提示输入 client token，并写入 `mahoujin-client.toml`。YuE2 资源不写 `pipelines`，Server 首次心跳会自动创建 `yue2-song` 并关联。同一台机器如果还有 ComfyUI 的 client，两边必须使用相同的 `host_id`，否则 GPU 任务可能并行。
-
-只验证 YuE2，不接 Mahoujin：
-
-```powershell
-.\start.ps1 -ServerOnly
-Invoke-RestMethod 'http://127.0.0.1:18087/health'
-Invoke-RestMethod 'http://127.0.0.1:18087/props'
-.\stop.ps1
-```
-
-`/props` 返回模型路径、companion、上下文和默认参数。生成测试会真正占显存，先确认同机没有 ComfyUI 或其他 GPU 任务：
-
-```powershell
-$body = @{
-  style = 'Mandarin, warm city pop, gentle female voice, electric piano, 92 BPM'
-  lyrics = "[Verse 1]`n雨停在城市边缘`n灯光落在伞沿"
-  duration = 15
-  output_format = 'mp3'
-} | ConvertTo-Json
-$job = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18087/synth' `
-  -ContentType 'application/json' -Body $body
-Invoke-RestMethod "http://127.0.0.1:18087/job?id=$($job.id)"
-```
-
-状态变为 `done` 后，用 `GET /job?id=<id>&result=1` 取 multipart 结果。15 秒短测只验证链路，正式使用前再按真实时长跑一次。
-
-### 3.7 常见问题
-
-- **模型下载中断**：`.part` 保留，重新执行同一 curl 命令会续传。
-- **`yue-server` 启动报缺少 DLL**：先跑 `verify.ps1`；多半是 cuBLAS/cudart 没进 `runtime\`，或用了旧驱动。
-- **端口被占用**：`start.ps1 -Port` 和 `configure.ps1 -YuePort` 要改成同一个值。
-- **节点不在控制台**：检查 Server 地址、client token、`advertise_url`，以及目标机防火墙是否放行 TCP 9100。
-- **生成很慢或卡住**：确认同机没有 ComfyUI 任务；8 GB 显卡不要同时驻留两个模型。
+若控制台没有节点，请检查 Server 地址、client token、`advertise_url` 及防火墙的 TCP 9100 端口。
 
 ## 4. 验收清单
 
@@ -441,13 +301,11 @@ Invoke-RestMethod "http://127.0.0.1:18087/job?id=$($job.id)"
 - [ ] workflow 需要的 `class_type` 在 `/object_info` 中存在。
 - [ ] workflow 需要的模型文件出现在对应加载节点的选项里。
 - [ ] workflow 以 API Format 保存，Server 能发现为管线。
-- [ ] `verify.ps1` 通过，`manifest.json` 中模型哈希与 `models.json` 一致。
-- [ ] YuE2 `/health`、`/props` 正常。
-- [ ] 一次短音频生成返回 `done` 并能取回 MP3。
+- [ ] 如部署了音效模型，测试任务返回 `succeeded`，中心可下载并播放 `sfx-test.mp3`。
 - [ ] `mahoujin-client` 心跳正常，控制台能看到节点和管线。
 
 ## 5. 版本维护
 
-升级 YuE2 时不要直接替换包内文件。先确认新 Studio 的 `runtime.json` commit，更新 `models.json` 的引擎版本、模型 URL、字节数和 SHA-256，再重新构建并完整验证。ComfyUI 升级后重新导出 API Format workflow；模型文件名或目录变化时同步改管线模板。
+ComfyUI 升级后重新导出 API Format workflow；模型文件名或目录变化时同步改管线模板。
 
 模型和运行库的授权以各自来源仓库为准，对外分发前单独确认。

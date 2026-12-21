@@ -23,10 +23,7 @@ const (
 	maxConfigFileBytes = 1 << 20
 )
 
-var (
-	namePattern     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
-	providerPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-)
+var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // File is the on-disk client configuration. Command-line flags override these
 // values; environment variables override them except when a flag is given.
@@ -124,8 +121,8 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		if len([]rune(name)) > MaxNameRunes {
 			return nil, fmt.Errorf("资源 %s 的 name 不能超过 %d 个字符", id, MaxNameRunes)
 		}
-		if !providerPattern.MatchString(provider) {
-			return nil, fmt.Errorf("资源 %s 的 provider 无效：%q", id, item.Provider)
+		if provider != "comfyui" {
+			return nil, fmt.Errorf("资源 %s 的 provider %q 不受支持；只允许 comfyui，请移除旧资源配置", id, item.Provider)
 		}
 		baseURL, err := normalizeURL(item.BaseURL)
 		if err != nil {
@@ -151,17 +148,8 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			seenPipelines[pipeline] = true
 			pipelines = append(pipelines, pipeline)
 		}
-		// Omitting pipelines opts a ComfyUI resource into server-side
-		// discovery. YuE2 has a single default pipeline, so an explicit empty
-		// list means the same thing; only a non-empty list selects manual
-		// mode. autoPipelines can force the decision either way.
-		autoPipelines := false
-		switch provider {
-		case "comfyui":
-			autoPipelines = item.Pipelines == nil
-		case "yue2":
-			autoPipelines = len(pipelines) == 0
-		}
+		// An explicit empty list selects manual mode, unlike an omitted field.
+		autoPipelines := item.Pipelines == nil
 		if item.AutoPipelines != nil {
 			autoPipelines = *item.AutoPipelines
 		}

@@ -1,4 +1,4 @@
-export type Provider = 'comfyui' | 'yue2'
+export type Provider = 'comfyui' | 'yue2' // Includes historical pipelines and jobs.
 export type PipelineKind = 'image' | 'audio' | '3d'
 export type NodeHealth = 'unknown' | 'online' | 'offline'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -142,8 +142,6 @@ export interface NodeDiscoveryResponse {
   imported: number
   updated: number
   existing: number
-  pipeline?: Pipeline | null
-  status?: string
 }
 
 export interface NodeMonitorResponse {
@@ -163,7 +161,7 @@ export interface Pipeline {
 export interface PipelineInput {
   name: string
   kind: PipelineKind
-  provider: Provider
+  provider: 'comfyui'
   description: string
   config: Record<string, unknown>
 }

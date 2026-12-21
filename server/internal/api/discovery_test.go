@@ -54,7 +54,7 @@ func TestDiscoverNodeImportsAndSynchronizesWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	providers := provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()}, provider.YuE2{})
+	providers := provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()})
 	application := New(storage, scheduler.New(storage, providers, t.TempDir(), nil), "secret", "", slog.New(slog.DiscardHandler))
 	now := time.Now()
 	node := model.Node{ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
@@ -206,7 +206,7 @@ func TestAutoDiscoveryAssociatesPipelinesWithResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()}, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()}), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
 	now := time.Now()
 	node := model.Node{
 		ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
@@ -292,7 +292,7 @@ func TestHeartbeatTriggersAutoDiscoveryThroughAgent(t *testing.T) {
 	}
 	defer storage.Close()
 	comfyClient := &comfyui.Client{HTTPClient: provider.NewAgentHTTPClient("client-secret")}
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyClient, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyClient), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 	heartbeat := `{"clientId":"client-a","hostId":"host-a","agentUrl":"` + agent.URL +
 		`","gpus":[],"resources":[{"id":"comfyui","name":"ComfyUI","provider":"comfyui","baseUrl":"` + comfy.URL +

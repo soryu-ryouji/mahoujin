@@ -11,7 +11,7 @@ const audio: Pipeline = {
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
 }
 
-async function openForm(pipeline?: Pipeline) {
+async function mountView(pipeline?: Pipeline) {
   vi.spyOn(pipelinesApi, 'list').mockResolvedValue(pipeline ? [pipeline] : [])
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -19,12 +19,16 @@ async function openForm(pipeline?: Pipeline) {
   app.mount(container)
   await vi.waitFor(() => expect(container.querySelector('.loading-state')).toBeNull())
   await nextTick()
+  return { container, unmount: () => { app.unmount(); container.remove() } }
+}
+
+async function openForm(pipeline?: Pipeline) {
+  const { container, unmount } = await mountView(pipeline)
   const selector = pipeline ? 'button[aria-label="编辑管线"]' : '.filter-bar button'
   container.querySelector<HTMLButtonElement>(selector)!.click()
   await nextTick()
   const form = document.querySelector<HTMLFormElement>('#pipeline-form')!
-  const [kind, provider] = form.querySelectorAll('select')
-  return { form, kind, provider, unmount: () => { app.unmount(); container.remove() } }
+  return { form, kind: form.querySelector('select')!, unmount }
 }
 
 function change(field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
@@ -35,16 +39,23 @@ function change(field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElemen
 afterEach(() => vi.restoreAllMocks())
 
 describe('audio pipeline form', () => {
-  it('creates ComfyUI audio pipelines and restricts YuE2 to audio', async () => {
-    const create = vi.spyOn(pipelinesApi, 'create').mockResolvedValue(audio)
-    const { form, kind, provider, unmount } = await openForm()
+  it('keeps retired pipelines visible but read-only', async () => {
+    const { container, unmount } = await mountView({ ...audio, name: 'legacy', provider: 'yue2' })
     try {
-      change(provider, 'yue2')
-      await nextTick()
-      expect(kind.value).toBe('audio')
-      expect(kind.disabled).toBe(true)
-      change(provider, 'comfyui')
-      await nextTick()
+      const row = container.querySelector('tbody tr')!
+      expect(row.textContent).toContain('YuE2（已下线）')
+      expect(row.textContent).toContain('只读')
+      expect(row.querySelector('button')).toBeNull()
+    } finally {
+      unmount()
+    }
+  })
+
+  it('creates ComfyUI audio pipelines without a provider selector', async () => {
+    const create = vi.spyOn(pipelinesApi, 'create').mockResolvedValue(audio)
+    const { form, kind, unmount } = await openForm()
+    try {
+      expect(form.querySelectorAll('select')).toHaveLength(1)
       expect(kind.disabled).toBe(false)
       change(kind, 'audio')
       change(form.querySelector('input')!, audio.name)
@@ -60,10 +71,10 @@ describe('audio pipeline form', () => {
   it('warns before editing an imported pipeline and retains the source on a description-only edit', async () => {
     const config = { workflow, source: { provider: 'comfyui', nodeId: 'node-a', path: 'workflows/sfx.json' } }
     const update = vi.spyOn(pipelinesApi, 'update').mockResolvedValue({ ...audio, config, description: 'updated' })
-    const { form, kind, provider, unmount } = await openForm({ ...audio, config })
+    const { form, kind, unmount } = await openForm({ ...audio, config })
     try {
       expect(form.textContent).toContain('下次同步可能覆盖')
-      expect(kind.disabled && provider.disabled).toBe(true)
+      expect(kind.disabled).toBe(true)
       change(form.querySelector<HTMLInputElement>('.field--full input')!, 'updated')
       form.requestSubmit()
       expect(update).toHaveBeenCalledWith('sfx', { kind: 'audio', provider: 'comfyui', description: 'updated', config })

@@ -119,7 +119,7 @@ func TestSchedulerRunsHostsInParallelAndSerializesEachHost(t *testing.T) {
 		}
 	}
 	fake := newFakeProvider()
-	registry := provider.NewRegistry(fake, provider.YuE2{})
+	registry := provider.NewRegistry(fake)
 	scheduler := New(storage, registry, t.TempDir(), slog.New(slog.DiscardHandler))
 	scheduler.interval = 5 * time.Millisecond
 	scheduler.probeEvery = time.Hour

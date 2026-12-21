@@ -10,7 +10,7 @@
 - 本次心跳没有出现的资源会被 server 删除；如果该资源仍有运行中任务，则先停用并标记离线，任务结束后再删除。
 - `clientId` 超过 30 秒没有心跳时，其全部资源按同样规则移除。
 - `agentUrl` 是 server 访问 client 的地址；资源 `baseUrl` 是 client 本机访问地址，仅用于展示。
-- `pipelines` 是手动声明的管线，可以为空。`autoPipelines` 为 `true` 时，ComfyUI 资源由 server 通过 agent 读取已保存的 workflow，把可执行的 API Format workflow 导入为管线；YuE2 资源没有 workflow 文件，server 直接创建默认管线 `yue2-song`。两条路径都会自动关联到该资源，手动与自动管线取并集。自动注册不增加心跳字段之外的协议，结果只存在于 server。
+- `pipelines` 是手动声明的管线，可以为空。`autoPipelines` 为 `true` 时，ComfyUI 资源由 server 通过 agent 读取已保存的 workflow，把可执行的 API Format workflow 导入为管线并关联到该资源，手动与自动管线取并集。自动注册不增加心跳字段之外的协议，结果只存在于 server。
 
 ## Client Agent 协议
 
@@ -31,6 +31,7 @@ server 的 Provider 仍使用节点 `baseUrl`，该值形如 `<agentUrl>/agent/v
 ## 兼容规则
 
 - v1 请求字段、类型、鉴权头和 URL 不允许进行不兼容修改。
+- 新 client 仅配置 `provider=comfyui`。旧 client 混合上报时，server 忽略已下线的 `yue2` 资源并在 `warnings` 提示，继续处理 ComfyUI 资源和监控数据。
 - `autoPipelines` 是 v1 的可选新增字段；不发送时 server 按手动模式处理，旧 client 不受影响。
 - `system`（整机 CPU 使用率与内存占用）同样是 v1 的可选新增字段；旧 client 不发送时 server 与 UI 显示为未采集。
 - 新增加字段时，接收方必须能继续处理旧请求；否则升级到新的协议版本和 URL。

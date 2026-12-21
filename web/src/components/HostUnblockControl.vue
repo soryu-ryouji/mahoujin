@@ -57,8 +57,8 @@ async function unblock() {
       <span class="confirm-content__icon"><ShieldAlert :size="25" /></span>
       <div class="host-unlock-confirm__title"><strong>主机锁定 / 需确认 GPU 空闲</strong><code>{{ hostId }}</code></div>
       <p>该主机有远端任务的停止状态尚未确认。调度器不会向同一 hostId 的任何节点派单。</p>
-      <div class="inline-alert inline-alert--warning"><CircleAlert :size="18" /><span>只有在<strong>实际确认该主机上的 ComfyUI / YuE2 均空闲</strong>，没有仍在运行的生成任务后，才能继续。错误解锁可能造成 GPU 任务并发和资源冲突。</span></div>
-      <label class="unlock-confirmation"><input v-model="confirmed" type="checkbox" /><span>我已实际检查并确认该主机的 ComfyUI / YuE2 均空闲</span></label>
+      <div class="inline-alert inline-alert--warning"><CircleAlert :size="18" /><span>只有在<strong>实际确认该主机上的所有生成服务均空闲</strong>，没有仍在运行的生成任务后，才能继续。错误解锁可能造成 GPU 任务并发和资源冲突。</span></div>
+      <label class="unlock-confirmation"><input v-model="confirmed" type="checkbox" /><span>我已实际检查并确认该主机的所有生成服务均空闲</span></label>
       <p class="host-unlock-confirm__note">此状态不能通过普通节点编辑解除。</p>
       <div v-if="error" class="inline-alert inline-alert--error" role="alert">{{ error }}</div>
     </div>

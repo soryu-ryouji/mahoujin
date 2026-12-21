@@ -61,7 +61,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 1. 每台机器的 `mahoujin-client` 在配置文件中声明 `resources`；ComfyUI 资源只需要 `provider` 和 `baseUrl`。
 2. client 每次心跳把完整资源列表连同 `agentUrl`、`autoPipelines` 上报给 server。
 3. server 用 `clientId + resourceId` 派生稳定节点 ID，节点 `baseUrl` 指向 client 的 agent 转发地址。
-4. 资源首次上线时，server 读取 ComfyUI 已保存的 workflow，把可执行的 **API Format** workflow 导入为管线并自动关联到该资源；之后每 5 分钟同步一次，也可手动触发 `POST /api/v1/nodes/{id}/discover`。YuE2 资源首次心跳时自动创建默认管线 `yue2-song` 并关联。
+4. 资源首次上线时，server 读取 ComfyUI 已保存的 workflow，把可执行的 **API Format** workflow 导入为管线并自动关联到该资源；之后每 5 分钟同步一次，也可手动触发 `POST /api/v1/nodes/{id}/discover`。
 5. `pipelines` 仍然可用：显式列表默认关闭自动发现（保持旧行为），显式设置 `autoPipelines: true` 时手动与自动管线取并集。
 6. 健康检查、workflow 发现、提交、轮询、取消、产物下载都由 server 通过 agent 调用资源完成。
 7. 资源从心跳中消失时立即移除；client 超过 30 秒无心跳时移除其全部资源。仍有运行中任务的资源先停用并标记离线，任务结束后清理。
@@ -122,8 +122,6 @@ base_url = "http://127.0.0.1:8188"
 
 ComfyUI 资源的 `pipelines` 可以省略：server 会在资源首次上线时自动发现并关联可执行 workflow。需要手动控制时再写 `pipelines`，显式列表默认关闭自动发现；显式 `auto_pipelines = true` 可与自动发现共存。只有 API Format workflow 能被导入，UI Format 需要在 ComfyUI 页面重新导出。发现失败会记录到资源的 `discoveryError`，不删除上一次成功发现的管线；每 5 分钟重试。
 
-YuE2 资源同样可以省略 `pipelines`。它没有 workflow 文件，server 在首次心跳自动创建 `yue2-song`（`kind = "audio"`、`provider = "yue2"`）并关联；多台 YuE2 节点共用这个名字。显式写 `pipelines` 仍可手动控制。
-
 `agentUrl` 必须能被 server 访问。client 默认监听 `0.0.0.0:9100`，留空 `advertise_url` 时会根据 `listen` 与 server 地址推断本机出口 IP；跨网段或 NAT 环境请显式填写。防火墙需要放行该端口。
 
 ### 3. 确认客户端与资源上线
@@ -139,7 +137,7 @@ client 启动后资源最多一个探测周期（10 秒）内变为 `online`。`
 
 `GET /api/v1/nodes` 中与自动发现相关的字段：
 
-- `autoPipelines`：该资源是否启用自动管线（ComfyUI 导入 workflow，YuE2 创建默认 `yue2-song`）。
+- `autoPipelines`：该资源是否启用 ComfyUI workflow 自动发现。
 - `pipelines`：当前可调度的并集（手动 + 自动）。
 - `manualPipelines`、`discoveredPipelines`：手动声明和自动注册的两部分。
 - `lastDiscoveryAttemptAt`、`lastDiscoveredAt`、`discoveryError`：最近一次发现尝试、最近一次成功和错误信息。
@@ -152,8 +150,6 @@ client 启动后资源最多一个探测周期（10 秒）内变为 `online`。`
 curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/discover' `
   -H 'Authorization: Bearer 你的token'
 ```
-
-YuE2 资源在首次心跳时同步注册默认管线 `yue2-song`，不访问远端；同一个 `POST /discover` 可以用来补建或重新关联。响应里的 `pipeline` 是实际使用的管线，`status` 为 `imported` 或 `existing`。
 
 ComfyUI 的发现操作通过 agent 访问 `/object_info`，并读取 `workflows/` 中保存的 JSON workflow。响应包含：
 
@@ -242,7 +238,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 
 任务成功后，响应的 `artifacts[]` 包含鉴权下载地址。文件已经集中保存到 Server，原 ComfyUI 资源离线也不影响下载。
 
-任务 input 支持可选的 `title`：用于 Dashboard 标题和产物下载文件名。ComfyUI 管线会把它当作普通模板变量；YuE2 Provider 会在提交前移除，不会发给 yue-server。省略时产物沿用 Provider 的原始文件名。
+任务 input 支持可选的 `title`：用于 Dashboard 标题和产物下载文件名。ComfyUI 管线可将其作为普通模板变量使用。省略时产物沿用 Provider 的原始文件名。
 
 ## HTTP API
 
@@ -311,9 +307,11 @@ ComfyUI 取消会先检查 `/queue`：仅删除目标 pending prompt；只有目
 - 旧版手工节点（没有 `clientId`）被置为停用；没有运行中任务的直接删除。仍有运行中任务的节点保留到下次重启。
 - 原有管线、任务、产物、主机锁保持不变。
 
-## YuE2 接入
+### 从双后端版本升级
 
-YuE2 仅支持 `kind = "audio"`。Server 经 client agent 访问 `/health`、`/synth` 和 `/job`，完成健康检查、提交、轮询、取消及产物下载。管线 `config` 保存默认参数，任务 `input` 覆盖同名参数。歌曲管线 `yue2-song` 使用 `style`、`lyrics`、`duration` 等字段，不能直接替换为音效工作流。详见 [YuE2 输入说明](../skills/mahoujin/references/yue2.md)。
+仅 ComfyUI 可执行新任务。升级前备份配置、数据库和产物，按 [迁移说明](../docs/comfyui-migration.md) 检查旧任务。若仍有 `provider=yue2` 的排队或运行任务，Server 拒绝启动，请用过渡版本 `1b36418` 处理。确认远端空闲后移除旧资源配置，再升级。启动时清理旧资源注册，不清除主机锁。旧 Client 混合上报时仅忽略已下线资源，并返回 `warnings`。
+
+历史管线只读；创建旧类型管线、修改或删除旧管线、对旧管线提交新任务均返回 `409 provider_retired`。历史任务查询、鉴权下载、原请求幂等回放仍可用；幂等参数不一致返回 `409 idempotency_conflict`。
 
 ## 测试
 

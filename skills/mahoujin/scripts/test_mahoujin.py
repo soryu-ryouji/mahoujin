@@ -62,10 +62,10 @@ class MockHandler(BaseHTTPRequestHandler):
             self.send_json({"nodes": {"total": 1}, "jobs": {"queued": 0}})
             return
         if path == "/api/v1/pipelines":
-            self.send_json({"items": [{"name": "yue2-song", "kind": "audio", "provider": "yue2"}]})
+            self.send_json({"items": [{"name": "comfyui-stable-audio-sfx", "kind": "audio", "provider": "comfyui"}]})
             return
         if path == "/api/v1/nodes":
-            self.send_json({"items": [{"id": "node-a", "pipelines": ["yue2-song"], "health": "online"}]})
+            self.send_json({"items": [{"id": "node-a", "pipelines": ["comfyui-stable-audio-sfx"], "health": "online"}]})
             return
         if path == "/api/v1/artifacts/artifact-a/content":
             body = b"mp3-data"
@@ -90,7 +90,7 @@ class MockHandler(BaseHTTPRequestHandler):
                 job["artifacts"] = [{
                     "id": "artifact-a",
                     "jobId": job_id,
-                    "name": "song.mp3",
+                    "name": "sfx-test.mp3",
                     "mediaType": "audio/mpeg",
                     "size": len(b"mp3-data"),
                     "url": "/api/v1/artifacts/artifact-a/content",
@@ -165,7 +165,8 @@ class MahoujinCliTest(unittest.TestCase):
 
     def test_generate_waits_and_downloads(self) -> None:
         code, stdout, _stderr = self.run_cli(
-            "generate", "--pipeline", "yue2-song", "--input-json", '{"style":"test","lyrics":"[Verse 1]\\n测试"}',
+            "generate", "--pipeline", "comfyui-stable-audio-sfx",
+            "--input", str(Path(__file__).parent.parent / "examples" / "comfyui-stable-audio-sfx.input.json"),
             "--idempotency-key", "fixed-test-key", "--interval", "0.01", "--timeout", "2",
             "--output-dir", str(self.output),
         )
@@ -174,22 +175,22 @@ class MahoujinCliTest(unittest.TestCase):
         self.assertEqual(result["job"]["status"], "succeeded")
         self.assertEqual(self.server.state.last_key, "fixed-test-key")
         self.assertEqual(self.server.state.submissions, 1)
-        self.assertEqual((self.output / "song.mp3").read_bytes(), b"mp3-data")
+        self.assertEqual((self.output / "sfx-test.mp3").read_bytes(), b"mp3-data")
         self.assertTrue(Path(result["files"][0]["path"]).is_file())
         self.assertNotEqual(self.server.state.last_wait, "")
 
     def test_failed_job_returns_nonzero_without_download(self) -> None:
         code, stdout, _stderr = self.run_cli(
-            "generate", "--pipeline", "yue2-song", "--input-json", '{"fail":true}',
+            "generate", "--pipeline", "comfyui-stable-audio-sfx", "--input-json", '{"fail":true}',
             "--interval", "0.01", "--timeout", "2", "--output-dir", str(self.output),
         )
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(stdout)["job"]["status"], "failed")
-        self.assertFalse((self.output / "song.mp3").exists())
+        self.assertFalse((self.output / "sfx-test.mp3").exists())
 
     def test_download_does_not_overwrite_by_default(self) -> None:
         self.test_generate_waits_and_downloads()
-        original = self.output / "song.mp3"
+        original = self.output / "sfx-test.mp3"
         original.write_bytes(b"keep")
         code, _stdout, stderr = self.run_cli("download", "job-test", "--output-dir", str(self.output))
         self.assertEqual(code, 1)

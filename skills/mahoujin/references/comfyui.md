@@ -1,10 +1,10 @@
-# ComfyUI 图像与 3D 任务
+# ComfyUI 图像、3D 与音频任务
 
 Mahoujin 使用节点已保存的 **API Format** workflow。普通 ComfyUI 页面导出的 UI Format 不是同一种格式。
 
 ## 选择管线
 
-1. 用 `pipelines --kind image` 或 `pipelines --kind 3d` 找到已有管线。
+1. 用 `pipelines --kind image`、`pipelines --kind 3d` 或 `pipelines --kind audio` 找到已有管线。
 2. 用 `nodes --pipeline <名称>` 确认在线支持节点。
 3. 查看管线 `config.workflow` 中的输入和模板占位符，不猜测 checkpoint、LoRA、3D 模型名称。
 
@@ -28,6 +28,10 @@ python scripts/mahoujin.py generate \
 ```
 
 用户没有指定管线时使用实际发现的名称，不固定假设为 `character-image`。任务成功后下载所有产物：图像管线是图片或 GIF，3D 管线是 `.glb`、`.ply`、`.spz` 等模型文件，可能同时带预览图。返回实际保存路径。
+
+## 音效管线
+
+`comfyui-stable-audio-sfx` 示例使用 `prompt` 描述材质和动作，`negative` 可为空字符串，`seconds` 为目标秒数，`seed` 为数字，`title` 为文件名前缀。完整输入见 `examples/comfyui-stable-audio-sfx.input.json`。其他工作流的字段和输出格式以实际管线为准。经中心下载音频，不能把示例音效当成歌曲生成能力。
 
 ## 参考图与 3D 管线
 

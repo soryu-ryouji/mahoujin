@@ -23,7 +23,7 @@ func TestClientHeartbeatRegistersAndRemovesResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 	contractExample, err := os.ReadFile("../../../contracts/client-heartbeat.v1.example.json")
 	if err != nil {
@@ -121,7 +121,7 @@ func TestClientHeartbeatWarnsAboutUnknownPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 	body := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["missing"],"enabled":true}]}`
 	response := performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", body, "client-secret")
@@ -143,7 +143,7 @@ func TestClientHeartbeatValidatesSystemMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 
 	invalid := []string{
@@ -165,7 +165,7 @@ func TestClientHeartbeatDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", nil)
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "admin-secret", "", nil)
 	response := performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", `{"clientId":"client-a","hostId":"host-a","gpus":[]}`, "client-secret")
 	assertStatus(t, response, http.StatusServiceUnavailable)
 }
@@ -188,10 +188,10 @@ func TestClientsAreKeyedByClientIDAndReportPipelineCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 	first := `{"clientId":"client-a","hostId":"host-shared","agentUrl":"http://127.0.0.1:9100","gpus":[{"index":0,"name":"GPU 0","utilization":10,"memoryTotal":100,"memoryUsed":10,"memoryFree":90,"temperature":40}],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["image"],"enabled":true}]}`
-	second := `{"clientId":"client-b","hostId":"host-shared","agentUrl":"http://127.0.0.1:9101","gpus":[{"index":0,"name":"GPU 0","utilization":20,"memoryTotal":100,"memoryUsed":20,"memoryFree":80,"temperature":41}],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["image","audio"],"enabled":true},{"id":"yue2","provider":"yue2","baseUrl":"http://127.0.0.1:8000","pipelines":[],"enabled":false}]}`
+	second := `{"clientId":"client-b","hostId":"host-shared","agentUrl":"http://127.0.0.1:9101","gpus":[{"index":0,"name":"GPU 0","utilization":20,"memoryTotal":100,"memoryUsed":20,"memoryFree":80,"temperature":41}],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["image","audio"],"enabled":true},{"id":"secondary","provider":"comfyui","baseUrl":"http://127.0.0.1:8189","pipelines":[],"enabled":false}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", first, "client-secret"), http.StatusOK)
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", second, "client-secret"), http.StatusOK)
 
@@ -225,7 +225,7 @@ func TestSummaryCountsClientsOnlineAndRecentlyDisconnected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "admin-secret", "", slog.New(slog.DiscardHandler))
 	application.monitor.record(model.ClientHeartbeat{ClientID: "client-online", HostID: "host-a"}, time.Now(), "10.0.0.8")
 	application.monitor.record(model.ClientHeartbeat{
 		ClientID: "client-stale", HostID: "host-b",

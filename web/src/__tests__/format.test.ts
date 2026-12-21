@@ -26,7 +26,7 @@ describe('jobTitle', () => {
   })
 
   it('does not use a prompt for audio jobs', () => {
-    expect(jobTitle(job('audio', { prompt: 'city lights' }, 'yue2-song'))).toBe('yue2-song')
+    expect(jobTitle(job('audio', { prompt: 'city lights' }, 'comfyui-sfx'))).toBe('comfyui-sfx')
   })
 
   it('falls back to the pipeline when there is no title or prompt', () => {

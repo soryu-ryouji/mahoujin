@@ -72,7 +72,7 @@ func TestUploadWorkflowWritesAndImports(t *testing.T) {
 	defer storage.Close()
 	logger := slog.New(slog.DiscardHandler)
 	comfyClient := &comfyui.Client{HTTPClient: comfy.Client()}
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyClient, provider.YuE2{}), t.TempDir(), logger), "secret", "", logger)
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyClient), t.TempDir(), logger), "secret", "", logger)
 	now := time.Now()
 	node := model.Node{
 		ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,

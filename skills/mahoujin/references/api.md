@@ -44,10 +44,13 @@ Idempotency-Key: <本次任务唯一且不超过 128 字符的键>
 
 ```json
 {
-  "pipeline": "yue2-song",
+  "pipeline": "comfyui-stable-audio-sfx",
   "input": {
-    "style": "Mandarin, warm city pop, expressive female voice, 92 BPM",
-    "lyrics": "[Verse 1]\n雨停在城市边缘"
+    "prompt": "bright metallic chime",
+    "negative": "",
+    "seconds": 2,
+    "seed": 12345,
+    "title": "sfx-test"
   },
   "maxAttempts": 1
 }
@@ -61,8 +64,8 @@ Idempotency-Key: <本次任务唯一且不超过 128 字符的键>
 curl --fail-with-body \
   -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: project-song-0001' \
-  --data-binary '{"pipeline":"yue2-song","input":{"style":"Mandarin, warm city pop, expressive female voice, 92 BPM","lyrics":"[Verse 1]\\n雨停在城市边缘"},"maxAttempts":1}' \
+  -H 'Idempotency-Key: project-sfx-0001' \
+  --data-binary '{"pipeline":"comfyui-stable-audio-sfx","input":{"prompt":"bright metallic chime","negative":"","seconds":2,"seed":12345,"title":"sfx-test"},"maxAttempts":1}' \
   "$MAHOUJIN_URL/api/v1/jobs"
 ```
 
@@ -108,7 +111,7 @@ curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
 {
   "id": "artifact_...",
   "jobId": "job_...",
-  "name": "yue2-....mp3",
+  "name": "sfx-test.mp3",
   "mediaType": "audio/mpeg",
   "size": 123456,
   "url": "/api/v1/artifacts/artifact_.../content",
@@ -133,6 +136,7 @@ curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
 
 - `401`：token 错误或缺失。
 - `404 not_found`：管线、任务或节点不存在。
+- `409 provider_retired`：该服务已下线，历史管线只读。不要重试或自动改投其他管线。
 - `409 idempotency_conflict`：同一个幂等键对应了不同参数。
 - `409 cancel_unconfirmed`：远端取消未确认，主机已锁定；不能继续派单或自动解锁。
 - `400 validation`：修正请求字段，不要重复发送相同错误请求。

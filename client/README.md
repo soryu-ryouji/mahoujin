@@ -1,6 +1,6 @@
 # Mahoujin Client
 
-目标机器上的客户端：声明本机可用的生成资源（ComfyUI、YuE2 等），定期向 server 上报 GPU、CPU 与内存占用以及资源列表，并提供一个带鉴权的资源反向代理，让 server 能访问这些本机服务。不依赖 `server` module。
+目标机器上的客户端：声明本机可用的 ComfyUI 资源，定期向 server 上报 GPU、CPU 与内存占用以及资源列表，并提供一个带鉴权的资源反向代理，让 server 能访问这些本机服务。不依赖 `server` module。
 
 ## 独立构建与测试
 
@@ -61,7 +61,7 @@ base_url = "http://127.0.0.1:8188"
 
 ### 部署拓扑：一台机器一个 client
 
-推荐每台机器只运行一个 `mahoujin-client`。一个 client 可以在 `resources` 里声明多个生成服务，例如两个不同端口的 ComfyUI、ComfyUI + YuE2；它们共用同一个 agent 端口、同一个 `host_id` 和同一份 GPU 心跳。
+推荐每台机器只运行一个 `mahoujin-client`。一个 client 可以在 `resources` 里声明多个生成服务，例如两个不同端口的 ComfyUI；它们共用同一个 agent 端口、同一个 `host_id` 和同一份 GPU 心跳。
 
 不要为了“多跑几个任务”在**同一台机器**上起多个 client：调度器按 `host_id` 串行 GPU 重任务，多个 client 只会重复上报资源、争抢同一块 GPU，不会增加并行度。需要多机并行时，用多台机器，而不是单机多 client。
 
@@ -74,7 +74,7 @@ base_url = "http://127.0.0.1:8188"
 ### client_id 和 host_id 的区别
 
 - `client_id` 标识“这个 client 进程/配置”，用于派生资源节点 ID。client 重启后 `client_id` 不变，节点身份就不变。
-- `host_id` 标识“这台物理主机”，用于 GPU 重任务互斥。同一台电脑上的多个 client（例如两个不同端口的 ComfyUI，或 ComfyUI + YuE2）必须写同一个 `host_id`，否则 server 会认为它们是两台机器，可能同时派发两个 GPU 重任务。
+- `host_id` 标识“这台物理主机”，用于 GPU 重任务互斥。同一台电脑上的多个 client（例如两个不同端口的 ComfyUI）必须写同一个 `host_id`，否则 server 会认为它们是两台机器，可能同时派发两个 GPU 重任务。
 - 大多数机器只跑一个 client，这时两者可以都省略，默认都是主机名；也可以都写成同一个值，例如 `gpu-pc-01`。
 - 显式设置 `client_id` 但省略 `host_id` 时，`host_id` 仍然是主机名；功能上没问题，只是两个值看起来不一样。只有“同一台机器跑多个 client”时才必须显式设置 `host_id`。
 
@@ -90,16 +90,16 @@ base_url = "http://127.0.0.1:8188"
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `id` | 是 | 资源唯一标识，1-64 位字母、数字、点、下划线或连字符；server 用 `client_id + id` 派生节点 ID |
-| `provider` | 是 | `comfyui`、`yue2`，或 server 未来支持的 provider 名称 |
+| `provider` | 是 | 仅支持 `comfyui`，升级前请移除已下线的资源配置 |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
 | `name` | 否 | 显示名称，省略时用 `id` |
-| `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 自动发现 workflow，YuE2 自动注册默认 `yue2-song` |
+| `pipelines` | 否 | 手动声明的管线名称；省略时 ComfyUI 自动发现 workflow |
 | `auto_pipelines` | 否 | 是否让 Server 自动注册管线；省略时的默认值见下 |
 | `enabled` | 否 | 是否参与调度，默认 `true` |
 
 资源只在 client 配置中维护。心跳里的 `resources` 是完整集合：从配置里删掉一个资源，server 会在下一次心跳时移除对应节点；client 停止超过 30 秒，其全部资源也会被移除。正在执行任务的资源会先停用，任务结束后再清理。
 
-### 自动发现与默认管线
+### 工作流自动发现
 
 ComfyUI 资源只需要写 `provider` 和 `base_url`，不用再手写 `pipelines`：
 
@@ -112,27 +112,16 @@ base_url = "http://127.0.0.1:8188"
 
 Server 在资源首次上线时通过 client agent 读取 ComfyUI 的已保存 workflow，之后每 5 分钟同步一次。只有 **API Format** 且可执行的 workflow 会自动导入为管线并关联到该资源；UI Format 需要在 ComfyUI 页面重新导出。
 
-YuE2 没有可扫描的 workflow 文件，但只有一种生成能力。省略 `pipelines` 时，Server 会在首次心跳自动创建默认管线 `yue2-song`（`provider = "yue2"`、`kind = "audio"`），并关联到该资源：
-
-```toml
-[[resources]]
-id = "yue2-main"
-provider = "yue2"
-base_url = "http://127.0.0.1:18087"
-```
-
-需要固定默认参数或使用别的名字时，再显式写 `pipelines = ["yue2-song"]`；显式列表默认关闭自动发现。
-
 默认规则：
 
-- `pipelines` 省略 + provider 为 `comfyui` 或 `yue2`：`auto_pipelines` 默认 `true`。
-- `pipelines = []`：ComfyUI 视为手动模式；YuE2 仍自动创建默认管线，因为空列表表示没有自定义管线。
+- `pipelines` 省略：`auto_pipelines` 默认 `true`。
+- `pipelines = []`：视为手动模式，不自动导入。
 - `pipelines` 非空：`auto_pipelines` 默认 `false`，保持手动模式。
 - 显式 `auto_pipelines` 优先于以上默认值。
 
-手动 `pipelines` 和自动发现的管线是并集；手动声明的始终参与调度。自动发现失败或缺省时，资源详情会显示最后发现时间和错误，不会影响手动管线。ComfyUI 自动导入 workflow；YuE2 自动注册默认 `yue2-song`，两者都不再要求手写管线。
+手动 `pipelines` 和自动发现的管线是并集；手动声明的始终参与调度。自动发现失败或缺省时，资源详情会显示最后发现时间和错误，不会影响手动管线。
 
-自动发现的管线按资源来源关联：同一 ComfyUI workflow 在多台机器上会各自导入，名称冲突时带哈希后缀；YuE2 的多台机器共用同一个 `yue2-song`，任务可以落到任意一台。需要多台机器共用一个自定义管线名并都能被调度时，在这些机器的配置里把同一个管线名写进 `pipelines` 即可。
+自动发现的管线按资源来源关联：同一 ComfyUI workflow 在多台机器上会各自导入，名称冲突时带哈希后缀。需要多台机器共用一个自定义管线名并都能被调度时，在这些机器的配置里把同一个管线名写进 `pipelines` 即可。
 
 ## 运行参数
 

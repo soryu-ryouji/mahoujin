@@ -88,7 +88,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 
 	comfyClient := comfyui.NewClient()
 	comfyClient.HTTPClient = provider.NewAgentHTTPClient(options.clientToken)
-	providers := provider.NewRegistry(comfyClient, provider.NewYuE2(options.clientToken))
+	providers := provider.NewRegistry(comfyClient)
 	jobs := scheduler.New(database, providers, absoluteDataDir, logger)
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
