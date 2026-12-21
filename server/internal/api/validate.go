@@ -24,14 +24,11 @@ var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 // Both manual and discovered pipelines use this matrix. Node recognition is
 // only a discovery heuristic: custom output nodes can use any supported kind.
 func validatePipelineType(provider model.Provider, kind model.PipelineKind) error {
-	if provider != model.ProviderComfyUI && provider != model.ProviderYuE2 {
+	if provider != model.ProviderComfyUI {
 		return invalid("不支持的 Provider: %s", provider)
 	}
 	if kind != model.PipelineKindImage && kind != model.PipelineKindAudio && kind != model.PipelineKind3D {
 		return invalid("不支持的管线类型: %s", kind)
-	}
-	if provider == model.ProviderYuE2 && kind != model.PipelineKindAudio {
-		return invalid("YuE2 Provider 仅支持 audio 管线")
 	}
 	return nil
 }

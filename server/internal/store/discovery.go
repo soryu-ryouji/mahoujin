@@ -65,6 +65,9 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 			return nil, err
 		}
 		byName[pipeline.Name] = pipeline
+		if pipeline.Provider != model.ProviderComfyUI {
+			continue // Historical pipelines reserve their names but cannot be synced.
+		}
 		if source, ok := pipelineSource(pipeline.Config); ok {
 			if _, exists := bySource[source]; !exists {
 				bySource[source] = pipeline.Name

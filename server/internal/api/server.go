@@ -249,10 +249,18 @@ func (a *API) handleListPipelines(writer http.ResponseWriter, request *http.Requ
 	writeJSON(writer, http.StatusOK, map[string]any{"items": pipelines})
 }
 
+func writeProviderRetired(writer http.ResponseWriter) {
+	writeError(writer, http.StatusConflict, "provider_retired", "YuE2 已停止接单，历史管线只读；请使用 ComfyUI 管线")
+}
+
 func (a *API) handleCreatePipeline(writer http.ResponseWriter, request *http.Request) {
 	var input model.PipelineInput
 	if err := decodeJSON(writer, request, &input); err != nil {
 		a.handleError(writer, err)
+		return
+	}
+	if input.Provider == model.ProviderYuE2 {
+		writeProviderRetired(writer)
 		return
 	}
 	input, err := validatePipeline(input)
@@ -280,7 +288,20 @@ func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Req
 	if input.Name == "" {
 		input.Name = originalName
 	}
-	input, err := validatePipeline(input)
+	pipeline, err := a.store.GetPipeline(request.Context(), originalName)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	if pipeline.Provider == model.ProviderYuE2 {
+		writeProviderRetired(writer)
+		return
+	}
+	if pipeline.Kind != input.Kind || pipeline.Provider != input.Provider {
+		writeError(writer, http.StatusBadRequest, "immutable_pipeline_type", "管线的 kind 和 provider 不可修改，请新建管线")
+		return
+	}
+	input, err = validatePipeline(input)
 	if err != nil {
 		a.handleError(writer, err)
 		return
@@ -289,16 +310,7 @@ func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Req
 		writeError(writer, http.StatusBadRequest, "rename_unsupported", "首版不支持重命名管线，请新建管线")
 		return
 	}
-	pipeline, err := a.store.GetPipeline(request.Context(), originalName)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
-	if pipeline.Kind != input.Kind || pipeline.Provider != input.Provider {
-		writeError(writer, http.StatusBadRequest, "immutable_pipeline_type", "管线的 kind 和 provider 不可修改，请新建管线")
-		return
-	}
-	pipeline.Kind, pipeline.Provider, pipeline.Description = input.Kind, input.Provider, input.Description
+	pipeline.Description = input.Description
 	pipeline.Config, pipeline.UpdatedAt = input.Config, time.Now()
 	if err := a.store.UpdatePipeline(request.Context(), originalName, pipeline); err != nil {
 		a.handleError(writer, err)
@@ -309,6 +321,15 @@ func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Req
 
 func (a *API) handleDeletePipeline(writer http.ResponseWriter, request *http.Request) {
 	name := request.PathValue("name")
+	pipeline, err := a.store.GetPipeline(request.Context(), name)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	if pipeline.Provider == model.ProviderYuE2 {
+		writeProviderRetired(writer)
+		return
+	}
 	nodes, err := a.store.ListNodes(request.Context())
 	if err != nil {
 		a.handleError(writer, err)
@@ -369,13 +390,6 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, http.StatusBadRequest, "validation", "input 必须是 JSON 对象")
 		return
 	}
-	captured, err := a.captureInputFiles(object)
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, "validation", err.Error())
-		return
-	}
-	object = captured.(map[string]any)
-	input.Input, _ = json.Marshal(object)
 	if input.MaxAttempts == 0 {
 		input.MaxAttempts = 1
 	}
@@ -383,6 +397,27 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, http.StatusBadRequest, "validation", "maxAttempts 必须在 1-5 之间")
 		return
 	}
+	if pipeline.Provider == model.ProviderYuE2 {
+		// A replay is read-only: never create a queued row or save new input files.
+		existing, err := a.store.GetJobByIdempotencyKey(request.Context(), key)
+		if errors.Is(err, store.ErrNotFound) {
+			writeProviderRetired(writer)
+			return
+		}
+		if err != nil {
+			a.handleError(writer, err)
+			return
+		}
+		input.Input, _ = json.Marshal(object)
+		writeJobReplay(writer, existing, pipeline.Provider, input)
+		return
+	}
+	captured, err := a.captureInputFiles(object)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "validation", err.Error())
+		return
+	}
+	input.Input, _ = json.Marshal(captured)
 	now := time.Now()
 	job := model.Job{ID: ids.New("job"), IdempotencyKey: key, Pipeline: pipeline.Name, Kind: pipeline.Kind,
 		Provider: pipeline.Provider, Input: input.Input, Status: model.JobQueued, MaxAttempts: input.MaxAttempts,
@@ -393,14 +428,18 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	if !created {
-		if createdJob.Pipeline != job.Pipeline || createdJob.Provider != job.Provider || string(createdJob.Input) != string(job.Input) || createdJob.MaxAttempts != job.MaxAttempts {
-			writeError(writer, http.StatusConflict, "idempotency_conflict", "该幂等键已用于不同的任务参数")
-			return
-		}
-		writeJSON(writer, http.StatusOK, createdJob)
+		writeJobReplay(writer, createdJob, pipeline.Provider, input)
 		return
 	}
 	writeJSON(writer, http.StatusAccepted, createdJob)
+}
+
+func writeJobReplay(writer http.ResponseWriter, existing model.Job, provider model.Provider, input model.JobInput) {
+	if existing.Pipeline != input.Pipeline || existing.Provider != provider || !bytes.Equal(existing.Input, input.Input) || existing.MaxAttempts != input.MaxAttempts {
+		writeError(writer, http.StatusConflict, "idempotency_conflict", "该幂等键已用于不同的任务参数")
+		return
+	}
+	writeJSON(writer, http.StatusOK, existing)
 }
 
 func (a *API) handleListJobs(writer http.ResponseWriter, request *http.Request) {

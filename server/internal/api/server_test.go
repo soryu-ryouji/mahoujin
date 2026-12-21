@@ -123,13 +123,10 @@ func TestPipelineProviderAndKindValidation(t *testing.T) {
 		strings.Replace(custom, `"comfyui"`, `"other"`, 1),
 		`{"name":"missing","provider":"comfyui","kind":"audio","config":{}}`,
 		`{"name":"empty","provider":"comfyui","kind":"audio","config":{"workflow":{}}}`,
-		`{"name":"wrong","provider":"yue2","kind":"image","config":{}}`,
-		`{"name":"wrong","provider":"yue2","kind":"3d","config":{}}`,
 	} {
 		assertStatus(t, performRequest(application, http.MethodPost, route, body, "secret"), http.StatusBadRequest)
 	}
 	for _, body := range []string{
-		`{"name":"song","provider":"yue2","kind":"audio","config":{}}`,
 		`{"name":"mesh","provider":"comfyui","kind":"3d","config":{"workflow":{"1":{"class_type":"SaveGLB","inputs":{}}}}}`,
 		custom,
 	} {
