@@ -140,6 +140,9 @@ if ($BuildServer -or $BuildClient) {
             Write-Host '==> 构建 mahoujin-client'
             Push-Location $ClientDir
             try {
+                $UpdaterName = if ($env:OS -eq 'Windows_NT') { 'updater.exe' } else { 'updater' }
+                & go build -trimpath -o (Join-Path $OutputDirectory $UpdaterName) ./cmd/updater
+                if ($LASTEXITCODE -ne 0) { throw "updater 构建失败，退出码：$LASTEXITCODE" }
                 & go build -trimpath -o $ClientPath ./cmd/mahoujin-client
                 if ($LASTEXITCODE -ne 0) {
                     throw "mahoujin-client 构建失败，退出码：$LASTEXITCODE"

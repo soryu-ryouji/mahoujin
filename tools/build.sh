@@ -161,6 +161,7 @@ if (( BUILD_SERVER || BUILD_CLIENT )); then
         echo "==> 构建 mahoujin-client"
         (
             cd "$CLIENT_DIR"
+            CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/updater" ./cmd/updater
             CGO_ENABLED=0 go build -trimpath -o "$OUTPUT_DIR/mahoujin-client" ./cmd/mahoujin-client
         )
     fi

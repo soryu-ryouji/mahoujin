@@ -17,7 +17,11 @@ web/dist/
 web/coverage/
 *.log
 output/
-release/
+/release/
+*.ed25519
+client/updater
+client/updater.exe
+client/updates/
 .DS_Store
 __pycache__/
 *.pyc

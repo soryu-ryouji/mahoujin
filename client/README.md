@@ -8,9 +8,14 @@ Client 持有上游地址、凭据、驱动和权限。每次心跳向 Server �
 cd client
 go test ./...
 go build -trimpath -o mahoujin-client.exe ./cmd/mahoujin-client
+go build -trimpath -o updater.exe ./cmd/updater
 ```
 
 Linux / macOS 将输出名称改为 `mahoujin-client`。项目有独立 `go.mod`，构建和测试都需要保留同级的 `contracts/` 和 `logging/`。
+
+## 自动更新
+
+`mahoujin-client --version` 打印当前版本。`update_public_key` 未配置时关闭自动更新。启用时把 `updater` 放在同一可写目录。`--once` 不触发更新。[密钥生成、发布与回滚](../docs/client-updates.md)。
 
 ## 配置
 

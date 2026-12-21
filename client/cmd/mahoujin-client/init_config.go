@@ -29,6 +29,9 @@ token = "替换为 server 的 client token"
 # nvidia_smi = "nvidia-smi"
 # interval = "5s"
 
+# 可选。填入构建端生成的 Ed25519 公钥即可启用自动更新，需同目录的 updater。
+# update_public_key = "..."
+
 [[resources]]
 id = "comfyui-main"
 name = "GPU PC 01 / ComfyUI"

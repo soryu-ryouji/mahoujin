@@ -32,18 +32,19 @@ var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 // File is the on-disk client configuration. Command-line flags override these
 // values; environment variables override them except when a flag is given.
 type File struct {
-	dir          string
-	LogLevel     string     `toml:"log_level"`
-	LogFormat    string     `toml:"log_format"`
-	ServerURL    string     `toml:"server_url"`
-	ClientID     string     `toml:"client_id"`
-	HostID       string     `toml:"host_id"`
-	Token        string     `toml:"token"`
-	Listen       string     `toml:"listen"`
-	AdvertiseURL string     `toml:"advertise_url"`
-	NvidiaSMI    string     `toml:"nvidia_smi"`
-	Interval     string     `toml:"interval"`
-	Resources    []Resource `toml:"resources"`
+	UpdatePublicKey string `toml:"update_public_key"`
+	dir             string
+	LogLevel        string     `toml:"log_level"`
+	LogFormat       string     `toml:"log_format"`
+	ServerURL       string     `toml:"server_url"`
+	ClientID        string     `toml:"client_id"`
+	HostID          string     `toml:"host_id"`
+	Token           string     `toml:"token"`
+	Listen          string     `toml:"listen"`
+	AdvertiseURL    string     `toml:"advertise_url"`
+	NvidiaSMI       string     `toml:"nvidia_smi"`
+	Interval        string     `toml:"interval"`
+	Resources       []Resource `toml:"resources"`
 }
 
 // Resource mirrors the configuration entry before defaults and validation.

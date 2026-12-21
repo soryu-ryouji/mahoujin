@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"mahoujin/contracts/release"
 	"mahoujin/server/internal/ids"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/scheduler"
@@ -26,6 +27,7 @@ import (
 )
 
 type API struct {
+	updateDir string
 	// A small fixed set of locks avoids duplicate inline files on racing retries.
 	// SQLite still enforces uniqueness independently.
 	submissions    [64]sync.Mutex
@@ -59,6 +61,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
 	mux.HandleFunc("POST /api/v1/client/heartbeat", a.handleClientHeartbeat)
+	mux.HandleFunc("GET "+release.DownloadPath+"{platform}/{digest}", a.handleDownloadUpdate)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)
 	mux.HandleFunc("GET /api/v1/providers", func(w http.ResponseWriter, r *http.Request) {
 		items, err := a.scheduler.Providers().List(r.Context())
@@ -90,7 +93,10 @@ func (a *API) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 func (a *API) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/api/v1/client/heartbeat" {
+		if request.URL.Path == "/api/v1/client/heartbeat" || strings.HasPrefix(request.URL.Path, release.DownloadPath) {
+			if !a.authorizeClient(writer, request) {
+				return
+			}
 			next.ServeHTTP(writer, request)
 			return
 		}

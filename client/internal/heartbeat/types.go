@@ -1,6 +1,9 @@
 package heartbeat
 
-import "mahoujin/contracts/model"
+import (
+	"mahoujin/contracts/model"
+	"mahoujin/contracts/release"
+)
 
 type GPUMetrics struct {
 	Index       int      `json:"index"`
@@ -21,6 +24,7 @@ type SystemMetrics struct {
 }
 
 type Payload struct {
+	Software  *release.Status        `json:"software,omitempty"`
 	ClientID  string                 `json:"clientId"`
 	HostID    string                 `json:"hostId"`
 	WorkerURL string                 `json:"workerUrl,omitempty"`

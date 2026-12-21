@@ -138,7 +138,18 @@ export interface ClientResourceStatus {
   runningPipeline: string
 }
 
+export interface ClientSoftware {
+  version: string
+  platform: string
+  state: 'disabled' | 'idle' | 'downloading' | 'draining' | 'verifying' | 'failed' | 'rolled_back'
+  progress?: number
+  target?: string
+  message?: string
+}
+
 export interface ClientInfo {
+  software?: ClientSoftware
+  latestVersion?: string
   clientId: string
   hostId: string
   workerUrl: string

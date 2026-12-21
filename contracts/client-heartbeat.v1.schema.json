@@ -4,11 +4,27 @@
   "title": "Mahoujin Client Heartbeat v1",
   "description": "The client owns generation resources. Each heartbeat is authoritative: resources omitted from it are removed by the server. Pipelines are published from files or discovered by the client when autoPipelines is true.",
   "type": "object",
+  "$defs": {
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})([.](0|[1-9][0-9]{0,8})){2}$" }
+  },
   "additionalProperties": false,
   "required": ["clientId", "hostId", "gpus"],
   "if": {"required":["resources"],"properties":{"resources":{"minItems":1}}},
   "then": {"required":["workerUrl"]},
   "properties": {
+    "software": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "version", "state"],
+      "properties": {
+        "platform": { "type": "string", "pattern": "^(windows|linux|darwin)-(amd64|arm64|386|arm)$" },
+        "version": { "$ref": "#/$defs/version" },
+        "state": { "enum": ["disabled","idle","downloading","draining","verifying","failed","rolled_back"] },
+        "target": { "$ref": "#/$defs/version" },
+        "progress": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "message": { "type": "string", "maxLength": 512 }
+      }
+    },
     "clientId": {
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"

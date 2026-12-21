@@ -6,6 +6,12 @@
 - Client 向 `POST /api/v1/client/heartbeat` 发送 [v1 心跳](client-heartbeat.v1.schema.json)。[样例](client-heartbeat.v1.example.json)由两个程序的测试共用。
 - Server 根据心跳调用 Client 的执行接口，Client 在本机解析上游地址、凭据和驱动。心跳和执行接口共用 `client_token`，应部署于同一可信网络。所有持有该 token 的执行机属于同一信任域。
 
+## Client 更新协议
+
+心跳的 `software` 描述平台、当前版本、更新状态和可选的目标版本、下载百分比及提示。`GET /api/v1/clients` 同时显示 `latestVersion`。心跳响应中，`update` 为适用的[签名清单](release/release.go)或 `null`，`restartReady` 为重启许可。
+
+下载固定使用 `GET /api/v1/client/updates/{platform}/{sha256}` 与 Client token。`draining` 和 `verifying` 期间 Server 保持发布关系，暂停派单，仅在本 Client 没有启用的执行资源、运行中的任务、保留的槽位及关联的主机锁时返回 `restartReady=true`。Client 只接受本次心跳对应的许可。详见[发布步骤](../docs/client-updates.md)。
+
 ## 能力与调度
 
 每次心跳提供完整资源清单。未声明资源的 Client 可以只上报监控数据。只要有资源，`workerUrl` 就必须是 Server 可访问的 HTTP(S) 根地址。资源由 `clientId + resource.id` 唯一确定。`binding` 是 Client 生成的配置指纹，不承担鉴权功能。

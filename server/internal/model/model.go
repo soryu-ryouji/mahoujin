@@ -7,6 +7,7 @@ import (
 	"time"
 
 	shared "mahoujin/contracts/model"
+	"mahoujin/contracts/release"
 )
 
 type Provider = shared.Provider
@@ -96,6 +97,7 @@ type SystemMetrics struct {
 type ClientResource = shared.ClientResource
 
 type ClientHeartbeat struct {
+	Software  *release.Status  `json:"software,omitempty"`
 	ClientID  string           `json:"clientId"`
 	HostID    string           `json:"hostId"`
 	WorkerURL string           `json:"workerUrl"`
@@ -107,6 +109,7 @@ type ClientHeartbeat struct {
 // ClientMonitor is the latest heartbeat snapshot kept in memory. It is keyed
 // by clientId because several clients may share one hostId.
 type ClientMonitor struct {
+	Software   *release.Status  `json:"software,omitempty"`
 	ClientID   string           `json:"clientId"`
 	HostID     string           `json:"hostId"`
 	WorkerURL  string           `json:"workerUrl"`
@@ -140,6 +143,8 @@ type ClientResourceStatus struct {
 // ClientView is the API view of one mahoujin-client: liveness, declared
 // resources, pipeline coverage and the GPU usage it reports.
 type ClientView struct {
+	LatestVersion string                 `json:"latestVersion,omitempty"`
+	Software      *release.Status        `json:"software,omitempty"`
 	ClientID      string                 `json:"clientId"`
 	HostID        string                 `json:"hostId"`
 	WorkerURL     string                 `json:"workerUrl"`

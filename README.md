@@ -86,10 +86,11 @@ Linux / macOS：
 release/
 ├── mahoujin                    # Windows 为 mahoujin.exe
 ├── mahoujin-client             # Windows 为 mahoujin-client.exe
+├── updater                     # Client 自动更新助手，Windows 为 updater.exe
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建只替换所选组件（`web/`、`mahoujin`、`mahoujin-client` 中实际构建的部分），保留输出目录中的其他文件。配置文件不再由构建生成，需要时用子命令创建：
+重复构建只替换所选组件（`web/`、`mahoujin`、`mahoujin-client`、`updater` 中实际构建的部分），保留输出目录中的其他文件。配置文件不再由构建生成，需要时用子命令创建：
 
 ```powershell
 .\release\mahoujin.exe init-config .\release\mahoujin.toml
@@ -108,6 +109,10 @@ release/
 配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
 
 监听成功后，日志会输出本机控制台 URL；监听所有网卡时还会输出局域网访问 URL。token 没放在命令行时，会读取 `MAHOUJIN_API_TOKEN` 或配置文件。命令行参数可能留在终端历史或被进程查看工具显示，共享机器上建议使用配置文件或环境变量。
+
+## Client 自动更新
+
+首次部署时将 `updater` 与 Client 放在同一目录，并在 Client 配置中填写 `update_public_key`。以后向 Server 的 `data_dir/client-updates/` 发布一次签名版本即可。Client 通过心跳发现新版，空闲后重启，启动失败会回滚。控制台的“客户端”页显示当前版本、最新版本及进度。见[构建和发布说明](docs/client-updates.md)。
 
 ## 运行日志
 

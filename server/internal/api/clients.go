@@ -64,6 +64,12 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 	for clientID, group := range groups {
 		view := model.ClientView{ClientID: clientID, GPUs: []model.GPUMetrics{}}
 		if group.monitor != nil {
+			view.Software = group.monitor.Software
+			if view.Software != nil {
+				if latest := a.latest(view.Software.Platform); latest != nil {
+					view.LatestVersion = latest.Version
+				}
+			}
 			view.HostID = group.monitor.HostID
 			view.WorkerURL = group.monitor.WorkerURL
 			view.PeerIP = group.monitor.PeerIP

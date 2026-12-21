@@ -95,6 +95,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 	jobs := scheduler.New(database, providers, absoluteDataDir, logger)
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
+	application.SetUpdateDir(filepath.Join(absoluteDataDir, "client-updates"))
 	if options.clientToken == "" {
 		logger.Warn("未配置 client token", "hint", "未启用 Client 心跳，无法接收执行能力")
 	}

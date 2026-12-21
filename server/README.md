@@ -1,6 +1,6 @@
 # Mahoujin Server
 
-Go 实现的中心调度器。生成资源由各机器的 `mahoujin-client` 配置并上报，server 只负责调度、调用 client、保存产物。普通提交客户端只需 HTTP，不需要安装本项目组件。
+Go 实现的中心调度器。生成资源由各机器的 `mahoujin-client` 配置并上报，Server 负责调度、调用 Client、保存产物和分发已签名的 Client 更新。普通提交客户端只需 HTTP，不需要安装本项目组件。
 
 ## 运行配置
 
@@ -53,6 +53,10 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 开发构建时 `web/dist` 在 `server/` 的上一级，所以用环境变量指一下；发布产物里 `web/` 在程序旁边，会自动加载。命令行中的 token 可能留在终端历史或被进程查看工具看到，共享机器上建议改用 `MAHOUJIN_API_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
 
 `client token` 同时用于心跳和 server 调用 Client 执行接口，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
+
+## Client 版本
+
+Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json`。无需重启 Server。版本与升级状态可在“客户端”页查看。发布流程见[自动更新说明](../docs/client-updates.md)。
 
 ## 资源模型
 
@@ -183,6 +187,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/nodes/{id}/check` | 立即通过 Client 执行接口 健康检查并返回最新资源 |
 | `POST /api/v1/nodes/{id}/discover` | 立即通过 Client 执行接口 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
+| `GET /api/v1/client/updates/{platform}/{sha256}` | 下载对应平台当前发布的 Client，仅接受 Client token |
 | `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
 | `GET /api/v1/pipelines` | 全部 Client 发布的只读管线目录，含说明、版本、输入输出契约与资源状态 |

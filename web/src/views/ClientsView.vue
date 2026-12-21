@@ -5,6 +5,7 @@ import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import ClientVersion from '../components/ClientVersion.vue'
 import UsageBar from '../components/UsageBar.vue'
 import { useResourcePolling } from '../composables/useResourcePolling'
 import { resourceAvailable } from '../utils/resourceStatus'
@@ -27,6 +28,8 @@ const filteredClients = computed(() => {
       client.clientId,
       client.hostId,
       client.workerUrl,
+      client.software?.version,
+      client.software?.platform,
       ...client.resources.map((resource) => resource.name),
       ...client.resources.flatMap((resource) => resource.pipelines),
     ]
@@ -116,7 +119,7 @@ useResourcePolling(clients.load)
       <div class="filter-bar">
         <div class="search-input">
           <Search :size="17" />
-          <input v-model="search" type="search" placeholder="搜索 clientId、hostId、资源或管线…" aria-label="搜索客户端" />
+          <input v-model="search" type="search" placeholder="搜索客户端、版本、平台、资源或管线…" aria-label="搜索客户端" />
         </div>
         <div class="filter-bar__right">
           <label class="filter-check"><input v-model="onlineOnly" type="checkbox" />仅在线</label>
@@ -140,6 +143,8 @@ useResourcePolling(clients.load)
               <StatusBadge v-if="client.runningJobs" status="busy" :label="`${client.runningJobs} 个任务`" />
             </div>
           </header>
+
+          <ClientVersion v-if="client.software" :software="client.software" :latest="client.latestVersion" :online="client.online" />
 
           <div class="client-card__stats">
             <div><span>资源</span><strong>{{ client.resourceCount }}</strong></div>

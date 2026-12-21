@@ -486,3 +486,14 @@ func requireAffected(result sql.Result) error {
 	}
 	return nil
 }
+
+// A paused Client may still have pinned resources missing from the latest
+// heartbeat. Include all its routes, pending slots and quarantined hosts.
+func (s *Store) CanRestartClient(ctx context.Context, client string) (bool, error) {
+	var ready bool
+	err := s.db.QueryRowContext(ctx, `SELECT NOT EXISTS(
+ SELECT 1 FROM nodes n WHERE n.client_id=? AND (
+ n.enabled=1 OR EXISTS(SELECT 1 FROM jobs j WHERE j.node_id=n.id AND (j.status='running' OR j.slot_held=1))
+ OR EXISTS(SELECT 1 FROM host_blocks h WHERE h.host_id=n.host_id)))`, client).Scan(&ready)
+	return ready, err
+}

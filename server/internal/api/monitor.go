@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"mahoujin/contracts/release"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/store"
@@ -71,6 +72,7 @@ func cloneSystem(system *model.SystemMetrics) *model.SystemMetrics {
 
 func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time, peerIP string) (model.ClientMonitor, string) {
 	monitor := model.ClientMonitor{
+		Software: heartbeat.Software,
 		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, WorkerURL: heartbeat.WorkerURL, PeerIP: peerIP,
 		ReceivedAt: receivedAt.UTC(), System: cloneSystem(heartbeat.System), GPUs: cloneGPUs(heartbeat.GPUs),
 		Resources: cloneResources(heartbeat.Resources),
@@ -141,10 +143,10 @@ func (a *API) SetClientToken(token string) {
 	a.clientToken = token
 }
 
-func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Request) {
+func (a *API) authorizeClient(writer http.ResponseWriter, request *http.Request) bool {
 	if a.clientToken == "" {
 		writeError(writer, http.StatusServiceUnavailable, "client_disabled", "Server 未配置 MAHOUJIN_CLIENT_TOKEN 或 --client-token")
-		return
+		return false
 	}
 	token := ""
 	if authorization := request.Header.Get("Authorization"); strings.HasPrefix(authorization, "Bearer ") {
@@ -152,8 +154,12 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	}
 	if subtle.ConstantTimeCompare([]byte(token), []byte(a.clientToken)) != 1 {
 		writeError(writer, http.StatusUnauthorized, "unauthorized", "无效或缺失的 client token")
-		return
+		return false
 	}
+	return true
+}
+
+func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Request) {
 	var heartbeat model.ClientHeartbeat
 	if err := decodeJSON(writer, request, &heartbeat); err != nil {
 		a.handleError(writer, err)
@@ -194,6 +200,25 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		a.handleError(writer, err)
 		return
 	}
+	var update *release.Manifest
+	paused := false
+	if software := heartbeat.Software; software != nil {
+		if !software.Valid() {
+			a.handleError(writer, invalid("无效的 Client 版本或更新状态"))
+			return
+		}
+		if latest := a.latest(software.Platform); latest != nil && release.Newer(latest.Version, software.Version) {
+			update = latest
+		}
+		paused = software.Paused()
+		if paused {
+			// Keep bindings and publications intact so running jobs can finish,
+			// but disable new claims before checking capacity.
+			for i := range resources {
+				resources[i].Enabled = false
+			}
+		}
+	}
 	heartbeat.Resources = resources
 	if len(resources) > 0 {
 		workerURL, err := normalizeWorkerURL(heartbeat.WorkerURL)
@@ -215,13 +240,21 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		a.handleError(writer, err)
 		return
 	}
+	ready := false
+	if paused {
+		ready, err = a.store.CanRestartClient(request.Context(), heartbeat.ClientID)
+		if err != nil {
+			a.handleError(writer, err)
+			return
+		}
+	}
 	monitor, event := a.monitor.record(heartbeat, receivedAt, peerAddress(request))
 	if event != "" {
 		a.logger.Info(event, "client_id", monitor.ClientID, "host_id", monitor.HostID, "resources", len(monitor.Resources))
 	}
 	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"monitor": monitor, "resources": nodes, "warnings": warnings,
+		"monitor": monitor, "resources": nodes, "warnings": warnings, "update": update, "restartReady": ready,
 	})
 }
 

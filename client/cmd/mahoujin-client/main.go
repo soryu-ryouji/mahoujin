@@ -23,6 +23,7 @@ import (
 	"mahoujin/client/internal/metrics"
 	"mahoujin/client/internal/resource"
 	"mahoujin/client/internal/transport"
+	"mahoujin/client/internal/update"
 	"mahoujin/client/worker"
 	"mahoujin/contracts/model"
 	"mahoujin/logging"
@@ -36,6 +37,7 @@ const (
 )
 
 type clientConfig struct {
+	UpdateKey    string
 	logs         logging.Options
 	ServerURL    string
 	ClientID     string
@@ -52,6 +54,10 @@ type clientConfig struct {
 var clientNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(update.Version)
+		return
+	}
 	if handled, err := runClientSubcommand(os.Args[1:]); handled {
 		if errors.Is(err, flag.ErrHelp) {
 			return
@@ -175,7 +181,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 		}
 	}
 	return clientConfig{
-		logs:      *logs,
+		logs: *logs, UpdateKey: strings.TrimSpace(file.UpdatePublicKey),
 		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
 		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
 		Interval: *interval, Once: *once, Resources: resources,
@@ -308,6 +314,12 @@ func joinKinds(kinds []model.PipelineKind) string {
 }
 
 func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
+	updater, err := update.New(options.UpdateKey, options.Once, logger)
+	if err != nil {
+		return err
+	}
+	// Finish the handoff only after the local HTTP server has shut down.
+	defer updater.Close()
 	var advertised []model.ClientResource
 	if len(options.Resources) == 0 {
 		logger.Info("仅上报主机监控", "client_id", options.ClientID, "server", options.ServerURL)
@@ -414,7 +426,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 		payload := heartbeat.Payload{
 			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
-			System: systemMetrics, GPUs: gpus, Resources: resources,
+			System: systemMetrics, GPUs: gpus, Resources: resources, Software: updater.Status(),
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		now := time.Now()
@@ -458,6 +470,15 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 				resources = advertised
 			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
+			if !options.Once {
+				restart, err := updater.Advance(ctx, options.ServerURL, options.Token, result.Update, result.RestartReady)
+				if err != nil {
+					return err
+				}
+				if restart {
+					return nil
+				}
+			}
 		}
 		if options.Once {
 			return heartbeatErr

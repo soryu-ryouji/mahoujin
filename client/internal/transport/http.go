@@ -10,12 +10,15 @@ import (
 	"strings"
 
 	"mahoujin/client/internal/heartbeat"
+	"mahoujin/contracts/release"
 )
 
 // HeartbeatResult is the server acknowledgement. Warnings explain resources the
 // server accepted but cannot schedule yet, such as conflicting pipeline definitions.
 type HeartbeatResult struct {
-	Warnings []string `json:"warnings"`
+	Update       *release.Manifest `json:"update,omitempty"`
+	RestartReady bool              `json:"restartReady"`
+	Warnings     []string          `json:"warnings"`
 }
 
 func PostHeartbeat(ctx context.Context, client *http.Client, serverURL, token string, payload heartbeat.Payload) (HeartbeatResult, error) {
