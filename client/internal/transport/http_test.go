@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"mahoujin/client/internal/heartbeat"
-	"mahoujin/client/internal/resource"
+	"mahoujin/contracts/model"
 )
 
 func TestHeartbeatContractExample(t *testing.T) {
@@ -51,17 +51,17 @@ func TestPostHeartbeat(t *testing.T) {
 		if payload.HostID != "host-a" || len(payload.GPUs) != 1 || *payload.GPUs[0].Utilization != utilization {
 			t.Errorf("payload = %#v", payload)
 		}
-		if len(payload.Resources) != 1 || payload.Resources[0].ID != "comfyui" || payload.AgentURL != "http://192.168.1.11:9100" ||
+		if len(payload.Resources) != 1 || payload.Resources[0].ID != "comfyui" || payload.WorkerURL != "http://192.168.1.11:9100" ||
 			!payload.Resources[0].AutoPipelines {
-			t.Errorf("resources = %#v, agentUrl = %q", payload.Resources, payload.AgentURL)
+			t.Errorf("resources = %#v, workerUrl = %q", payload.Resources, payload.WorkerURL)
 		}
 		writer.Write([]byte(`{"resources":[],"warnings":["管线 image 不存在"]}`))
 	}))
 	defer server.Close()
 	payload := heartbeat.Payload{
-		ClientID: "client-a", HostID: "host-a", AgentURL: "http://192.168.1.11:9100",
+		ClientID: "client-a", HostID: "host-a", WorkerURL: "http://192.168.1.11:9100",
 		GPUs:      []heartbeat.GPUMetrics{{Index: 0, Utilization: &utilization}},
-		Resources: []resource.Resource{{ID: "comfyui", Name: "ComfyUI", Provider: "comfyui", BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, AutoPipelines: true, Enabled: true}},
+		Resources: []model.ClientResource{{ID: "comfyui", Name: "ComfyUI", Provider: "comfyui", Pipelines: []string{"image"}, AutoPipelines: true, Enabled: true}},
 	}
 	result, err := PostHeartbeat(context.Background(), server.Client(), server.URL, "secret", payload)
 	if err != nil {

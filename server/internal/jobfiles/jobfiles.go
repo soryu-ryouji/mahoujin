@@ -33,10 +33,18 @@ func Path(dataDir, id string) string {
 }
 
 var mediaExtensions = map[string]string{
-	"image/png":  ".png",
-	"image/jpeg": ".jpg",
-	"image/webp": ".webp",
-	"image/gif":  ".gif",
+	"audio/mpeg":  ".mp3",
+	"audio/mp3":   ".mp3",
+	"audio/wav":   ".wav",
+	"audio/x-wav": ".wav",
+	"audio/flac":  ".flac",
+	"audio/ogg":   ".ogg",
+	"audio/opus":  ".opus",
+	"audio/mp4":   ".m4a",
+	"image/png":   ".png",
+	"image/jpeg":  ".jpg",
+	"image/webp":  ".webp",
+	"image/gif":   ".gif",
 }
 
 // Extension 决定上传到 ComfyUI 时的扩展名：优先用原始文件名，其次按媒体类型。

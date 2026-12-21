@@ -7,13 +7,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"mahoujin/server/internal/model"
+	"mahoujin/server/internal/provider"
 )
 
 const (
@@ -41,6 +44,8 @@ func cloneResources(resources []model.ClientResource) []model.ClientResource {
 	for index, resource := range resources {
 		copied[index] = resource
 		copied[index].Pipelines = append([]string{}, resource.Pipelines...)
+		copied[index].Capability.Kinds = slices.Clone(resource.Capability.Kinds)
+		copied[index].Capability.Example = slices.Clone(resource.Capability.Example)
 	}
 	return copied
 }
@@ -63,20 +68,30 @@ func cloneSystem(system *model.SystemMetrics) *model.SystemMetrics {
 	return &copied
 }
 
-func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time, peerIP string) model.ClientMonitor {
+func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time, peerIP string) (model.ClientMonitor, string) {
 	monitor := model.ClientMonitor{
-		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, AgentURL: heartbeat.AgentURL, PeerIP: peerIP,
+		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, WorkerURL: heartbeat.WorkerURL, PeerIP: peerIP,
 		ReceivedAt: receivedAt.UTC(), System: cloneSystem(heartbeat.System), GPUs: cloneGPUs(heartbeat.GPUs),
 		Resources: cloneResources(heartbeat.Resources),
 	}
 	m.mu.Lock()
+	previous, exists := m.clients[heartbeat.ClientID]
 	m.clients[heartbeat.ClientID] = monitor
 	m.mu.Unlock()
-	return monitor
+	switch {
+	case !exists:
+		return monitor, "Client 已连接"
+	case receivedAt.Sub(previous.ReceivedAt) > monitorStaleAfter:
+		return monitor, "Client 已恢复连接"
+	case previous.HostID != monitor.HostID || previous.WorkerURL != monitor.WorkerURL || !reflect.DeepEqual(previous.Resources, monitor.Resources):
+		return monitor, "Client 资源已更新"
+	default:
+		return monitor, ""
+	}
 }
 
 // peerAddress 是 TCP 对端的 IP。Server 直接监听时它就是 client 的真实来源地址；
-// 放在 Server 前面的反向代理会改变这个值，此时应看 client 上报的 agent 地址。
+// 放在 Server 前面的反向代理会改变这个值，此时应看 client 上报的 worker 地址。
 func peerAddress(request *http.Request) string {
 	host, _, err := net.SplitHostPort(request.RemoteAddr)
 	if err != nil {
@@ -169,50 +184,44 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	if heartbeat.GPUs == nil {
 		heartbeat.GPUs = []model.GPUMetrics{}
 	}
-	// Filter retired resources before validating URLs, IDs or pipeline names:
-	// an obsolete entry must not prevent a healthy ComfyUI heartbeat.
 	if len(heartbeat.Resources) > maxClientResources {
 		a.handleError(writer, invalid("单个 client 上报的资源不能超过 %d 个", maxClientResources))
 		return
 	}
-	warnings := []string{}
-	active := heartbeat.Resources[:0]
-	for _, resource := range heartbeat.Resources {
-		if strings.EqualFold(strings.TrimSpace(string(resource.Provider)), string(model.ProviderYuE2)) {
-			warnings = append(warnings, fmt.Sprintf("资源 %s 的 YuE2 已下线，已忽略；请从 client 配置中移除", resource.ID))
-			continue
-		}
-		active = append(active, resource)
-	}
-	resources, err := normalizeClientResources(active)
+	resources, err := normalizeClientResources(heartbeat.Resources)
 	if err != nil {
 		a.handleError(writer, err)
 		return
 	}
 	heartbeat.Resources = resources
 	if len(resources) > 0 {
-		agentURL, err := normalizeAgentURL(heartbeat.AgentURL)
+		workerURL, err := normalizeWorkerURL(heartbeat.WorkerURL)
 		if err != nil {
 			a.handleError(writer, err)
 			return
 		}
-		heartbeat.AgentURL = agentURL
+		heartbeat.WorkerURL = workerURL
 	} else {
-		heartbeat.AgentURL = ""
+		heartbeat.WorkerURL = ""
 	}
 	receivedAt := time.Now()
-	nodes, err := a.store.SyncClientResources(request.Context(), heartbeat, heartbeat.AgentURL, receivedAt)
+	nodes, err := a.store.SyncClientResources(request.Context(), heartbeat, heartbeat.WorkerURL, receivedAt)
 	if err != nil {
 		a.handleError(writer, err)
 		return
 	}
-	warnings = append(warnings, a.resourceWarnings(request.Context(), nodes)...)
-	monitor := a.monitor.record(heartbeat, receivedAt, peerAddress(request))
+	warnings := a.resourceWarnings(request.Context(), nodes)
+	monitor, event := a.monitor.record(heartbeat, receivedAt, peerAddress(request))
+	if event != "" {
+		a.logger.Info(event, "client_id", monitor.ClientID, "host_id", monitor.HostID, "resources", len(monitor.Resources))
+	}
 	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"monitor": monitor, "resources": nodes, "warnings": warnings,
 	})
 }
+
+var bindingPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func normalizeClientResources(input []model.ClientResource) ([]model.ClientResource, error) {
 	resources := make([]model.ClientResource, 0, len(input))
@@ -237,11 +246,17 @@ func normalizeClientResources(input []model.ClientResource) ([]model.ClientResou
 		if !providerPattern.MatchString(string(resource.Provider)) {
 			return nil, invalid("资源 %s 的 provider 无效：%s", resource.ID, resource.Provider)
 		}
-		baseURL, err := normalizeResourceBaseURL(resource.BaseURL)
-		if err != nil {
-			return nil, err
+		cap := resource.Capability
+		if !bindingPattern.MatchString(resource.Binding) || cap.ID != resource.Provider || strings.TrimSpace(cap.Label) == "" || len(cap.Label) > 100 ||
+			len(cap.Kinds) == 0 || len(cap.Kinds) > 32 || cap.Discovery != resource.AutoPipelines ||
+			(cap.Target != provider.Host && cap.Target != provider.Slots) || resource.Capacity < 1 || resource.Capacity > 128 || (cap.Target == provider.Host && resource.Capacity != 1) {
+			return nil, invalid("资源 %s 的能力声明、绑定或并发数无效", resource.ID)
 		}
-		resource.BaseURL = baseURL
+		for i, k := range cap.Kinds {
+			if !namePattern.MatchString(string(k)) || slices.Contains(cap.Kinds[:i], k) {
+				return nil, invalid("资源 %s 的类型声明无效", resource.ID)
+			}
+		}
 		if len(resource.Pipelines) > maxPipelinesPerResource {
 			return nil, invalid("资源 %s 关联的管线不能超过 %d 个", resource.ID, maxPipelinesPerResource)
 		}
@@ -264,17 +279,17 @@ func normalizeClientResources(input []model.ClientResource) ([]model.ClientResou
 	return resources, nil
 }
 
-func normalizeAgentURL(value string) (string, error) {
+func normalizeWorkerURL(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", invalid("上报资源时必须提供可访问的 agentUrl")
+		return "", invalid("上报资源时必须提供可访问的 workerUrl")
 	}
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
-		return "", invalid("agentUrl 必须是有效的 HTTP(S) 地址，且不能包含用户信息")
+		return "", invalid("workerUrl 必须是有效的 HTTP(S) 地址，且不能包含用户信息")
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
-		return "", invalid("agentUrl 必须是 client agent 的根地址，不能包含路径、查询参数或片段")
+		return "", invalid("workerUrl 必须是 Client 执行服务的根地址，不能包含路径、查询参数或片段")
 	}
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
@@ -296,8 +311,8 @@ func (a *API) resourceWarnings(ctx context.Context, nodes []model.Node) []string
 				warnings = append(warnings, fmt.Sprintf("资源 %s 声明的管线 %s 不存在，不会用于调度", node.Name, name))
 				continue
 			}
-			if pipeline.Provider != node.Provider {
-				warnings = append(warnings, fmt.Sprintf("资源 %s 的 provider 与管线 %s 不匹配，不会用于调度", node.Name, name))
+			if pipeline.Provider != node.Provider || !slices.Contains(node.Capability.Kinds, pipeline.Kind) {
+				warnings = append(warnings, fmt.Sprintf("资源 %s 的 provider 或类型与管线 %s 不匹配，不会用于调度", node.Name, name))
 			}
 		}
 	}

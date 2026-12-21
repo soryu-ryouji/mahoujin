@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -24,7 +24,7 @@ func TestAuthenticationCRUDAndIdempotentJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	providers := provider.NewRegistry(comfyui.NewClient())
+	providers := provider.NewRegistry(comfyui.Definition(comfyui.NewClient()))
 	jobs := scheduler.New(storage, providers, t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	application := New(storage, jobs, "secret", "", slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -39,7 +39,7 @@ func TestAuthenticationCRUDAndIdempotentJobs(t *testing.T) {
 	updatePipeline := `{"kind":"image","provider":"comfyui","description":"updated","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`
 	response = performRequest(application, http.MethodPut, "/api/v1/pipelines/character-image", updatePipeline, "secret")
 	assertStatus(t, response, http.StatusOK)
-	nodeBody := `{"clientId":"client-a","hostId":"pc-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","name":"PC A / ComfyUI","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":["character-image"],"enabled":true}]}`
+	nodeBody := `{"clientId":"client-a","hostId":"pc-a","workerUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","name":"PC A / ComfyUI","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":["character-image"],"enabled":true}]}`
 	application.SetClientToken("client-secret")
 	response = performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", nodeBody, "client-secret")
 	assertStatus(t, response, http.StatusOK)
@@ -114,7 +114,7 @@ func TestPipelineProviderAndKindValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, nil, "secret", "", nil)
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(comfyui.NewClient())), t.TempDir(), nil), "secret", "", nil)
 	const route = "/api/v1/pipelines"
 	const custom = `{"name":"custom","kind":"audio","provider":"comfyui","config":{"workflow":{"1":{"class_type":"CustomOutput","inputs":{}}}}}`
 	for _, body := range []string{
@@ -150,15 +150,15 @@ func TestRejectsInvalidClientResourcesAndMissingIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.NewClient()), t.TempDir(), nil), "secret", "", nil)
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(comfyui.NewClient())), t.TempDir(), nil), "secret", "", nil)
 	application.SetClientToken("client-secret")
-	invalidResource := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"file:///tmp/socket","pipelines":[],"enabled":true}]}`
+	invalidResource := `{"clientId":"client-a","hostId":"host-a","workerUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"file:///tmp/socket","pipelines":[],"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", invalidResource, "client-secret"), http.StatusBadRequest)
-	missingAgent := `{"clientId":"client-a","hostId":"host-a","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":[],"enabled":true}]}`
+	missingAgent := `{"clientId":"client-a","hostId":"host-a","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":[],"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", missingAgent, "client-secret"), http.StatusBadRequest)
-	agentWithPath := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100/mahoujin","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":[],"enabled":true}]}`
+	agentWithPath := `{"clientId":"client-a","hostId":"host-a","workerUrl":"http://127.0.0.1:9100/mahoujin","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":[],"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", agentWithPath, "client-secret"), http.StatusBadRequest)
-	duplicate := `{"clientId":"client-a","hostId":"host-a","agentUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8188","pipelines":[],"enabled":true},{"id":"comfyui","provider":"comfyui","baseUrl":"http://127.0.0.1:8189","pipelines":[],"enabled":true}]}`
+	duplicate := `{"clientId":"client-a","hostId":"host-a","workerUrl":"http://127.0.0.1:9100","gpus":[],"resources":[{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":[],"enabled":true},{"id":"comfyui","provider":"comfyui","capacity":1,"capability":{"id":"comfyui","label":"ComfyUI","target":"host","kinds":["image","audio","3d"],"discovery":false,"workflowWrite":false,"fileUpload":true},"binding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pipelines":[],"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", duplicate, "client-secret"), http.StatusBadRequest)
 	response := performRequest(application, http.MethodPost, "/api/v1/jobs", `{}`, "secret")
 	assertStatus(t, response, http.StatusBadRequest)

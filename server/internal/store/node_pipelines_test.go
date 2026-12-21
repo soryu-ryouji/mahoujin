@@ -21,8 +21,8 @@ func TestAutoPipelinesBecomeEffectiveAndClearWhenDisabled(t *testing.T) {
 	discoveredAt := now.Add(-time.Minute)
 	node := model.Node{
 		ID: NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
-		BaseURL: "http://127.0.0.1:8188", LocalURL: "http://127.0.0.1:8188", HostID: "host-a",
-		ClientID: "client-a", ResourceID: "comfyui", AgentURL: "http://127.0.0.1:9100",
+		BaseURL: "http://127.0.0.1:8188", HostID: "host-a",
+		ClientID: "client-a", ResourceID: "comfyui", WorkerURL: "http://127.0.0.1:9100",
 		ManualPipelines: []string{"manual"}, DiscoveredPipelines: []string{"auto", "manual"},
 		AutoPipelines: true, LastDiscoveredAt: &discoveredAt, Enabled: true, Health: model.HealthOnline,
 		CreatedAt: now, UpdatedAt: now,
@@ -40,6 +40,9 @@ func TestAutoPipelinesBecomeEffectiveAndClearWhenDisabled(t *testing.T) {
 		t.Fatalf("effective pipelines = %#v", created)
 	}
 
+	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: "auto", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Config: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
 	job := model.Job{ID: "job-auto", IdempotencyKey: "job-auto", Pipeline: "auto",
 		Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Input: []byte(`{}`),
 		Status: model.JobQueued, MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}
@@ -54,8 +57,8 @@ func TestAutoPipelinesBecomeEffectiveAndClearWhenDisabled(t *testing.T) {
 	}
 
 	// A heartbeat that opts out of auto discovery keeps manual pipelines only.
-	heartbeat := model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", Resources: []model.ClientResource{{
-		ID: "comfyui", Name: "PC A", Provider: model.ProviderComfyUI, BaseURL: "http://127.0.0.1:8188",
+	heartbeat := model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", Resources: []model.ClientResource{{Capability: model.Capability{Target: "host", Kinds: []model.PipelineKind{"image"}}, Capacity: 1, Binding: "v1",
+		ID: "comfyui", Name: "PC A", Provider: model.ProviderComfyUI,
 		Pipelines: []string{"manual"}, AutoPipelines: false, Enabled: true,
 	}}}
 	if _, err := storage.SyncClientResources(ctx, heartbeat, "http://127.0.0.1:9100", now.Add(time.Second)); err != nil {

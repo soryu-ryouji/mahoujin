@@ -22,7 +22,7 @@ token = "替换为管理 token"
 # log_format = "console"
 # log_level = "info"
 
-# client 心跳与 agent 专用 token；必须与每个 client 的 token 一致。
+# client 心跳与 执行接口专用 token；必须与每个 client 的 token 一致。
 client_token = "替换为节点 token"
 
 # 数据目录（SQLite 和产物）。
@@ -30,6 +30,8 @@ data_dir = "./data"
 
 # 可选：前端静态目录；留空使用程序旁的 web/。
 # web_dir = "./web"
+
+# GPU 和云端服务均由 mahoujin-client.toml 的 [[resources]] 声明。
 `
 
 // runServerSubcommand handles commands that do not start the server. The bool

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"mahoujin/server/internal/model"
+	"mahoujin/contracts/model"
 )
 
 func TestDiscoverModelsAndWorkflows(t *testing.T) {

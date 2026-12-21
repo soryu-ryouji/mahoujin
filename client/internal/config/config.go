@@ -14,6 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"mahoujin/client/internal/resource"
+	"mahoujin/contracts/model"
 )
 
 const (
@@ -23,6 +24,7 @@ const (
 	maxConfigFileBytes = 1 << 20
 )
 
+var providerPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // File is the on-disk client configuration. Command-line flags override these
@@ -45,13 +47,19 @@ type File struct {
 // Pipelines is a pointer so an explicit `pipelines = []` can be distinguished
 // from an omitted key.
 type Resource struct {
-	ID            string    `toml:"id"`
-	Name          string    `toml:"name"`
-	Provider      string    `toml:"provider"`
-	BaseURL       string    `toml:"base_url"`
-	Pipelines     *[]string `toml:"pipelines"`
-	AutoPipelines *bool     `toml:"auto_pipelines"`
-	Enabled       *bool     `toml:"enabled"`
+	TokenEnv           string               `toml:"token_env"`
+	Capacity           *int                 `toml:"capacity"`
+	Kinds              []model.PipelineKind `toml:"kinds"`
+	AllowWorkflowWrite bool                 `toml:"allow_workflow_write"`
+	AllowFileUpload    *bool                `toml:"allow_file_upload"`
+	ComfyKeyEnv        string               `toml:"comfy_api_key_env"`
+	ID                 string               `toml:"id"`
+	Name               string               `toml:"name"`
+	Provider           string               `toml:"provider"`
+	BaseURL            string               `toml:"base_url"`
+	Pipelines          *[]string            `toml:"pipelines"`
+	AutoPipelines      *bool                `toml:"auto_pipelines"`
+	Enabled            *bool                `toml:"enabled"`
 }
 
 // Load reads and validates a TOML configuration file. Unknown fields are
@@ -123,8 +131,8 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		if len([]rune(name)) > MaxNameRunes {
 			return nil, fmt.Errorf("资源 %s 的 name 不能超过 %d 个字符", id, MaxNameRunes)
 		}
-		if provider != "comfyui" {
-			return nil, fmt.Errorf("资源 %s 的 provider %q 不受支持；只允许 comfyui，请移除旧资源配置", id, item.Provider)
+		if !providerPattern.MatchString(provider) {
+			return nil, fmt.Errorf("资源 %s 的 provider %q 格式无效", id, item.Provider)
 		}
 		baseURL, err := normalizeURL(item.BaseURL)
 		if err != nil {
@@ -151,7 +159,7 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 			pipelines = append(pipelines, pipeline)
 		}
 		// An explicit empty list selects manual mode, unlike an omitted field.
-		autoPipelines := item.Pipelines == nil
+		autoPipelines := item.Pipelines == nil && provider == "comfyui"
 		if item.AutoPipelines != nil {
 			autoPipelines = *item.AutoPipelines
 		}
@@ -159,8 +167,16 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		if item.Enabled != nil {
 			enabled = *item.Enabled
 		}
+		capacity := 1
+		if item.Capacity != nil {
+			capacity = *item.Capacity
+		}
+		if capacity < 1 || capacity > 128 || (item.Kinds != nil && len(item.Kinds) == 0) {
+			return nil, fmt.Errorf("资源 %s 需要 1-128 的 capacity，kinds 不可为空", id)
+		}
 		result = append(result, resource.Resource{
-			ID: id, Name: name, Provider: provider, BaseURL: baseURL, Pipelines: pipelines,
+			TokenEnv: strings.TrimSpace(item.TokenEnv), Capacity: capacity, Kinds: item.Kinds, AllowWorkflowWrite: item.AllowWorkflowWrite, AllowFileUpload: item.AllowFileUpload,
+			ComfyKeyEnv: strings.TrimSpace(item.ComfyKeyEnv), ID: id, Name: name, Provider: provider, BaseURL: baseURL, Pipelines: pipelines,
 			AutoPipelines: autoPipelines, Enabled: enabled,
 		})
 	}

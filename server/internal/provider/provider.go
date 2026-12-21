@@ -2,112 +2,183 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
+	"slices"
+	"strings"
 
+	wire "mahoujin/contracts/provider"
 	"mahoujin/server/internal/model"
 )
 
-// SafeError means the provider definitely did not accept any remote work.
-type SafeError struct{ Err error }
+const Host = wire.Host
+const Slots = wire.Slots
 
-func (e *SafeError) Error() string { return e.Err.Error() }
-func (e *SafeError) Unwrap() error { return e.Err }
+type RemoteArtifact = wire.RemoteArtifact
+type Provider = wire.Provider
+type Discoverer = wire.Discoverer
+type WorkflowWriter = wire.WorkflowWriter
+type FileUploader = wire.FileUploader
+type Descriptor = wire.Descriptor
+type Definition = wire.Definition
+type Request = wire.Request
+type Response = wire.Response
 
-func Safe(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &SafeError{Err: err}
-}
+var Safe = wire.Safe
+var IsSafe = wire.IsSafe
+var IsRetryable = wire.IsRetryable
+var IsRemoteStatus = wire.IsRemoteStatus
+var ErrWorkflowExists = wire.ErrWorkflowExists
 
-func IsSafe(err error) bool {
-	var safe *SafeError
-	return errors.As(err, &safe)
-}
-
-// RetryableError means no remote work was accepted and the same request can be retried.
-type RetryableError struct{ Err error }
-
-func (e *RetryableError) Error() string { return e.Err.Error() }
-func (e *RetryableError) Unwrap() error { return e.Err }
-
-func Retryable(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &RetryableError{Err: err}
-}
-
-func IsRetryable(err error) bool {
-	var retryable *RetryableError
-	return errors.As(err, &retryable)
-}
-
-// RemoteStatusError means the remote job has reached a terminal state.
-type RemoteStatusError struct{ Err error }
-
-func (e *RemoteStatusError) Error() string { return e.Err.Error() }
-func (e *RemoteStatusError) Unwrap() error { return e.Err }
-
-func RemoteStatus(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &RemoteStatusError{Err: err}
-}
-
-func IsRemoteStatus(err error) bool {
-	var remote *RemoteStatusError
-	return errors.As(err, &remote)
-}
-
-type RemoteArtifact struct {
-	Name      string
-	MediaType string
-	Reference string
-}
-
-type Provider interface {
-	Check(ctx context.Context, node model.Node) error
-	// Submit may return both a remote ID and an error: work was accepted but
-	// must be cancelled, never retried or collected as a successful result.
-	// With no ID, only Safe and Retryable guarantee that no work was accepted.
-	Submit(ctx context.Context, node model.Node, pipeline model.Pipeline, input []byte, jobID string) (string, error)
-	Wait(ctx context.Context, node model.Node, remoteJobID string) ([]RemoteArtifact, error)
-	Download(ctx context.Context, node model.Node, artifact RemoteArtifact, destination io.Writer) error
-	Cancel(ctx context.Context, node model.Node, remoteJobID string) error
-}
-
-type Discoverer interface {
-	Discover(ctx context.Context, node model.Node) (model.NodeDiscovery, error)
-}
-
-// WorkflowWriter is implemented by providers that can persist workflows back
-// to the resource machine.
-type WorkflowWriter interface {
-	SaveWorkflow(ctx context.Context, node model.Node, fileName string, body []byte, overwrite bool) error
-}
-
-// FileUploader 实现任务输入文件的上传：调度到节点后，把 dataDir 里的文件送到
-// 远端（例如 ComfyUI 的 input 目录），返回远端文件名供 workflow 模板替换。
-type FileUploader interface {
-	UploadFile(ctx context.Context, node model.Node, name, mediaType string, data io.Reader) (string, error)
+type NodeSource interface {
+	ListNodes(context.Context) ([]model.Node, error)
 }
 
 type Registry struct {
-	providers map[model.Provider]Provider
+	entries map[model.Provider]Definition
+	nodes   NodeSource
+	remote  *Remote
 }
 
-func NewRegistry(comfyui Provider) *Registry {
-	return &Registry{providers: map[model.Provider]Provider{model.ProviderComfyUI: comfyui}}
+func NewRemoteRegistry(token string, nodes NodeSource) *Registry {
+	return &Registry{nodes: nodes, remote: &Remote{http: NewWorkerHTTPClient(token)}}
 }
 
-func (r *Registry) Get(provider model.Provider) (Provider, error) {
-	implementation, ok := r.providers[provider]
-	if !ok {
-		return nil, fmt.Errorf("不支持的 Provider: %s", provider)
+func (r *Registry) catalog(ctx context.Context) (map[model.Provider]Definition, error) {
+	if r.remote == nil {
+		return r.entries, nil
 	}
-	return implementation, nil
+	result := map[model.Provider]Definition{}
+	nodes, err := r.nodes.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range nodes {
+		if !n.Enabled || n.Binding == "" {
+			continue
+		}
+		d, ok := result[n.Provider]
+		if !ok {
+			d = Definition{Descriptor: n.Capability, Driver: r.remote}
+		} else {
+			for _, k := range n.Capability.Kinds {
+				if !slices.Contains(d.Kinds, k) {
+					d.Kinds = append(d.Kinds, k)
+				}
+			}
+			d.FileUpload = d.FileUpload || n.Capability.FileUpload
+			d.Discovery = d.Discovery || n.Capability.Discovery
+			d.WorkflowWrite = d.WorkflowWrite || n.Capability.WorkflowWrite
+		}
+		result[n.Provider] = d
+	}
+	return result, nil
+}
+
+// An explicitly declared pipeline is validated by one matching Client.
+// Discovered definitions already carry a schema from their source Client.
+func (r *Registry) Validate(ctx context.Context, p model.PipelineInput, discovered bool) (*model.InputSchema, error) {
+	if r.remote == nil {
+		d, ok := r.entries[p.Provider]
+		if !ok || !slices.Contains(d.Kinds, p.Kind) {
+			return nil, fmt.Errorf("不支持的 Provider 或类型: %s / %s", p.Provider, p.Kind)
+		}
+		if err := d.ValidateConfig(p.Config); err != nil {
+			return nil, err
+		}
+		if d.Schema != nil {
+			return d.Schema(p.Config), nil
+		}
+		return nil, nil
+	}
+	if discovered {
+		return p.InputSchema, nil
+	}
+	nodes, err := r.nodes.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var last error
+	for _, n := range nodes {
+		if !model.Supports(n, p.Provider, p.Name, p.Kind, false) {
+			continue
+		}
+		res, err := r.remote.rpc(ctx, n, "validate", Request{Pipeline: &model.Pipeline{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: p.Config}})
+		if err == nil {
+			return res.Schema, nil
+		}
+		if IsSafe(err) {
+			return nil, err
+		}
+		last = err
+	}
+	if last != nil {
+		return nil, last
+	}
+	return nil, fmt.Errorf("没有 Client 声明管线 %s (%s / %s)", p.Name, p.Provider, p.Kind)
+}
+
+func (r *Registry) Capability(n model.Node) Descriptor {
+	if r.remote != nil {
+		return n.Capability
+	}
+	return r.entries[n.Provider].Descriptor
+}
+
+// NewRegistry accepts in-process test doubles. Production uses NewRemoteRegistry.
+func NewRegistry(defs ...Definition) *Registry {
+	r := &Registry{entries: map[model.Provider]Definition{}}
+	for _, d := range defs {
+		_, exists := r.entries[d.ID]
+		if exists || d.Driver == nil || d.ID == "" || len(d.Kinds) == 0 || d.ValidateConfig == nil || (d.Target != Host && d.Target != Slots) {
+			panic(fmt.Sprintf("invalid provider definition: %s", d.ID))
+		}
+		_, d.Discovery = d.Driver.(Discoverer)
+		_, d.WorkflowWrite = d.Driver.(WorkflowWriter)
+		_, d.FileUpload = d.Driver.(FileUploader)
+		r.entries[d.ID] = d
+	}
+	return r
+}
+
+// Match a single resource. A union of capabilities from different
+// Clients cannot satisfy one job. Busy resources may still queue work.
+func (r *Registry) Accepts(ctx context.Context, p model.Pipeline, upload bool) (Definition, bool, error) {
+	if r.remote == nil {
+		d, ok := r.entries[p.Provider]
+		return d, ok, nil
+	}
+	nodes, err := r.nodes.ListNodes(ctx)
+	if err != nil {
+		return Definition{}, false, err
+	}
+	for _, n := range nodes {
+		if model.Supports(n, p.Provider, p.Name, p.Kind, upload) {
+			return Definition{Descriptor: n.Capability, Driver: r.remote}, true, nil
+		}
+	}
+	return Definition{}, false, nil
+}
+
+func (r *Registry) Get(id model.Provider) (Provider, error) {
+	if r.remote != nil {
+		return r.remote, nil
+	}
+	d, ok := r.entries[id]
+	if !ok {
+		return nil, fmt.Errorf("不支持的 Provider: %s", id)
+	}
+	return d.Driver, nil
+}
+
+func (r *Registry) List(ctx context.Context) ([]Descriptor, error) {
+	entries, err := r.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Descriptor, 0, len(entries))
+	for _, d := range entries {
+		items = append(items, d.Descriptor)
+	}
+	slices.SortFunc(items, func(a, b Descriptor) int { return strings.Compare(string(a.ID), string(b.ID)) })
+	return items, nil
 }

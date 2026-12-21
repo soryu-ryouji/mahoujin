@@ -109,7 +109,7 @@ func (a *API) captureInputFiles(value any) (any, error) {
 				return nil, fmt.Errorf("data URL 内容为空")
 			}
 			if int64(len(data)) > maxJobFileBytes {
-				return nil, fmt.Errorf("内联文件不能超过 16 MiB，请改用 POST /api/v1/files")
+				return nil, fmt.Errorf("单个输入文件不能超过 16 MiB，请先压缩")
 			}
 			name := "reference" + jobfiles.Extension("", mediaType)
 			file, err := jobfiles.Save(a.dataDir(), ids.New("file"), name, mediaType, data)

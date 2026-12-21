@@ -21,7 +21,6 @@ import (
 	"mahoujin/server/internal/api"
 	"mahoujin/server/internal/config"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -92,9 +91,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 	}
 	defer database.Close()
 
-	comfyClient := comfyui.NewClient()
-	comfyClient.HTTPClient = provider.NewAgentHTTPClient(options.clientToken)
-	providers := provider.NewRegistry(comfyClient)
+	providers := provider.NewRemoteRegistry(options.clientToken, database)
 	jobs := scheduler.New(database, providers, absoluteDataDir, logger)
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)

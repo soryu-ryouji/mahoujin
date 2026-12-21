@@ -3,19 +3,19 @@ package api
 import (
 	"encoding/json"
 	"log/slog"
+	"mahoujin/client/worker"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
+
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -54,12 +54,12 @@ func TestDiscoverNodeImportsAndSynchronizesWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	providers := provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()})
+	providers := provider.NewRegistry(comfyui.Definition(&comfyui.Client{HTTPClient: comfy.Client()}))
 	application := New(storage, scheduler.New(storage, providers, t.TempDir(), nil), "secret", "", slog.New(slog.DiscardHandler))
 	now := time.Now()
 	node := model.Node{ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
-		BaseURL: comfy.URL, LocalURL: comfy.URL, HostID: "pc-a", ClientID: "client-a", ResourceID: "comfyui",
-		AgentURL: comfy.URL, Pipelines: []string{}, AutoPipelines: true, Enabled: true, Health: model.HealthUnknown,
+		BaseURL: comfy.URL, HostID: "pc-a", ClientID: "client-a", ResourceID: "comfyui",
+		WorkerURL: comfy.URL, Pipelines: []string{}, AutoPipelines: true, Enabled: true, Health: model.HealthUnknown,
 		CreatedAt: now, UpdatedAt: now}
 	if err := storage.CreateNode(t.Context(), node); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestImportWorkflowDoesNotOverwriteManualPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseName := discoveredPipelineName("text2img.json")
+	baseName := discoveredPipelineName(model.ProviderComfyUI, "text2img.json")
 	input := store.PipelineSyncInput{
 		BaseName: baseName, AlternateName: alternateDiscoveredPipelineName(baseName, node.ID, "text2img.json"),
 		Description: "imported", Config: config, Source: source,
@@ -206,12 +206,12 @@ func TestAutoDiscoveryAssociatesPipelinesWithResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(&comfyui.Client{HTTPClient: comfy.Client()}), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(&comfyui.Client{HTTPClient: comfy.Client()})), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
 	now := time.Now()
 	node := model.Node{
 		ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
-		BaseURL: comfy.URL, LocalURL: comfy.URL, HostID: "pc-a", ClientID: "client-a", ResourceID: "comfyui",
-		AgentURL: comfy.URL, Enabled: true, AutoPipelines: true, Health: model.HealthUnknown,
+		BaseURL: comfy.URL, HostID: "pc-a", ClientID: "client-a", ResourceID: "comfyui",
+		WorkerURL: comfy.URL, Enabled: true, AutoPipelines: true, Health: model.HealthUnknown,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := storage.CreateNode(t.Context(), node); err != nil {
@@ -229,7 +229,7 @@ func TestAutoDiscoveryAssociatesPipelinesWithResource(t *testing.T) {
 	if updated.LastDiscoveryAttemptAt == nil || updated.LastDiscoveredAt == nil || updated.DiscoveryError != "" {
 		t.Fatalf("discovery status = %#v", updated)
 	}
-	if err := storage.UpdateNodeHealth(t.Context(), node.ID, node.Provider, node.BaseURL, model.HealthOnline, "ok", now); err != nil {
+	if err := storage.UpdateNodeHealth(t.Context(), node.ID, node.Provider, node.BaseURL, node.Binding, model.HealthOnline, "ok", now); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = storage.GetNode(t.Context(), node.ID)
@@ -263,40 +263,14 @@ func TestHeartbeatTriggersAutoDiscoveryThroughAgent(t *testing.T) {
 		}
 	}))
 	defer comfy.Close()
-	target, err := url.Parse(comfy.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Header.Get("Authorization") != "Bearer client-secret" {
-			writeError(writer, http.StatusUnauthorized, "unauthorized", "missing agent token")
-			return
-		}
-		proxy := &httputil.ReverseProxy{Rewrite: func(out *httputil.ProxyRequest) {
-			suffix := strings.TrimPrefix(request.URL.Path, "/agent/v1/resources/comfyui")
-			if suffix == "" {
-				suffix = "/"
-			}
-			out.Out.URL.Scheme = target.Scheme
-			out.Out.URL.Host = target.Host
-			out.Out.URL.Path = suffix
-			out.Out.Host = target.Host
-		}}
-		proxy.ServeHTTP(writer, request)
-	}))
-	defer agent.Close()
-
+	heartbeat := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: comfy.URL, AutoPipelines: true, Enabled: true})
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	comfyClient := &comfyui.Client{HTTPClient: provider.NewAgentHTTPClient("client-secret")}
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyClient), t.TempDir(), slog.New(slog.DiscardHandler)), "secret", "", slog.New(slog.DiscardHandler))
+	application := New(storage, scheduler.New(storage, provider.NewRemoteRegistry("client-secret", storage), t.TempDir(), nil), "secret", "", nil)
 	application.SetClientToken("client-secret")
-	heartbeat := `{"clientId":"client-a","hostId":"host-a","agentUrl":"` + agent.URL +
-		`","gpus":[],"resources":[{"id":"comfyui","name":"ComfyUI","provider":"comfyui","baseUrl":"` + comfy.URL +
-		`","pipelines":[],"autoPipelines":true,"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeat, "client-secret"), http.StatusOK)
 
 	nodeID := store.NodeID("client-a", "comfyui")
@@ -323,15 +297,40 @@ func TestHeartbeatTriggersAutoDiscoveryThroughAgent(t *testing.T) {
 }
 
 func TestDiscoveredPipelineNames(t *testing.T) {
-	if got := discoveredPipelineName("文生图.json"); got != "comfyui-workflow" {
+	if got := discoveredPipelineName(model.ProviderComfyUI, "文生图.json"); got != "comfyui-workflow" {
 		t.Fatalf("Chinese workflow name = %q", got)
 	}
-	longName := discoveredPipelineName(strings.Repeat("long-name-", 20) + ".json")
+	longName := discoveredPipelineName(model.ProviderComfyUI, strings.Repeat("long-name-", 20)+".json")
 	if len(longName) > 64 || !namePattern.MatchString(longName) {
 		t.Fatalf("long pipeline name = %q", longName)
 	}
 	alternate := alternateDiscoveredPipelineName(longName, "node-a", "text2img.json")
 	if len(alternate) > 64 || alternate == longName || !namePattern.MatchString(alternate) {
 		t.Fatalf("alternate pipeline name = %q", alternate)
+	}
+}
+
+func TestSharedWorkflowBindsOnlyIdenticalProfilesAndGraphs(t *testing.T) {
+	a := newAgentAPI(t, false, http.NotFound)
+	register := func(id, path, graph string) string {
+		n := model.Node{ID: id, Name: id, Provider: "comfyui", HostID: id, BaseURL: "http://localhost", AutoPipelines: true}
+		if err := a.store.CreateNode(t.Context(), n); err != nil {
+			t.Fatal(err)
+		}
+		input, err := a.importDefinition(n, model.DiscoveredWorkflow{Path: path, Kind: "image", Config: json.RawMessage(graph)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		results, err := a.store.SyncDiscoveredPipelines(t.Context(), n, []store.PipelineSyncInput{input})
+		if err != nil || len(results) != 1 || results[0].Pipeline == "" {
+			t.Fatalf("%v %v", results, err)
+		}
+		return results[0].Pipeline
+	}
+	const graph = `{"workflow":{"1":{"class_type":"SaveImage","inputs":{"text":"{{prompt}}"}}}}`
+	const path = "shared/profile-a/icon.json"
+	name := register("a", path, graph)
+	if register("b", path, graph) != name || register("c", path, strings.Replace(graph, "prompt", "caption", 1)) == name || register("d", "shared/profile-b/icon.json", graph) == name || register("e", "icon.json", graph) == name {
+		t.Fatal("incorrect sharing")
 	}
 }

@@ -1,14 +1,14 @@
-// Package resource defines the generation resources a mahoujin-client owns.
+// Package resource contains private Client configuration. Never send this type to the Server.
 package resource
 
-// Resource is a local generation service the client exposes to the server
-// through its agent proxy. JSON field names follow the heartbeat contract.
+import "mahoujin/contracts/model"
+
 type Resource struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Provider      string   `json:"provider"`
-	BaseURL       string   `json:"baseUrl"`
-	Pipelines     []string `json:"pipelines"`
-	AutoPipelines bool     `json:"autoPipelines"`
-	Enabled       bool     `json:"enabled"`
+	ID, Name, Provider, BaseURL                string
+	ComfyKeyEnv, TokenEnv                      string
+	Pipelines                                  []string
+	Kinds                                      []model.PipelineKind
+	Capacity                                   int
+	AutoPipelines, Enabled, AllowWorkflowWrite bool
+	AllowFileUpload                            *bool
 }

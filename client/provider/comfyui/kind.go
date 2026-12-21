@@ -3,7 +3,7 @@ package comfyui
 import (
 	"encoding/json"
 
-	"mahoujin/server/internal/model"
+	"mahoujin/contracts/model"
 )
 
 // threeDDeliveryNodes 是会把 3D 文件写进 ComfyUI 输出目录、并出现在 history

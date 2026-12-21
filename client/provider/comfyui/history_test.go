@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"mahoujin/server/internal/model"
-	baseprovider "mahoujin/server/internal/provider"
+	"mahoujin/contracts/model"
+	baseprovider "mahoujin/contracts/provider"
 )
 
 func TestHistoryRetriesOnlyTransientErrors(t *testing.T) {

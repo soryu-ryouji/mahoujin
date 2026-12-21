@@ -3,7 +3,7 @@ package comfyui
 import (
 	"testing"
 
-	"mahoujin/server/internal/model"
+	"mahoujin/contracts/model"
 )
 
 func TestPipelineKindDetects3DOutputNodes(t *testing.T) {

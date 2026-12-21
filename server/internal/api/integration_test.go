@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mahoujin/client/worker"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
+
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -46,7 +46,7 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	}
 	defer storage.Close()
 	comfyClient := &comfyui.Client{HTTPClient: comfy.Client(), PollInterval: time.Millisecond}
-	providers := provider.NewRegistry(comfyClient)
+	providers := provider.NewRegistry(comfyui.Definition(comfyClient))
 	jobs := scheduler.New(storage, providers, t.TempDir(), slog.New(slog.DiscardHandler))
 	application := New(storage, jobs, "secret", "", slog.New(slog.DiscardHandler))
 	runContext, cancel := context.WithCancel(context.Background())
@@ -63,8 +63,8 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", pipeline, "secret"), http.StatusCreated)
 	now := time.Now()
 	if err := storage.CreateNode(context.Background(), model.Node{
-		ID: "node-a", Name: "node", Provider: model.ProviderComfyUI, BaseURL: comfy.URL, LocalURL: comfy.URL,
-		HostID: "host-a", ClientID: "client-a", ResourceID: "comfyui", AgentURL: comfy.URL,
+		ID: "node-a", Name: "node", Provider: model.ProviderComfyUI, BaseURL: comfy.URL,
+		HostID: "host-a", ClientID: "client-a", ResourceID: "comfyui", WorkerURL: comfy.URL,
 		Pipelines: []string{"image"}, Enabled: true, Health: model.HealthUnknown, CreatedAt: now, UpdatedAt: now,
 		LastHeartbeatAt: &now,
 	}); err != nil {
@@ -114,40 +114,31 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	}
 }
 
-func newAgentAPI(t *testing.T, handler http.HandlerFunc) (application *API, agentURL, comfyURL string) {
+func startWorker(t *testing.T, resource worker.Resource) string {
 	t.Helper()
-	comfy := httptest.NewServer(handler)
-	t.Cleanup(comfy.Close)
-	target, err := url.Parse(comfy.URL)
+	exec, err := worker.New("client-a", "host-a", "client-secret", []worker.Resource{resource})
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Header.Get("Authorization") != "Bearer client-secret" {
-			writeError(writer, http.StatusUnauthorized, "unauthorized", "missing agent token")
-			return
-		}
-		proxy := &httputil.ReverseProxy{Rewrite: func(out *httputil.ProxyRequest) {
-			suffix := strings.TrimPrefix(request.URL.Path, "/agent/v1/resources/comfyui")
-			if suffix == "" {
-				suffix = "/"
-			}
-			out.Out.URL.Scheme = target.Scheme
-			out.Out.URL.Host = target.Host
-			out.Out.URL.Path = suffix
-			out.Out.Host = target.Host
-		}}
-		proxy.ServeHTTP(writer, request)
-	}))
-	t.Cleanup(agent.Close)
-
+	srv := httptest.NewServer(exec)
+	t.Cleanup(srv.Close)
+	data, err := json.Marshal(model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a", WorkerURL: srv.URL, Resources: exec.Resources()})
+	if err != nil || strings.Contains(string(data), resource.BaseURL) {
+		t.Fatal("private endpoint in heartbeat", err)
+	}
+	return string(data)
+}
+func newAgentAPI(t *testing.T, auto bool, handler http.HandlerFunc) (application *API) {
+	t.Helper()
+	comfy := httptest.NewServer(handler)
+	t.Cleanup(comfy.Close)
+	heartbeat := startWorker(t, worker.Resource{ID: "comfyui", Provider: "comfyui", BaseURL: comfy.URL, Enabled: true, Pipelines: []string{"image", "manual-sfx", "demo", "ref"}, AutoPipelines: auto})
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { storage.Close() })
-	comfyClient := &comfyui.Client{HTTPClient: provider.NewAgentHTTPClient("client-secret"), PollInterval: time.Millisecond}
-	jobs := scheduler.New(storage, provider.NewRegistry(comfyClient), t.TempDir(), slog.New(slog.DiscardHandler))
+	jobs := scheduler.New(storage, provider.NewRemoteRegistry("client-secret", storage), t.TempDir(), slog.New(slog.DiscardHandler))
 	application = New(storage, jobs, "secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
 	runDone := make(chan error, 1)
@@ -157,14 +148,15 @@ func newAgentAPI(t *testing.T, handler http.HandlerFunc) (application *API, agen
 			t.Error(err)
 		}
 	})
-	return application, agent.URL, comfy.URL
+	assertStatus(t, performRequest(application, "POST", "/api/v1/client/heartbeat", heartbeat, "client-secret"), 200)
+	return application
 }
 
 // TestAPIJobThroughClientAgent exercises the production path: the heartbeat
 // registers a resource, the server probes and submits through an authenticated
-// agent proxy, and artifacts are downloaded back through that proxy.
+// Client worker, and artifacts are streamed back through its driver.
 func TestAPIJobThroughClientAgent(t *testing.T) {
-	application, agentURL, comfyURL := newAgentAPI(t, func(writer http.ResponseWriter, request *http.Request) {
+	application := newAgentAPI(t, false, func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/system_stats":
 			writer.Write([]byte(`{}`))
@@ -181,11 +173,6 @@ func TestAPIJobThroughClientAgent(t *testing.T) {
 
 	pipeline := `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", pipeline, "secret"), http.StatusCreated)
-	heartbeatBody := `{"clientId":"client-a","hostId":"host-a","agentUrl":"` + agentURL +
-		`","gpus":[],"resources":[{"id":"comfyui","name":"ComfyUI","provider":"comfyui","baseUrl":"` + comfyURL +
-		`","pipelines":["image"],"enabled":true}]}`
-	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeatBody, "client-secret"), http.StatusOK)
-
 	var nodes struct {
 		Items []model.Node `json:"items"`
 	}
@@ -234,7 +221,7 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	const audio = "ID3-test-mp3"
-	application, agentURL, comfyURL := newAgentAPI(t, func(w http.ResponseWriter, r *http.Request) {
+	application := newAgentAPI(t, true, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /system_stats", "GET /object_info":
 			io.WriteString(w, `{}`)
@@ -273,24 +260,7 @@ func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
 		checkAudioPipelineEdit(t, application, "manual-sfx")
 	})
 
-	heartbeat := `{"clientId":"pc","hostId":"pc","agentUrl":"` + agentURL + `","resources":[{"id":"comfyui",
-		"provider":"comfyui","baseUrl":"` + comfyURL + `","pipelines":["manual-sfx"],"autoPipelines":true,"enabled":true},
-		{"id":"retired","provider":"yue2","baseUrl":"http://localhost:8000","pipelines":[],"enabled":true,"autoPipelines":true}]}`
-	reply := performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeat, "client-secret")
-	assertStatus(t, reply, http.StatusOK)
-	var result struct {
-		Resources []model.Node
-		Monitor   model.ClientMonitor
-		Warnings  []string
-	}
-	if err := json.Unmarshal(reply.Body.Bytes(), &result); err != nil || len(result.Resources) != 1 || len(result.Monitor.Resources) != 1 ||
-		!strings.Contains(strings.Join(result.Warnings, " "), "YuE2") {
-		t.Fatalf("mixed heartbeat: %s err=%v", reply.Body, err)
-	}
-	if _, err := application.store.GetPipeline(t.Context(), "yue2-song"); err != store.ErrNotFound {
-		t.Fatalf("retired pipeline recreated: %v", err)
-	}
-	nodeID := store.NodeID("pc", "comfyui")
+	nodeID := store.NodeID("client-a", "comfyui")
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		node, err := application.store.GetNode(t.Context(), nodeID)

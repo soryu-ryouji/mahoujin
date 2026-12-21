@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"mahoujin/server/internal/model"
-	"mahoujin/server/internal/provider"
+	"mahoujin/contracts/model"
+	"mahoujin/contracts/provider"
 )
 
 func TestComfyUIExecutionProtocol(t *testing.T) {

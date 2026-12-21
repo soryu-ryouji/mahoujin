@@ -1,14 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"mahoujin/server/internal/model"
-	"mahoujin/server/internal/provider/comfyui"
 )
 
 type validationError struct{ message string }
@@ -21,52 +21,42 @@ func invalid(format string, args ...any) error {
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
-// Both manual and discovered pipelines use this matrix. Node recognition is
-// only a discovery heuristic: custom output nodes can use any supported kind.
-func validatePipelineType(provider model.Provider, kind model.PipelineKind) error {
-	if provider != model.ProviderComfyUI {
-		return invalid("不支持的 Provider: %s", provider)
-	}
-	if kind != model.PipelineKindImage && kind != model.PipelineKindAudio && kind != model.PipelineKind3D {
-		return invalid("不支持的管线类型: %s", kind)
-	}
-	return nil
-}
-
-func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
+func (a *API) validatePipeline(ctx context.Context, input model.PipelineInput, discovered bool) (model.PipelineInput, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	input.Description = strings.TrimSpace(input.Description)
 	if !namePattern.MatchString(input.Name) {
 		return input, invalid("管线名称需为 1-64 位字母、数字、点、下划线或连字符")
 	}
-	if err := validatePipelineType(input.Provider, input.Kind); err != nil {
-		return input, err
-	}
 	if len(input.Config) == 0 || !json.Valid(input.Config) {
 		return input, invalid("config 必须是有效 JSON")
 	}
-	var object map[string]any
+	var object map[string]json.RawMessage
 	if err := json.Unmarshal(input.Config, &object); err != nil || object == nil {
 		return input, invalid("config 必须是 JSON 对象")
 	}
-	if input.Provider == model.ProviderComfyUI {
-		if err := comfyui.ValidateConfig(input.Config); err != nil {
-			return input, invalid("%s", err.Error())
+	required, err := a.scheduler.Providers().Validate(ctx, input, discovered)
+	if err != nil {
+		return input, invalid("%s", err)
+	}
+	if required != nil {
+		if input.InputSchema == nil {
+			input.InputSchema = required
+		} else {
+			for _, name := range required.Required {
+				if !slices.Contains(input.InputSchema.Required, name) {
+					input.InputSchema.Required = append(input.InputSchema.Required, name)
+				}
+			}
 		}
+	}
+	if err := input.InputSchema.Check(); err != nil {
+		return input, invalid("%s", err)
+	}
+	if err := model.CheckOutputs(input.Outputs); err != nil {
+		return input, invalid("%s", err)
 	}
 	if len([]rune(input.Description)) > 500 {
 		return input, invalid("管线描述不能超过 500 个字符")
 	}
 	return input, nil
-}
-
-func normalizeResourceBaseURL(value string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
-		return "", invalid("资源 baseUrl 必须是有效的 HTTP(S) 地址，且不能包含用户信息")
-	}
-	if parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", invalid("资源 baseUrl 不能包含查询参数或片段")
-	}
-	return strings.TrimRight(parsed.String(), "/"), nil
 }

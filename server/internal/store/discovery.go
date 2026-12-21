@@ -17,6 +17,7 @@ type PipelineSyncInput struct {
 	BaseName      string
 	AlternateName string
 	Kind          model.PipelineKind
+	InputSchema   *model.InputSchema
 	Description   string
 	Config        json.RawMessage
 	Source        model.PipelineSource
@@ -40,7 +41,7 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 	defer tx.Rollback()
 
 	var name, providerName, baseURL, hostID string
-	err = tx.QueryRowContext(ctx, `SELECT name, provider, base_url, host_id FROM nodes WHERE id = ?`, expected.ID).
+	err = tx.QueryRowContext(ctx, `SELECT name, provider, base_url, host_id FROM nodes WHERE id = ? AND binding=?`, expected.ID, expected.Binding).
 		Scan(&name, &providerName, &baseURL, &hostID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -48,7 +49,7 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 	if err != nil {
 		return nil, err
 	}
-	if name != expected.Name || providerName != string(expected.Provider) || baseURL != expected.BaseURL || hostID != expected.HostID || expected.Provider != model.ProviderComfyUI {
+	if name != expected.Name || providerName != string(expected.Provider) || baseURL != expected.BaseURL || hostID != expected.HostID {
 		return nil, ErrNodeChanged
 	}
 
@@ -65,8 +66,8 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 			return nil, err
 		}
 		byName[pipeline.Name] = pipeline
-		if pipeline.Provider != model.ProviderComfyUI {
-			continue // Historical pipelines reserve their names but cannot be synced.
+		if pipeline.Provider != expected.Provider {
+			continue
 		}
 		if source, ok := pipelineSource(pipeline.Config); ok {
 			if _, exists := bySource[source]; !exists {
@@ -91,14 +92,25 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 		pipelineName, sourced := bySource[input.Source]
 		existing, exists := byName[pipelineName]
 		if sourced && exists {
+			if input.Source.SharedDigest != "" {
+				if !bytes.Equal(existing.Config, input.Config) || existing.Kind != input.Kind || encode(existing.InputSchema) != encode(input.InputSchema) {
+					results[index] = PipelineSyncResult{Status: "conflict", Message: "共享管线定义不一致"}
+				} else {
+					results[index] = PipelineSyncResult{Pipeline: pipelineName, Status: "existing"}
+				}
+				continue
+			}
 			result := PipelineSyncResult{Pipeline: pipelineName, Status: "existing"}
 			if !bytes.Equal(existing.Config, input.Config) || existing.Description != input.Description || existing.Kind != kind {
 				existing.Description = input.Description
+				if !bytes.Equal(existing.Config, input.Config) {
+					existing.InputSchema = input.InputSchema
+				}
 				existing.Config = input.Config
 				existing.Kind = kind
 				existing.UpdatedAt = now
-				if _, err := tx.ExecContext(ctx, `UPDATE pipelines SET kind = ?, description = ?, config_json = ?, updated_at = ? WHERE name = ?`,
-					existing.Kind, existing.Description, string(existing.Config), formatTime(now), pipelineName); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE pipelines SET kind = ?, description = ?, config_json = ?, input_schema = ?, updated_at = ? WHERE name = ?`,
+					existing.Kind, existing.Description, string(existing.Config), encode(existing.InputSchema), formatTime(now), pipelineName); err != nil {
 					return nil, err
 				}
 				result.Status = "updated"
@@ -116,12 +128,12 @@ func (s *Store) SyncDiscoveredPipelines(ctx context.Context, expected model.Node
 			continue
 		}
 		pipeline := model.Pipeline{
-			Name: pipelineName, Kind: kind, Provider: model.ProviderComfyUI,
-			Description: input.Description, Config: input.Config, CreatedAt: now, UpdatedAt: now,
+			Name: pipelineName, Kind: kind, Provider: expected.Provider,
+			Description: input.Description, Config: input.Config, InputSchema: input.InputSchema, CreatedAt: now, UpdatedAt: now,
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pipelines
-(name, kind, provider, description, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			pipeline.Name, pipeline.Kind, pipeline.Provider, pipeline.Description, string(pipeline.Config), formatTime(now), formatTime(now)); err != nil {
+(name, kind, provider, description, config_json, input_schema, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			pipeline.Name, pipeline.Kind, pipeline.Provider, pipeline.Description, string(pipeline.Config), encode(input.InputSchema), formatTime(now), formatTime(now)); err != nil {
 			return nil, err
 		}
 		byName[pipelineName] = pipeline
@@ -139,7 +151,7 @@ func pipelineSource(config json.RawMessage) (model.PipelineSource, bool) {
 	var value struct {
 		Source model.PipelineSource `json:"source"`
 	}
-	if err := json.Unmarshal(config, &value); err != nil || value.Source.Provider == "" || value.Source.NodeID == "" || value.Source.Path == "" {
+	if err := json.Unmarshal(config, &value); err != nil || value.Source.Provider == "" || (value.Source.NodeID == "" && value.Source.SharedDigest == "") || value.Source.Path == "" {
 		return model.PipelineSource{}, false
 	}
 	return value.Source, true

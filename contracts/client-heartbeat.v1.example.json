@@ -1,7 +1,7 @@
 {
   "clientId": "client-a",
   "hostId": "host-a",
-  "agentUrl": "http://192.168.1.11:9100",
+  "workerUrl": "http://192.168.1.11:9100",
   "system": {
     "cpuUtilization": 37.5,
     "memoryTotal": 34359738368,
@@ -23,10 +23,26 @@
       "id": "comfyui-main",
       "name": "GPU PC / ComfyUI",
       "provider": "comfyui",
-      "baseUrl": "http://127.0.0.1:8188",
-      "pipelines": ["character-image"],
+      "pipelines": [
+        "character-image"
+      ],
       "autoPipelines": false,
-      "enabled": true
+      "enabled": true,
+      "capacity": 1,
+      "capability": {
+        "id": "comfyui",
+        "label": "ComfyUI",
+        "target": "host",
+        "kinds": [
+          "image",
+          "audio",
+          "3d"
+        ],
+        "discovery": false,
+        "workflowWrite": false,
+        "fileUpload": true
+      },
+      "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   ]
 }

@@ -1,6 +1,6 @@
 package heartbeat
 
-import "mahoujin/client/internal/resource"
+import "mahoujin/contracts/model"
 
 type GPUMetrics struct {
 	Index       int      `json:"index"`
@@ -21,10 +21,10 @@ type SystemMetrics struct {
 }
 
 type Payload struct {
-	ClientID  string              `json:"clientId"`
-	HostID    string              `json:"hostId"`
-	AgentURL  string              `json:"agentUrl,omitempty"`
-	System    *SystemMetrics      `json:"system,omitempty"`
-	GPUs      []GPUMetrics        `json:"gpus"`
-	Resources []resource.Resource `json:"resources,omitempty"`
+	ClientID  string                 `json:"clientId"`
+	HostID    string                 `json:"hostId"`
+	WorkerURL string                 `json:"workerUrl,omitempty"`
+	System    *SystemMetrics         `json:"system,omitempty"`
+	GPUs      []GPUMetrics           `json:"gpus"`
+	Resources []model.ClientResource `json:"resources,omitempty"`
 }

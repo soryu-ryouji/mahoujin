@@ -8,9 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"mahoujin/server/internal/model"
-	"mahoujin/server/internal/provider/comfyui"
-	"mahoujin/server/internal/workflow"
+	"mahoujin/server/internal/provider"
 )
 
 const maxUploadedWorkflowBytes = 4 << 20
@@ -25,7 +23,7 @@ type uploadWorkflowInput struct {
 }
 
 // handleUploadNodeWorkflow writes an AI- or script-authored API workflow into
-// the client's ComfyUI workflows directory through the agent, then optionally
+// the client's ComfyUI workflows directory through the worker, then optionally
 // runs discovery so it becomes a pipeline immediately.
 func (a *API) handleUploadNodeWorkflow(writer http.ResponseWriter, request *http.Request) {
 	nodeID := request.PathValue("id")
@@ -47,10 +45,6 @@ func (a *API) handleUploadNodeWorkflow(writer http.ResponseWriter, request *http
 		writeError(writer, http.StatusRequestEntityTooLarge, "too_large", "workflow 不能超过 4 MiB")
 		return
 	}
-	if err := workflow.ValidateAPI(input.Workflow); err != nil {
-		writeError(writer, http.StatusBadRequest, "validation", err.Error())
-		return
-	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, input.Workflow); err != nil {
 		writeError(writer, http.StatusBadRequest, "validation", "workflow 不是有效 JSON")
@@ -69,12 +63,22 @@ func (a *API) handleUploadNodeWorkflow(writer http.ResponseWriter, request *http
 		a.handleError(writer, err)
 		return
 	}
-	if node.Provider != model.ProviderComfyUI {
-		writeError(writer, http.StatusBadRequest, "workflow_unsupported", "当前仅支持写入 ComfyUI workflow")
+	driver, _ := a.scheduler.Providers().Get(node.Provider)
+	validator, ok := driver.(provider.WorkflowWriter)
+	if !ok || !a.scheduler.Providers().Capability(node).WorkflowWrite {
+		writeError(writer, http.StatusBadRequest, "workflow_unsupported", "该后端不支持写入工作流")
+		return
+	}
+	if err := validator.ValidateWorkflow(input.Workflow); err != nil {
+		writeError(writer, http.StatusBadRequest, "validation", err.Error())
 		return
 	}
 	node, err = a.scheduler.SaveWorkflow(request.Context(), nodeID, fileName, compact.Bytes(), input.Overwrite)
-	if errors.Is(err, comfyui.ErrWorkflowExists) {
+	if provider.IsSafe(err) {
+		writeError(writer, http.StatusBadRequest, "validation", err.Error())
+		return
+	}
+	if errors.Is(err, provider.ErrWorkflowExists) {
 		writeError(writer, http.StatusConflict, "workflow_exists", "同名 workflow 已存在；更新请设置 overwrite=true")
 		return
 	}
@@ -84,7 +88,7 @@ func (a *API) handleUploadNodeWorkflow(writer http.ResponseWriter, request *http
 		return
 	}
 
-	discover := input.Discover == nil || *input.Discover
+	discover := (input.Discover == nil || *input.Discover) && a.scheduler.Providers().Capability(node).Discovery
 	response := map[string]any{
 		"node": node, "workflow": map[string]any{"name": fileName, "path": "workflows/" + fileName},
 	}

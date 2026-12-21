@@ -18,12 +18,13 @@ import (
 	"syscall"
 	"time"
 
-	"mahoujin/client/internal/agent"
 	"mahoujin/client/internal/config"
 	"mahoujin/client/internal/heartbeat"
 	"mahoujin/client/internal/metrics"
 	"mahoujin/client/internal/resource"
 	"mahoujin/client/internal/transport"
+	"mahoujin/client/worker"
+	"mahoujin/contracts/model"
 	"mahoujin/logging"
 )
 
@@ -298,22 +299,32 @@ func detectAdvertiseURL(serverURL, listen string) (string, error) {
 	return "http://" + net.JoinHostPort(address.IP.String(), port), nil
 }
 
+func joinKinds(kinds []model.PipelineKind) string {
+	names := make([]string, len(kinds))
+	for i, k := range kinds {
+		names[i] = string(k)
+	}
+	return strings.Join(names, ", ")
+}
+
 func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
+	var advertised []model.ClientResource
 	if len(options.Resources) == 0 {
-		logger.Warn("未配置 resources，只上报 GPU 与主机监控；Server 不会获得可调度的生成资源")
+		logger.Info("仅上报主机监控", "client_id", options.ClientID, "server", options.ServerURL)
 	} else {
-		handler, err := agent.New(options.ClientID, options.HostID, options.Token, options.Resources)
+		handler, err := worker.New(options.ClientID, options.HostID, options.Token, options.Resources)
 		if err != nil {
 			return err
 		}
+		advertised = handler.Resources()
 		listener, err := net.Listen("tcp", options.Listen)
 		if err != nil {
-			return fmt.Errorf("agent 监听 %s 失败：%w", options.Listen, err)
+			return fmt.Errorf("worker 监听 %s 失败：%w", options.Listen, err)
 		}
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 		go func() {
 			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				logger.Error("agent 服务异常停止", "error", err)
+				logger.Error("执行服务异常停止", "error", err)
 			}
 		}()
 		defer func() {
@@ -321,29 +332,26 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			defer cancel()
 			_ = server.Shutdown(shutdown)
 		}()
-		logger.Info("资源代理已启动", "listen", options.Listen, "advertise_url", options.AdvertiseURL, "resources", len(options.Resources))
+		logger.Info("执行服务已启动", "client_id", options.ClientID, "server", options.ServerURL, "worker_url", options.AdvertiseURL)
 		warnUnreachableAdvertise(logger, options)
 	}
-	logger.Info("mahoujin-client 已启动", "server", options.ServerURL, "client_id", options.ClientID,
-		"host_id", options.HostID, "interval", options.Interval, "resources", len(options.Resources))
-	logger.Info("日志策略：心跳状态每 5 分钟汇总一次，异常只在变化或每 5 分钟提示")
-	for _, resource := range options.Resources {
-		pipelines := strings.Join(resource.Pipelines, ", ")
-		if pipelines == "" {
-			pipelines = "未声明"
+	logger.Debug("运行配置", "host_id", options.HostID, "listen", options.Listen, "interval", options.Interval)
+	for _, r := range advertised {
+		fields := []any{"resource_id", r.ID, "provider", r.Provider, "kinds", joinKinds(r.Capability.Kinds), "enabled", r.Enabled, "auto_pipelines", r.AutoPipelines}
+		if r.Capability.Target == "slots" {
+			fields = append(fields, "capacity", r.Capacity)
 		}
-		logger.Info("已声明资源", "id", resource.ID, "provider", resource.Provider,
-			"base_url", resource.BaseURL, "pipelines", pipelines, "auto_pipelines", resource.AutoPipelines,
-			"enabled", resource.Enabled)
-		if resource.Enabled && !resource.AutoPipelines && len(resource.Pipelines) == 0 {
-			logger.Warn("资源未声明管线且未启用自动发现，Server 不会把任务分配给它", "id", resource.ID)
+		if len(r.Pipelines) > 0 {
+			fields = append(fields, "pipelines", strings.Join(r.Pipelines, ", "))
+		}
+		logger.Info("资源配置", fields...)
+		if r.Enabled && !r.AutoPipelines && len(r.Pipelines) == 0 {
+			logger.Warn("未声明管线，无法接收任务", "resource_id", r.ID)
 		}
 	}
-	httpClient := &http.Client{Timeout: 10 * time.Second}
+	httpClient := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// 先取一次基线，下一次心跳就能算出 CPU 使用率。
-	if _, err := metrics.CollectSystem(); err != nil {
-		logger.Warn("CPU/内存采集不可用，心跳只上报 GPU", "error", err)
-	}
+	_, _ = metrics.CollectSystem()
 	ticker := time.NewTicker(options.Interval)
 	defer ticker.Stop()
 	lastWarnings := ""
@@ -356,49 +364,79 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		collectContext, cancel := context.WithTimeout(ctx, 5*time.Second)
 		gpus, gpuErr := metrics.CollectNVIDIA(collectContext, options.NvidiaSMI)
 		cancel()
+		if ctx.Err() != nil {
+			return nil
+		}
 		if gpuErr != nil {
 			if gpuErr.Error() != lastGPUError {
-				logger.Warn("GPU 采集失败，本次心跳不上报 GPU（持续失败只提示一次）", "error", gpuErr)
+				level := slog.LevelDebug
+				for _, r := range advertised {
+					if r.Enabled && r.Capability.Target == "host" {
+						level = slog.LevelWarn
+						break
+					}
+				}
+				logger.Log(ctx, level, "GPU 指标不可用", "error", gpuErr)
 				lastGPUError = gpuErr.Error()
 			}
 			gpus = []heartbeat.GPUMetrics{}
 		} else {
+			if lastGPUError != "" {
+				logger.Info("GPU 指标已恢复")
+			}
 			lastGPUError = ""
 		}
 		var systemMetrics *heartbeat.SystemMetrics
 		if collected, systemErr := metrics.CollectSystem(); systemErr != nil {
 			if systemErr.Error() != lastSystemError {
-				logger.Warn("CPU/内存采集失败，本次心跳不上报系统指标（持续失败只提示一次）", "error", systemErr)
+				logger.Warn("系统指标不可用", "error", systemErr)
 				lastSystemError = systemErr.Error()
 			}
 		} else {
+			if lastSystemError != "" {
+				logger.Info("系统指标已恢复")
+			}
 			lastSystemError = ""
 			systemMetrics = &collected
 		}
 		payload := heartbeat.Payload{
-			ClientID: options.ClientID, HostID: options.HostID, AgentURL: options.AdvertiseURL,
-			System: systemMetrics, GPUs: gpus, Resources: options.Resources,
+			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
+			System: systemMetrics, GPUs: gpus, Resources: advertised,
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		now := time.Now()
+		if ctx.Err() != nil {
+			return nil
+		}
 		if heartbeatErr != nil {
+			if options.Once {
+				return fmt.Errorf("心跳失败: %w", heartbeatErr)
+			}
 			if heartbeatErr.Error() != lastHeartbeatError || now.Sub(lastFailureLog) >= heartbeatFailureReminder {
-				logger.Error("心跳上报失败（持续失败每 5 分钟提示一次）", "server", options.ServerURL,
+				logger.Error("心跳上报失败", "server", options.ServerURL,
 					"error", heartbeatErr, "retry", options.Interval)
 				lastHeartbeatError = heartbeatErr.Error()
 				lastFailureLog = now
 			}
 			lastStatusLog = time.Time{}
 		} else {
-			if lastHeartbeatError != "" {
-				logger.Info("心跳恢复", "server", options.ServerURL, "gpu", formatGPUStatus(gpus),
-					"system", formatSystemStatus(systemMetrics), "resources", len(options.Resources))
+			if lastStatusLog.IsZero() || now.Sub(lastStatusLog) >= heartbeatStatusInterval {
+				message := "心跳正常"
+				if lastHeartbeatError != "" {
+					message = "心跳恢复"
+				} else if lastStatusLog.IsZero() {
+					message = "已连接 Server"
+				}
+				fields := []any{"resources", len(advertised)}
+				if len(gpus) > 0 {
+					fields = append(fields, "gpu", formatGPUStatus(gpus))
+				}
+				if systemMetrics != nil {
+					fields = append(fields, "system", formatSystemStatus(systemMetrics))
+				}
+				logger.Info(message, fields...)
 				lastHeartbeatError = ""
 				lastFailureLog = time.Time{}
-				lastStatusLog = now
-			} else if lastStatusLog.IsZero() || now.Sub(lastStatusLog) >= heartbeatStatusInterval {
-				logger.Info("心跳正常", "gpu", formatGPUStatus(gpus),
-					"system", formatSystemStatus(systemMetrics), "resources", len(options.Resources))
 				lastStatusLog = now
 			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
@@ -489,8 +527,8 @@ func warnUnreachableAdvertise(logger *slog.Logger, options clientConfig) {
 	serverIP := net.ParseIP(server.Hostname())
 	serverLoopback := strings.EqualFold(server.Hostname(), "localhost") || (serverIP != nil && serverIP.IsLoopback())
 	if advertiseIP != nil && advertiseIP.IsLoopback() && !serverLoopback {
-		logger.Warn("agent 只监听回环地址，Server 可能无法访问；请设置 --advertise-url 或修改 --listen",
-			"advertise_url", options.AdvertiseURL)
+		logger.Warn("worker 只监听回环地址，Server 可能无法访问；请设置 --advertise-url 或修改 --listen",
+			"worker_url", options.AdvertiseURL)
 		return
 	}
 	bindHost, _, err := net.SplitHostPort(options.Listen)
@@ -499,8 +537,8 @@ func warnUnreachableAdvertise(logger *slog.Logger, options clientConfig) {
 	}
 	bindIP := net.ParseIP(strings.Trim(bindHost, "[]"))
 	if bindIP != nil && bindIP.IsLoopback() && advertiseIP != nil && !advertiseIP.IsLoopback() {
-		logger.Warn("agent 绑定在回环地址，Server 无法通过 advertise-url 访问；请修改 --listen",
-			"listen", options.Listen, "advertise_url", options.AdvertiseURL)
+		logger.Warn("worker 绑定在回环地址，Server 无法通过 advertise-url 访问；请修改 --listen",
+			"listen", options.Listen, "worker_url", options.AdvertiseURL)
 	}
 }
 

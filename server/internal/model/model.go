@@ -2,32 +2,40 @@ package model
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
+
+	shared "mahoujin/contracts/model"
 )
 
-type Provider string
+type Provider = shared.Provider
+type PipelineKind = shared.PipelineKind
+type Health = shared.Health
+type Node = shared.Node
+type Pipeline = shared.Pipeline
+type PipelineInput = shared.PipelineInput
+type PipelineSource = shared.PipelineSource
+type DiscoveredModel = shared.DiscoveredModel
+type DiscoveredWorkflow = shared.DiscoveredWorkflow
+type NodeSystemStats = shared.NodeSystemStats
+type NodeSystemInfo = shared.NodeSystemInfo
+type NodeDeviceInfo = shared.NodeDeviceInfo
+type NodeDiscovery = shared.NodeDiscovery
+type Capability = shared.Capability
+type InputSchema = shared.InputSchema
+type Property = shared.Property
+type Output = shared.Output
 
-const (
-	ProviderComfyUI Provider = "comfyui"
-	ProviderYuE2    Provider = "yue2" // Historical records only; never schedule new work.
-)
+var CheckOutputs = shared.CheckOutputs
 
-type PipelineKind string
-
-const (
-	PipelineKindImage PipelineKind = "image"
-	PipelineKindAudio PipelineKind = "audio"
-	// PipelineKind3D 标记以 3D 文件（GLB/PLY/SPZ 等）为主要产物的 ComfyUI 管线。
-	PipelineKind3D PipelineKind = "3d"
-)
-
-type Health string
-
-const (
-	HealthUnknown Health = "unknown"
-	HealthOnline  Health = "online"
-	HealthOffline Health = "offline"
-)
+const ProviderComfyUI = shared.ProviderComfyUI
+const PipelineKindImage = shared.PipelineKindImage
+const PipelineKindAudio = shared.PipelineKindAudio
+const PipelineKind3D = shared.PipelineKind3D
+const HealthUnknown = shared.HealthUnknown
+const HealthOnline = shared.HealthOnline
+const HealthOffline = shared.HealthOffline
 
 type JobStatus string
 
@@ -42,114 +50,6 @@ const (
 // Terminal 表示任务已结束，状态不会再变化。
 func (s JobStatus) Terminal() bool {
 	return s == JobSucceeded || s == JobFailed || s == JobCancelled
-}
-
-// Node is a generation resource reported by a mahoujin-client. BaseURL points
-// at the client agent proxy; LocalURL is the address the client itself uses.
-type Node struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Provider   Provider `json:"provider"`
-	BaseURL    string   `json:"baseUrl"`
-	LocalURL   string   `json:"localUrl"`
-	HostID     string   `json:"hostId"`
-	ClientID   string   `json:"clientId"`
-	ResourceID string   `json:"resourceId"`
-	AgentURL   string   `json:"agentUrl"`
-	// Pipelines is the effective schedulable set: manual declarations plus
-	// auto-discovered pipelines when AutoPipelines is enabled.
-	Pipelines              []string   `json:"pipelines"`
-	ManualPipelines        []string   `json:"manualPipelines"`
-	DiscoveredPipelines    []string   `json:"discoveredPipelines"`
-	AutoPipelines          bool       `json:"autoPipelines"`
-	LastDiscoveryAttemptAt *time.Time `json:"lastDiscoveryAttemptAt"`
-	LastDiscoveredAt       *time.Time `json:"lastDiscoveredAt"`
-	DiscoveryError         string     `json:"discoveryError"`
-	Enabled                bool       `json:"enabled"`
-	Blocked                bool       `json:"blocked"`
-	Health                 Health     `json:"health"`
-	StatusMessage          string     `json:"statusMessage"`
-	LastCheckedAt          *time.Time `json:"lastCheckedAt"`
-	LastAssignedAt         *time.Time `json:"lastAssignedAt"`
-	LastHeartbeatAt        *time.Time `json:"lastHeartbeatAt"`
-	CreatedAt              time.Time  `json:"createdAt"`
-	UpdatedAt              time.Time  `json:"updatedAt"`
-}
-
-type Pipeline struct {
-	Name        string          `json:"name"`
-	Kind        PipelineKind    `json:"kind"`
-	Provider    Provider        `json:"provider"`
-	Description string          `json:"description"`
-	Config      json.RawMessage `json:"config"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
-}
-
-type PipelineInput struct {
-	Name        string          `json:"name"`
-	Kind        PipelineKind    `json:"kind"`
-	Provider    Provider        `json:"provider"`
-	Description string          `json:"description"`
-	Config      json.RawMessage `json:"config"`
-}
-
-type PipelineSource struct {
-	Provider Provider `json:"provider"`
-	NodeID   string   `json:"nodeId"`
-	Path     string   `json:"path"`
-}
-
-type DiscoveredModel struct {
-	Kind       string   `json:"kind"`
-	Names      []string `json:"names"`
-	NodeTypes  []string `json:"nodeTypes"`
-	InputNames []string `json:"inputNames"`
-}
-
-type DiscoveredWorkflow struct {
-	Name         string          `json:"name"`
-	Path         string          `json:"path"`
-	Format       string          `json:"format"`
-	Executable   bool            `json:"executable"`
-	Pipeline     string          `json:"pipeline,omitempty"`
-	ImportStatus string          `json:"importStatus"`
-	Message      string          `json:"message,omitempty"`
-	Config       json.RawMessage `json:"-"`
-}
-
-type NodeSystemStats struct {
-	System      NodeSystemInfo   `json:"system"`
-	Devices     []NodeDeviceInfo `json:"devices"`
-	CollectedAt time.Time        `json:"collectedAt"`
-}
-
-type NodeSystemInfo struct {
-	OS             string `json:"os"`
-	RAMTotal       int64  `json:"ramTotal"`
-	RAMFree        int64  `json:"ramFree"`
-	ComfyUIVersion string `json:"comfyuiVersion"`
-	PythonVersion  string `json:"pythonVersion"`
-	PyTorchVersion string `json:"pytorchVersion"`
-	EmbeddedPython bool   `json:"embeddedPython"`
-}
-
-type NodeDeviceInfo struct {
-	Name           string   `json:"name"`
-	Type           string   `json:"type"`
-	Index          int      `json:"index"`
-	VRAMTotal      int64    `json:"vramTotal"`
-	VRAMFree       int64    `json:"vramFree"`
-	TorchVRAMTotal int64    `json:"torchVramTotal"`
-	TorchVRAMFree  int64    `json:"torchVramFree"`
-	GPUUtilization *float64 `json:"gpuUtilization"`
-}
-
-type NodeDiscovery struct {
-	System    *NodeSystemStats     `json:"system"`
-	Models    []DiscoveredModel    `json:"models"`
-	Workflows []DiscoveredWorkflow `json:"workflows"`
-	Warnings  []string             `json:"warnings"`
 }
 
 type GPUMetrics struct {
@@ -171,22 +71,12 @@ type SystemMetrics struct {
 	MemoryUsed     int64    `json:"memoryUsed"`
 }
 
-// ClientResource is declared by the client configuration. The server turns
-// each entry into a schedulable Node and routes requests through AgentURL.
-type ClientResource struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Provider      Provider `json:"provider"`
-	BaseURL       string   `json:"baseUrl"`
-	Pipelines     []string `json:"pipelines"`
-	AutoPipelines bool     `json:"autoPipelines"`
-	Enabled       bool     `json:"enabled"`
-}
+type ClientResource = shared.ClientResource
 
 type ClientHeartbeat struct {
 	ClientID  string           `json:"clientId"`
 	HostID    string           `json:"hostId"`
-	AgentURL  string           `json:"agentUrl"`
+	WorkerURL string           `json:"workerUrl"`
 	System    *SystemMetrics   `json:"system"`
 	GPUs      []GPUMetrics     `json:"gpus"`
 	Resources []ClientResource `json:"resources"`
@@ -197,7 +87,7 @@ type ClientHeartbeat struct {
 type ClientMonitor struct {
 	ClientID   string           `json:"clientId"`
 	HostID     string           `json:"hostId"`
-	AgentURL   string           `json:"agentUrl"`
+	WorkerURL  string           `json:"workerUrl"`
 	PeerIP     string           `json:"peerIp"`
 	ReceivedAt time.Time        `json:"receivedAt"`
 	Stale      bool             `json:"stale"`
@@ -209,17 +99,20 @@ type ClientMonitor struct {
 // ClientResourceStatus combines a client-declared resource with the state the
 // server currently knows about it.
 type ClientResourceStatus struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Provider        Provider `json:"provider"`
-	Pipelines       []string `json:"pipelines"`
-	AutoPipelines   bool     `json:"autoPipelines"`
-	Enabled         bool     `json:"enabled"`
-	Health          Health   `json:"health"`
-	Blocked         bool     `json:"blocked"`
-	StatusMessage   string   `json:"statusMessage"`
-	Busy            bool     `json:"busy"`
-	RunningPipeline string   `json:"runningPipeline"`
+	Capability      Capability `json:"capability"`
+	Capacity        int        `json:"capacity"`
+	InUse           int        `json:"inUse"`
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Provider        Provider   `json:"provider"`
+	Pipelines       []string   `json:"pipelines"`
+	AutoPipelines   bool       `json:"autoPipelines"`
+	Enabled         bool       `json:"enabled"`
+	Health          Health     `json:"health"`
+	Blocked         bool       `json:"blocked"`
+	StatusMessage   string     `json:"statusMessage"`
+	Busy            bool       `json:"busy"`
+	RunningPipeline string     `json:"runningPipeline"`
 }
 
 // ClientView is the API view of one mahoujin-client: liveness, declared
@@ -227,7 +120,7 @@ type ClientResourceStatus struct {
 type ClientView struct {
 	ClientID      string                 `json:"clientId"`
 	HostID        string                 `json:"hostId"`
-	AgentURL      string                 `json:"agentUrl"`
+	WorkerURL     string                 `json:"workerUrl"`
 	PeerIP        string                 `json:"peerIp"`
 	Online        bool                   `json:"online"`
 	Stale         bool                   `json:"stale"`
@@ -250,31 +143,65 @@ type Artifact struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// RequiresUpload follows the same value semantics as input file capture.
+// Object keys and ordinary strings containing "file:" are not file references.
+func RequiresUpload(input any) bool {
+	switch v := input.(type) {
+	case string:
+		return strings.HasPrefix(v, "file:") || strings.HasPrefix(v, "data:")
+	case map[string]any:
+		for _, child := range v {
+			if RequiresUpload(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if RequiresUpload(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func Supports(n Node, p Provider, name string, kind PipelineKind, upload bool) bool {
+	if !n.Enabled || n.Provider != p || !slices.Contains(n.Pipelines, name) {
+		return false
+	}
+	return n.Binding == "" || (slices.Contains(n.Capability.Kinds, kind) && (!upload || n.Capability.FileUpload))
+}
+
 type Job struct {
-	ID             string          `json:"id"`
-	IdempotencyKey string          `json:"idempotencyKey"`
-	Pipeline       string          `json:"pipeline"`
-	Kind           PipelineKind    `json:"kind"`
-	Provider       Provider        `json:"provider"`
-	Input          json.RawMessage `json:"input"`
-	Status         JobStatus       `json:"status"`
-	Attempt        int             `json:"attempt"`
-	MaxAttempts    int             `json:"maxAttempts"`
-	NodeID         string          `json:"nodeId"`
-	HostID         string          `json:"hostId"`
-	RemoteJobID    string          `json:"remoteJobId"`
-	Error          string          `json:"error"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
-	StartedAt      *time.Time      `json:"startedAt"`
-	FinishedAt     *time.Time      `json:"finishedAt"`
-	Artifacts      []Artifact      `json:"artifacts"`
+	NeedsUpload      bool            `json:"-"`
+	PipelineRevision string          `json:"pipelineRevision"`
+	RequestHash      string          `json:"-"`
+	SlotHeld         bool            `json:"slotHeld,omitempty"`
+	ID               string          `json:"id"`
+	IdempotencyKey   string          `json:"idempotencyKey"`
+	Pipeline         string          `json:"pipeline"`
+	Kind             PipelineKind    `json:"kind"`
+	Provider         Provider        `json:"provider"`
+	Input            json.RawMessage `json:"input"`
+	Status           JobStatus       `json:"status"`
+	Attempt          int             `json:"attempt"`
+	MaxAttempts      int             `json:"maxAttempts"`
+	NodeID           string          `json:"nodeId"`
+	HostID           string          `json:"hostId"`
+	RemoteJobID      string          `json:"remoteJobId"`
+	Error            string          `json:"error"`
+	CreatedAt        time.Time       `json:"createdAt"`
+	UpdatedAt        time.Time       `json:"updatedAt"`
+	StartedAt        *time.Time      `json:"startedAt"`
+	FinishedAt       *time.Time      `json:"finishedAt"`
+	Artifacts        []Artifact      `json:"artifacts"`
 }
 
 type JobInput struct {
-	Pipeline    string          `json:"pipeline"`
-	Input       json.RawMessage `json:"input"`
-	MaxAttempts int             `json:"maxAttempts"`
+	PipelineRevision string          `json:"pipelineRevision,omitempty"`
+	Pipeline         string          `json:"pipeline"`
+	Input            json.RawMessage `json:"input"`
+	MaxAttempts      int             `json:"maxAttempts"`
 }
 
 type NodeSummary struct {

@@ -22,7 +22,7 @@ import (
 
 var errServerStopped = errors.New("server stopped")
 var errUserCancelled = errors.New("job cancelled by user")
-var ErrCancellationUnconfirmed = errors.New("remote cancellation unconfirmed; host blocked")
+var ErrCancellationUnconfirmed = errors.New("remote cancellation unconfirmed; capacity held")
 
 type activeJob struct {
 	cancel func(error)
@@ -57,6 +57,8 @@ func New(store *store.Store, providers *provider.Registry, dataDir string, logge
 func (s *Scheduler) DataDir() string {
 	return s.dataDir
 }
+
+func (s *Scheduler) Providers() *provider.Registry { return s.providers }
 
 func (s *Scheduler) Run(ctx context.Context) error {
 	if err := s.store.FailOrphanedSubmissions(ctx); err != nil {
@@ -141,7 +143,7 @@ func (s *Scheduler) start(job model.Job, node model.Node, pipeline model.Pipelin
 func (s *Scheduler) reconcileRunning(ctx context.Context) {
 	jobs, err := s.store.ListRunningJobs(ctx)
 	if err != nil {
-		s.logger.Error("list jobs for reconciliation", "error", err)
+		s.logger.Error("读取待恢复任务失败", "error", err)
 		return
 	}
 	for _, job := range jobs {
@@ -150,13 +152,13 @@ func (s *Scheduler) reconcileRunning(ctx context.Context) {
 		}
 		if job.RemoteJobID == "" {
 			if err := s.quarantineJob(job, model.JobFailed, "提交结果未确认，远端任务状态未知"); err != nil {
-				s.logger.Error("quarantine orphaned submission", "job_id", job.ID, "error", err)
+				s.logger.Error("隔离未确认任务失败", "job_id", job.ID, "error", err)
 			}
 			continue
 		}
 		node, err := s.store.GetNode(ctx, job.NodeID)
 		if err != nil {
-			s.logger.Error("resume job node unavailable", "job_id", job.ID, "error", err)
+			s.logger.Error("恢复任务时找不到执行资源", "job_id", job.ID, "error", err)
 			continue
 		}
 		// Already submitted: neither cancellation nor collection needs the current workflow.
@@ -166,33 +168,35 @@ func (s *Scheduler) reconcileRunning(ctx context.Context) {
 
 func (s *Scheduler) dispatch(ctx context.Context) {
 	s.reconcileRunning(ctx)
-	jobs, err := s.store.ListJobs(ctx, model.JobQueued, 10000)
+	jobs, err := s.store.Queued(ctx)
 	if err != nil {
-		s.logger.Error("list queued jobs", "error", err)
+		s.logger.Error("读取任务队列失败", "error", err)
 		return
 	}
-	slices.Reverse(jobs)
+
 	if len(jobs) == 0 {
 		return
 	}
 	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
-		s.logger.Error("list schedulable nodes", "error", err)
+		s.logger.Error("读取调度资源失败", "error", err)
 		return
 	}
 	running, err := s.store.ListRunningJobs(ctx)
 	if err != nil {
-		s.logger.Error("list running jobs", "error", err)
+		s.logger.Error("读取执行中任务失败", "error", err)
 		return
 	}
 	busyHosts := make(map[string]bool, len(running))
-	busyNodes := make(map[string]bool, len(running))
+	usage := map[string]int{}
 	for _, job := range running {
-		busyHosts[job.HostID] = true
-		busyNodes[job.NodeID] = true
+		if job.HostID != "" {
+			busyHosts[job.HostID] = true
+		}
 	}
 	for _, node := range nodes {
-		if node.Blocked {
+		usage[node.ID] = node.InUse
+		if node.Blocked && node.HostID != "" {
 			busyHosts[node.HostID] = true
 		}
 	}
@@ -200,42 +204,44 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 		if s.isActive(job.ID) {
 			continue
 		}
-		node, ok := chooseNode(nodes, job, busyHosts, busyNodes)
+		node, ok := chooseNode(nodes, job, busyHosts, usage)
 		if !ok {
 			continue
 		}
 		claimed, err := s.store.ClaimJob(ctx, job.ID, node, job.Pipeline, time.Now())
 		if err != nil {
-			s.logger.Error("claim job", "job_id", job.ID, "node_id", node.ID, "error", err)
+			s.logger.Error("分配任务失败", "job_id", job.ID, "node_id", node.ID, "error", err)
 			continue
 		}
 		if !claimed {
 			continue
 		}
-		busyHosts[node.HostID] = true
-		busyNodes[node.ID] = true
+		if node.HostID != "" {
+			busyHosts[node.HostID] = true
+		}
+		usage[node.ID]++
 		claimedJob, err := s.store.GetJob(ctx, job.ID)
 		if err != nil {
-			s.logger.Error("read claimed job", "job_id", job.ID, "error", err)
+			s.logger.Error("读取已分配任务失败", "job_id", job.ID, "error", err)
 			if _, requeueErr := s.store.GetJob(context.Background(), job.ID); requeueErr == nil {
 				_ = s.store.RequeueJob(context.Background(), job.ID, "认领后读取任务失败，尚未提交远端")
 			}
 			continue
 		}
-		pipeline, err := s.store.GetPipeline(ctx, job.Pipeline)
+		pipeline, err := s.store.GetRevision(ctx, claimedJob.PipelineRevision)
 		if err != nil {
-			_ = s.store.FinishJob(context.Background(), job.ID, model.JobFailed, "管线不存在，尚未提交远端")
+			_ = s.store.FinishJob(context.Background(), job.ID, model.JobFailed, "管线快照读取失败，尚未提交远端")
 			continue
 		}
 		s.start(claimedJob, node, pipeline)
 	}
 }
 
-func chooseNode(nodes []model.Node, job model.Job, busyHosts, busyNodes map[string]bool) (model.Node, bool) {
+func chooseNode(nodes []model.Node, job model.Job, busyHosts map[string]bool, usage map[string]int) (model.Node, bool) {
 	candidates := []model.Node{}
 	for _, node := range nodes {
-		if !node.Enabled || node.Blocked || node.Health != model.HealthOnline || node.Provider != job.Provider ||
-			busyHosts[node.HostID] || busyNodes[node.ID] || !slices.Contains(node.Pipelines, job.Pipeline) {
+		if !model.Supports(node, job.Provider, job.Pipeline, job.Kind, job.NeedsUpload) ||
+			node.Blocked || node.Health != model.HealthOnline || busyHosts[node.HostID] || usage[node.ID] >= node.Capacity {
 			continue
 		}
 		candidates = append(candidates, node)
@@ -262,22 +268,23 @@ func chooseNode(nodes []model.Node, job model.Job, busyHosts, busyNodes map[stri
 
 func (s *Scheduler) probeAll(ctx context.Context) {
 	if removed, err := s.store.RemoveStaleClientNodes(ctx, time.Now().Add(-s.clientOfflineAfter)); err != nil {
-		s.logger.Error("remove stale client resources", "error", err)
+		s.logger.Error("清理离线资源失败", "error", err)
 	} else if removed > 0 {
-		s.logger.Info("removed resources of offline clients", "count", removed)
+		s.logger.Info("已移除心跳过期的资源", "count", removed)
 	}
 	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
-		s.logger.Error("list nodes for probing", "error", err)
+		s.logger.Error("读取健康检查列表失败", "error", err)
 		return
 	}
 	var checks sync.WaitGroup
 	for _, node := range nodes {
+
 		checks.Add(1)
 		go func() {
 			defer checks.Done()
 			if err := s.CheckNode(ctx, node.ID); err != nil && !errors.Is(err, context.Canceled) {
-				s.logger.Debug("node probe failed", "node_id", node.ID, "error", err)
+				s.logger.Debug("资源探测失败", "node_id", node.ID, "error", err)
 			}
 		}()
 	}
@@ -299,8 +306,16 @@ func (s *Scheduler) CheckNode(ctx context.Context, id string) error {
 		health = model.HealthOffline
 		message = err.Error()
 	}
-	if updateErr := s.store.UpdateNodeHealth(ctx, id, node.Provider, node.BaseURL, health, message, time.Now()); updateErr != nil {
+	if updateErr := s.store.UpdateNodeHealth(ctx, id, node.Provider, node.BaseURL, node.Binding, health, message, time.Now()); updateErr != nil {
 		return updateErr
+	}
+	if node.Enabled && node.Health != health {
+		log := s.logger.With("client_id", node.ClientID, "resource_id", node.ResourceID, "provider", node.Provider)
+		if err != nil {
+			log.Warn("资源离线", "error", err)
+		} else {
+			log.Info("资源就绪")
+		}
 	}
 	return err
 }
@@ -351,6 +366,9 @@ func (s *Scheduler) Cancel(ctx context.Context, id string) error {
 			// A dispatcher may have claimed the row after our snapshot.
 			return s.Cancel(ctx, id)
 		}
+		if err == nil {
+			s.logger.Info("已取消排队任务", "job_id", job.ID, "pipeline", job.Pipeline)
+		}
 		return err
 	}
 	if job.Status != model.JobRunning {
@@ -376,13 +394,17 @@ func (s *Scheduler) Cancel(ctx context.Context, id string) error {
 		return s.cancelUnconfirmed(job, "无法访问原执行节点，远端取消未确认")
 	}
 	cancelContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	cancelErr := implementation.Cancel(cancelContext, node, job.RemoteJobID)
+	cancelErr := implementation.Cancel(provider.WithJobID(cancelContext, job.ID), node, job.RemoteJobID)
 	cancel()
 	if cancelErr != nil {
 		return s.cancelUnconfirmed(job, "远端取消失败: "+cancelErr.Error())
 	}
-	if err := s.store.FinishJob(ctx, id, model.JobCancelled, ""); err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
+	if err := s.store.FinishJob(ctx, id, model.JobCancelled, ""); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	} else {
+		s.logger.Info("任务已取消", "job_id", job.ID, "pipeline", job.Pipeline, "resource_id", node.ResourceID)
 	}
 	return nil
 }
@@ -395,6 +417,17 @@ func (s *Scheduler) cancelUnconfirmed(job model.Job, message string) error {
 }
 
 func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node, pipeline model.Pipeline) {
+	ctx = provider.WithJobID(ctx, job.ID)
+	log := s.logger.With("job_id", job.ID, "pipeline", job.Pipeline)
+	if job.RemoteJobID == "" {
+		fields := []any{"client_id", node.ClientID, "resource_id", node.ResourceID, "attempt", job.Attempt}
+		if job.Attempt == 1 {
+			fields = append(fields, "queue_ms", time.Since(job.CreatedAt).Milliseconds())
+		}
+		log.Info("任务已分配", fields...)
+	} else {
+		log.Info("恢复执行跟踪", "client_id", node.ClientID, "resource_id", node.ResourceID)
+	}
 	implementation, err := s.providers.Get(job.Provider)
 	if err != nil {
 		s.finishLocal(job, "Provider 不可用，尚未提交远端: "+err.Error())
@@ -429,16 +462,29 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 			return
 		}
 	}
+	log.Debug("等待上游结果", "remote_id", remoteJobID)
 	artifacts, err := implementation.Wait(ctx, node, remoteJobID)
 	if err != nil {
 		s.handleExecutionError(ctx, job, node, implementation, remoteJobID, err)
 		return
 	}
+	if pipeline.Revision == "" {
+		pipeline, err = s.store.GetRevision(ctx, job.PipelineRevision)
+		if err != nil {
+			s.finishLocal(job, "无法读取原始产物契约")
+			return
+		}
+	}
+	for _, out := range pipeline.Outputs {
+		if !slices.ContainsFunc(artifacts, func(a provider.RemoteArtifact) bool { return a.MediaType == out.MediaType }) {
+			s.finishLocal(job, "缺少管线要求的产物: "+out.MediaType)
+			return
+		}
+	}
 	title := jobArtifactTitle(job)
 	for index, remoteArtifact := range artifacts {
 		displayName := artifactName(title, remoteArtifact, index, len(artifacts))
 		if err := s.saveArtifact(ctx, implementation, node, job.ID, remoteArtifact, displayName); err != nil {
-			s.logger.Error("save artifact", "job_id", job.ID, "error", err)
 			if cause := context.Cause(ctx); !errors.Is(cause, errServerStopped) && !errors.Is(cause, errUserCancelled) {
 				s.finishLocal(job, "远端已完成，但保存产物失败: "+err.Error())
 			}
@@ -446,9 +492,9 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 		}
 	}
 	if err := s.store.FinishJob(ctx, job.ID, model.JobSucceeded, ""); err != nil {
-		s.logger.Error("mark job succeeded", "job_id", job.ID, "error", err)
+		s.logger.Error("保存任务完成状态失败", "job_id", job.ID, "error", err)
 	} else {
-		s.logger.Info("job succeeded", "job_id", job.ID, "node_id", node.ID)
+		log.Info("任务完成", "artifacts", len(artifacts), "elapsed_ms", time.Since(job.CreatedAt).Milliseconds())
 	}
 }
 
@@ -463,7 +509,10 @@ func (s *Scheduler) handleExecutionError(ctx context.Context, job model.Job, nod
 	}
 	if remoteJobID == "" {
 		if provider.IsRetryable(executionErr) && job.Attempt < job.MaxAttempts {
-			if err := s.store.RequeueJob(context.Background(), job.ID, message); err == nil || errors.Is(err, store.ErrNotFound) {
+			if err := s.store.RequeueJob(context.Background(), job.ID, message); err == nil {
+				s.logger.Warn("任务重新排队", "job_id", job.ID, "pipeline", job.Pipeline, "attempt", job.Attempt, "error", message)
+				return
+			} else if errors.Is(err, store.ErrNotFound) {
 				return
 			}
 		}
@@ -472,7 +521,7 @@ func (s *Scheduler) handleExecutionError(ctx context.Context, job model.Job, nod
 			return
 		}
 		if err := s.quarantineJob(job, model.JobFailed, message); err != nil {
-			s.logger.Error("quarantine uncertain submission", "job_id", job.ID, "error", err)
+			s.logger.Error("隔离未确认的提交失败", "job_id", job.ID, "error", err)
 		}
 		return
 	}
@@ -481,12 +530,12 @@ func (s *Scheduler) handleExecutionError(ctx context.Context, job model.Job, nod
 		return
 	}
 	cancelContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	cancelErr := implementation.Cancel(cancelContext, node, remoteJobID)
+	cancelErr := implementation.Cancel(provider.WithJobID(cancelContext, job.ID), node, remoteJobID)
 	cancel()
 	if cancelErr != nil {
 		message += "; 远端取消失败: " + cancelErr.Error()
 		if err := s.quarantineJob(job, model.JobFailed, message); err != nil {
-			s.logger.Error("quarantine failed remote job", "job_id", job.ID, "error", err)
+			s.logger.Error("隔离上游任务失败", "job_id", job.ID, "error", err)
 		}
 		return
 	}
@@ -494,17 +543,27 @@ func (s *Scheduler) handleExecutionError(ctx context.Context, job model.Job, nod
 }
 
 func (s *Scheduler) finishLocal(job model.Job, message string) {
-	if err := s.store.FinishJob(context.Background(), job.ID, model.JobFailed, message); err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.logger.Error("mark job failed", "job_id", job.ID, "error", err)
+	if err := s.store.FinishJob(context.Background(), job.ID, model.JobFailed, message); err == nil {
+		s.logger.Error("任务失败", "job_id", job.ID, "pipeline", job.Pipeline, "elapsed_ms", time.Since(job.CreatedAt).Milliseconds(), "error", message)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.logger.Error("保存任务失败状态时出错", "job_id", job.ID, "error", err)
 	}
 }
 
 func (s *Scheduler) quarantineJob(job model.Job, status model.JobStatus, message string) error {
+	if job.HostID == "" {
+		err := s.store.HoldSlot(context.Background(), job.ID, status, message+"；远端状态未确认，保留该任务的并发名额")
+		if err == nil {
+			s.logger.Error("上游状态未确认，已保留槽位", "job_id", job.ID, "pipeline", job.Pipeline, "node_id", job.NodeID, "error", message)
+		}
+		return err
+	}
 	reason := fmt.Sprintf("任务 %s 的远端 GPU 状态未确认；请检查该主机所有生成服务，确认空闲后解锁", job.ID)
 	if err := s.store.BlockHost(context.Background(), job.HostID, job.ID, reason); err != nil {
 		// Keep the running row as a host lock if quarantine persistence fails.
 		return err
 	}
+	s.logger.Error("上游状态未确认，已锁定主机", "job_id", job.ID, "pipeline", job.Pipeline, "host_id", job.HostID, "error", message)
 	message += "；主机已锁定，确认 GPU 空闲后可手动解锁"
 	if err := s.store.FinishJob(context.Background(), job.ID, status, message); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err

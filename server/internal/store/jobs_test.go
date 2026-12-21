@@ -91,6 +91,9 @@ func TestHostBlockPersistsAcrossNewNodesAndClaim(t *testing.T) {
 	if err != nil || !newNode.Blocked {
 		t.Fatalf("new node must inherit persistent host block: %#v %v", newNode, err)
 	}
+	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: "image", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Config: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
 	job := model.Job{ID: "job-blocked", IdempotencyKey: "job-blocked", Pipeline: "image", Kind: model.PipelineKindImage,
 		Provider: model.ProviderComfyUI, Input: []byte(`{}`), Status: model.JobQueued, MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}
 	if _, _, err := storage.CreateJob(ctx, job); err != nil {
@@ -105,7 +108,7 @@ func TestHostBlockPersistsAcrossNewNodesAndClaim(t *testing.T) {
 	}
 	newNode, _ = storage.GetNode(ctx, newNode.ID)
 	newNode.Health = model.HealthOnline // Unblock intentionally requires a fresh probe.
-	if err := storage.UpdateNodeHealth(ctx, newNode.ID, newNode.Provider, newNode.BaseURL, model.HealthOnline, "", now); err != nil {
+	if err := storage.UpdateNodeHealth(ctx, newNode.ID, newNode.Provider, newNode.BaseURL, newNode.Binding, model.HealthOnline, "", now); err != nil {
 		t.Fatal(err)
 	}
 	newNode, _ = storage.GetNode(ctx, newNode.ID)
@@ -145,7 +148,7 @@ func TestHealthProbeCannotOverwriteChangedEndpoint(t *testing.T) {
 	if err := storage.UpdateNode(ctx, node); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.UpdateNodeHealth(ctx, node.ID, node.Provider, "http://old.local", model.HealthOnline, "stale", now); err != nil {
+	if err := storage.UpdateNodeHealth(ctx, node.ID, node.Provider, "http://old.local", "", model.HealthOnline, "stale", now); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := storage.GetNode(ctx, node.ID)
@@ -161,6 +164,9 @@ func TestCreateJobIsIdempotent(t *testing.T) {
 	}
 	defer storage.Close()
 	ctx := context.Background()
+	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: "image", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Config: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
 	job := model.Job{ID: "job-1", IdempotencyKey: "same-key", Pipeline: "image", Kind: model.PipelineKindImage,
 		Provider: model.ProviderComfyUI, Input: []byte(`{}`), Status: model.JobQueued, MaxAttempts: 1,
 		CreatedAt: time.Now(), UpdatedAt: time.Now()}

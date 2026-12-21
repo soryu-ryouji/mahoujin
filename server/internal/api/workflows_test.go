@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -72,12 +72,12 @@ func TestUploadWorkflowWritesAndImports(t *testing.T) {
 	defer storage.Close()
 	logger := slog.New(slog.DiscardHandler)
 	comfyClient := &comfyui.Client{HTTPClient: comfy.Client()}
-	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyClient), t.TempDir(), logger), "secret", "", logger)
+	application := New(storage, scheduler.New(storage, provider.NewRegistry(comfyui.Definition(comfyClient)), t.TempDir(), logger), "secret", "", logger)
 	now := time.Now()
 	node := model.Node{
 		ID: store.NodeID("client-a", "comfyui"), Name: "PC A", Provider: model.ProviderComfyUI,
-		BaseURL: comfy.URL, LocalURL: comfy.URL, HostID: "host-a", ClientID: "client-a", ResourceID: "comfyui",
-		AgentURL: comfy.URL, AutoPipelines: true, Enabled: true, Health: model.HealthUnknown,
+		BaseURL: comfy.URL, HostID: "host-a", ClientID: "client-a", ResourceID: "comfyui",
+		WorkerURL: comfy.URL, AutoPipelines: true, Enabled: true, Health: model.HealthUnknown,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := storage.CreateNode(t.Context(), node); err != nil {

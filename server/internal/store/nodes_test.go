@@ -19,9 +19,9 @@ func TestSyncClientResourcesLifecycle(t *testing.T) {
 	now := time.Now()
 	heartbeat := model.ClientHeartbeat{
 		ClientID: "client-a", HostID: "host-a",
-		Resources: []model.ClientResource{{
+		Resources: []model.ClientResource{{Capability: model.Capability{Target: "host", Kinds: []model.PipelineKind{"image"}}, Capacity: 1, Binding: "v1",
 			ID: "comfyui", Name: "PC A / ComfyUI", Provider: model.ProviderComfyUI,
-			BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true,
+			Pipelines: []string{"image"}, Enabled: true,
 		}},
 	}
 	nodes, err := storage.SyncClientResources(ctx, heartbeat, "http://192.168.1.11:9100", now)
@@ -32,13 +32,13 @@ func TestSyncClientResourcesLifecycle(t *testing.T) {
 	if node.ID != NodeID("client-a", "comfyui") {
 		t.Fatalf("node ID = %q", node.ID)
 	}
-	if node.BaseURL != "http://192.168.1.11:9100/agent/v1/resources/comfyui" || node.LocalURL != "http://127.0.0.1:8188" {
+	if node.BaseURL != "http://192.168.1.11:9100/worker/v1/resources/comfyui" {
 		t.Fatalf("node routing = %#v", node)
 	}
 	if node.Health != model.HealthUnknown || node.Enabled != true || node.LastHeartbeatAt == nil {
 		t.Fatalf("new node = %#v", node)
 	}
-	if err := storage.UpdateNodeHealth(ctx, node.ID, node.Provider, node.BaseURL, model.HealthOnline, "ok", now); err != nil {
+	if err := storage.UpdateNodeHealth(ctx, node.ID, node.Provider, node.BaseURL, node.Binding, model.HealthOnline, "ok", now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,17 +73,20 @@ func TestSyncClientResourcesKeepsBusyNodeUntilJobEnds(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	heartbeat := model.ClientHeartbeat{ClientID: "client-a", HostID: "host-a",
-		Resources: []model.ClientResource{{ID: "comfyui", Name: "ComfyUI", Provider: model.ProviderComfyUI,
-			BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true}}}
+		Resources: []model.ClientResource{{Capability: model.Capability{Target: "host", Kinds: []model.PipelineKind{"image"}}, Capacity: 1, Binding: "v1", ID: "comfyui", Name: "ComfyUI", Provider: model.ProviderComfyUI,
+			Pipelines: []string{"image"}, Enabled: true}}}
 	nodes, err := storage.SyncClientResources(ctx, heartbeat, "http://127.0.0.1:9100", now)
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("initial sync = %#v, %v", nodes, err)
 	}
 	node := nodes[0]
-	if err := storage.UpdateNodeHealth(ctx, node.ID, node.Provider, node.BaseURL, model.HealthOnline, "ok", now); err != nil {
+	if err := storage.UpdateNodeHealth(ctx, node.ID, node.Provider, node.BaseURL, node.Binding, model.HealthOnline, "ok", now); err != nil {
 		t.Fatal(err)
 	}
 	node.Health = model.HealthOnline
+	if err := storage.CreatePipeline(t.Context(), model.Pipeline{Name: "image", Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Config: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := storage.CreateJob(ctx, model.Job{ID: "job-a", IdempotencyKey: "job-a", Pipeline: "image",
 		Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Input: []byte(`{}`), Status: model.JobQueued,
 		MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -135,8 +138,8 @@ func TestRemoveStaleClientNodesKeepsFreshHeartbeat(t *testing.T) {
 			receivedAt = now
 		}
 		if _, err := storage.SyncClientResources(ctx, model.ClientHeartbeat{ClientID: client, HostID: client,
-			Resources: []model.ClientResource{{ID: "comfyui", Name: client, Provider: model.ProviderComfyUI,
-				BaseURL: "http://127.0.0.1:8188", Pipelines: []string{"image"}, Enabled: true}}}, "http://127.0.0.1:9100", receivedAt); err != nil {
+			Resources: []model.ClientResource{{Capability: model.Capability{Target: "host", Kinds: []model.PipelineKind{"image"}}, Capacity: 1, Binding: "v1", ID: "comfyui", Name: client, Provider: model.ProviderComfyUI,
+				Pipelines: []string{"image"}, Enabled: true}}}, "http://127.0.0.1:9100", receivedAt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,14 +153,14 @@ func TestRemoveStaleClientNodesKeepsFreshHeartbeat(t *testing.T) {
 	}
 }
 
-func TestRetireLegacyNodesOnOpen(t *testing.T) {
+func TestReopenKeepsRegisteredNodes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	storage, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err := storage.CreateNode(context.Background(), model.Node{ID: "node-legacy", Name: "Manual",
+	if err := storage.CreateNode(context.Background(), model.Node{ID: "node-current", ClientID: "pc", Name: "ComfyUI",
 		Provider: model.ProviderComfyUI, BaseURL: "http://127.0.0.1:8188", HostID: "host-a", Enabled: true,
 		Health: model.HealthOnline, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -170,7 +173,7 @@ func TestRetireLegacyNodesOnOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	if _, err := storage.GetNode(context.Background(), "node-legacy"); err != ErrNotFound {
-		t.Fatalf("legacy node survived migration: %v", err)
+	if _, err := storage.GetNode(context.Background(), "node-current"); err != nil {
+		t.Fatalf("node missing after reopen: %v", err)
 	}
 }

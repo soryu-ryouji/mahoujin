@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -39,7 +39,7 @@ func newWaitTestAPI(t *testing.T) (*API, *store.Store, model.Job) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers := provider.NewRegistry(comfyui.NewClient())
+	providers := provider.NewRegistry(comfyui.Definition(comfyui.NewClient()))
 	application := New(storage, scheduler.New(storage, providers, t.TempDir(), slog.New(slog.DiscardHandler)),
 		"secret", "", slog.New(slog.DiscardHandler))
 	return application, storage, job

@@ -18,14 +18,15 @@ import (
 	"syscall"
 	"time"
 
-	"mahoujin/server/internal/model"
-	baseprovider "mahoujin/server/internal/provider"
+	"mahoujin/contracts/model"
+	baseprovider "mahoujin/contracts/provider"
 )
 
 const maxArtifactBytes int64 = 512 << 20
 const maxArtifactsPerJob = 64
 
 type Client struct {
+	PartnerKey   string
 	HTTPClient   *http.Client
 	PollInterval time.Duration
 	operationMu  sync.Mutex
@@ -49,7 +50,7 @@ func (c *Client) lockOperation(node model.Node) func() {
 }
 
 func NewClient() *Client {
-	return &Client{HTTPClient: &http.Client{}, PollInterval: time.Second}
+	return &Client{HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, PollInterval: time.Second}
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -116,7 +117,11 @@ func (c *Client) Submit(ctx context.Context, node model.Node, pipeline model.Pip
 	if err != nil {
 		return "", baseprovider.Safe(err)
 	}
-	body, err := json.Marshal(map[string]any{"prompt": workflow, "client_id": jobID})
+	envelope := map[string]any{"prompt": workflow, "client_id": jobID}
+	if c.PartnerKey != "" {
+		envelope["extra_data"] = map[string]string{"api_key_comfy_org": c.PartnerKey}
+	}
+	body, err := json.Marshal(envelope)
 	if err != nil {
 		return "", baseprovider.Safe(err)
 	}

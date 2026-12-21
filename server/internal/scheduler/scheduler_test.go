@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
 	"mahoujin/server/internal/store"
@@ -119,7 +120,7 @@ func TestSchedulerRunsHostsInParallelAndSerializesEachHost(t *testing.T) {
 		}
 	}
 	fake := newFakeProvider()
-	registry := provider.NewRegistry(fake)
+	registry := provider.NewRegistry(comfyui.Definition(fake))
 	scheduler := New(storage, registry, t.TempDir(), slog.New(slog.DiscardHandler))
 	scheduler.interval = 5 * time.Millisecond
 	scheduler.probeEvery = time.Hour

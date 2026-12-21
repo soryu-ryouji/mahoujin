@@ -10,14 +10,14 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-const jobColumns = `id, idempotency_key, pipeline_name, kind, provider, input_json, status,
+const jobColumns = `pipeline_revision, request_hash,slot_held,id, idempotency_key, pipeline_name, kind, provider, input_json, status,
 attempt, max_attempts, node_id, host_id, remote_job_id, error, created_at, updated_at, started_at, finished_at`
 
 func scanJob(scanner interface{ Scan(...any) error }) (model.Job, error) {
 	var job model.Job
 	var input, createdAt, updatedAt string
 	var startedAt, finishedAt sql.NullString
-	err := scanner.Scan(&job.ID, &job.IdempotencyKey, &job.Pipeline, &job.Kind, &job.Provider, &input,
+	err := scanner.Scan(&job.PipelineRevision, &job.RequestHash, &job.SlotHeld, &job.ID, &job.IdempotencyKey, &job.Pipeline, &job.Kind, &job.Provider, &input,
 		&job.Status, &job.Attempt, &job.MaxAttempts, &job.NodeID, &job.HostID, &job.RemoteJobID,
 		&job.Error, &createdAt, &updatedAt, &startedAt, &finishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -36,16 +36,47 @@ func scanJob(scanner interface{ Scan(...any) error }) (model.Job, error) {
 }
 
 func (s *Store) CreateJob(ctx context.Context, job model.Job) (model.Job, bool, error) {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO jobs
-(id, idempotency_key, pipeline_name, kind, provider, input_json, status, attempt, max_attempts,
+	p, err := s.GetPipeline(ctx, job.Pipeline)
+	if err != nil {
+		return model.Job{}, false, err
+	}
+	return s.Enqueue(ctx, job, p)
+}
+
+// Enqueue persists exactly the validated definition, even if discovery updates
+// the pipeline concurrently. Queue scans never materialize workflow blobs.
+func (s *Store) Enqueue(ctx context.Context, job model.Job, p model.Pipeline) (model.Job, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.Job{}, false, err
+	}
+	defer tx.Rollback()
+	if p.Name == "" {
+		return model.Job{}, false, errors.New("缺少管线快照")
+	}
+	if p.Name != job.Pipeline || p.Kind != job.Kind || p.Provider != job.Provider {
+		return model.Job{}, false, errors.New("任务与管线定义不一致")
+	}
+	p.Revision = p.Digest()
+
+	job.PipelineRevision = p.Revision
+	if _, err = tx.ExecContext(ctx, "INSERT INTO pipeline_revisions(revision,snapshot) VALUES (?,?) ON CONFLICT DO NOTHING", p.Revision, encode(p)); err != nil {
+		return model.Job{}, false, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO jobs
+(needs_upload,pipeline_revision,request_hash,id, idempotency_key, pipeline_name, kind, provider, input_json, status, attempt, max_attempts,
 node_id, host_id, remote_job_id, error, created_at, updated_at, started_at, finished_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', ?, ?, NULL, NULL)`,
-		job.ID, job.IdempotencyKey, job.Pipeline, job.Kind, job.Provider, string(job.Input), job.Status,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', ?, ?, NULL, NULL)`,
+		job.NeedsUpload, p.Revision, job.RequestHash, job.ID, job.IdempotencyKey, job.Pipeline, job.Kind, job.Provider, string(job.Input), job.Status,
 		job.Attempt, job.MaxAttempts, formatTime(job.CreatedAt), formatTime(job.UpdatedAt))
 	if err == nil {
+		if err := tx.Commit(); err != nil {
+			return model.Job{}, false, err
+		}
 		job.Artifacts = []model.Artifact{}
 		return job, true, nil
 	}
+	tx.Rollback()
 	existing, getErr := s.GetJobByIdempotencyKey(ctx, job.IdempotencyKey)
 	if getErr == nil {
 		return existing, false, nil
@@ -121,11 +152,18 @@ func (s *Store) ClaimJob(ctx context.Context, id string, node model.Node, pipeli
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'running', attempt = attempt + 1,
 node_id = ?, host_id = ?, error = '', updated_at = ?, started_at = COALESCE(started_at, ?), finished_at = NULL
-WHERE id = ? AND status = 'queued' AND NOT EXISTS
-    (SELECT 1 FROM jobs AS active WHERE active.host_id = ? AND active.status = 'running')
+WHERE id = ? AND status = 'queued' AND pipeline_name = ?
 AND EXISTS (
     SELECT 1 FROM nodes WHERE nodes.id = ? AND nodes.host_id = ? AND nodes.provider = jobs.provider
-    AND nodes.base_url = ? AND nodes.enabled = 1 AND nodes.blocked = 0 AND nodes.health = 'online'
+    AND (nodes.binding='' OR EXISTS (SELECT 1 FROM json_each(nodes.capability_json,'$.kinds') AS k WHERE k.value=jobs.kind))
+    AND (
+       (nodes.host_id<>'' AND NOT EXISTS
+         (SELECT 1 FROM jobs AS active WHERE active.host_id=nodes.host_id AND active.status='running'))
+       OR (nodes.host_id='' AND (SELECT COUNT(*) FROM jobs AS active WHERE active.node_id=nodes.id
+          AND (active.status='running' OR active.slot_held=1)) < nodes.capacity)
+    )
+    AND (nodes.binding='' OR jobs.needs_upload=0 OR json_extract(nodes.capability_json,'$.fileUpload')=1)
+    AND nodes.base_url = ? AND nodes.binding = ? AND nodes.enabled = 1 AND nodes.blocked = 0 AND nodes.health = 'online'
     AND (
         EXISTS (SELECT 1 FROM json_each(nodes.pipelines_json) WHERE json_each.value = ?)
         OR (nodes.auto_pipelines = 1 AND EXISTS
@@ -133,8 +171,8 @@ AND EXISTS (
     )
 )
 AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = ?)`,
-		node.ID, node.HostID, formatTime(assignedAt), formatTime(assignedAt), id, node.HostID,
-		node.ID, node.HostID, node.BaseURL, pipeline, pipeline, node.HostID)
+		node.ID, node.HostID, formatTime(assignedAt), formatTime(assignedAt), id, pipeline,
+		node.ID, node.HostID, node.BaseURL, node.Binding, pipeline, pipeline, node.HostID)
 	if err != nil {
 		return false, err
 	}
@@ -207,11 +245,12 @@ ON CONFLICT(host_id) DO UPDATE SET job_id = excluded.job_id, reason = excluded.r
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET blocked = 1, status_message = ?, updated_at = ?
-WHERE host_id IN (SELECT host_id FROM jobs WHERE status = 'running' AND remote_job_id = '')`, reason, now); err != nil {
+WHERE host_id<>'' AND host_id IN (SELECT host_id FROM jobs WHERE status = 'running' AND remote_job_id = '')`, reason, now); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'failed',
-error = '控制器在确认远端任务编号前重启；主机已锁定，确认 GPU 空闲后可解锁', updated_at = ?, finished_at = ?
+slot_held=(host_id=''),
+error = CASE WHEN host_id='' THEN '控制器重启，远端提交状态未知，已保留并发名额' ELSE '控制器在确认远端任务编号前重启；主机已锁定，确认 GPU 空闲后可解锁' END, updated_at = ?, finished_at = ?
 WHERE status = 'running' AND remote_job_id = ''`, now, now); err != nil {
 		return err
 	}
@@ -227,7 +266,7 @@ COALESCE(SUM(CASE WHEN health = 'offline' AND enabled = 1 THEN 1 ELSE 0 END), 0)
 	if err != nil {
 		return summary, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT host_id) FROM nodes`).Scan(&summary.Hosts.Total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT host_id) FROM nodes WHERE host_id<>''`).Scan(&summary.Hosts.Total); err != nil {
 		return summary, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT CASE WHEN status = 'running' THEN node_id END),
@@ -247,4 +286,23 @@ UNION SELECT host_id FROM jobs WHERE status = 'running' AND host_id <> ''
 		return summary, err
 	}
 	return summary, nil
+}
+
+// Queued returns only routing metadata, in enqueue order. Input and snapshot
+// are read once, after the database has granted capacity.
+func (s *Store) Queued(ctx context.Context) ([]model.Job, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,pipeline_name,provider,kind,needs_upload FROM jobs WHERE status='queued' ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []model.Job
+	for rows.Next() {
+		var j model.Job
+		if err := rows.Scan(&j.ID, &j.Pipeline, &j.Provider, &j.Kind, &j.NeedsUpload); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
 }

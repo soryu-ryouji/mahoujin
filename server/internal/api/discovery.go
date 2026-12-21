@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"mahoujin/server/internal/model"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/store"
 )
 
@@ -37,8 +36,8 @@ func (a *API) handleDiscoverNode(writer http.ResponseWriter, request *http.Reque
 		a.handleError(writer, err)
 		return
 	}
-	if node.Provider != model.ProviderComfyUI {
-		writeError(writer, http.StatusBadRequest, "discovery_unsupported", "当前仅支持 ComfyUI 节点资源发现")
+	if !a.scheduler.Providers().Capability(node).Discovery {
+		writeError(writer, http.StatusBadRequest, "discovery_unsupported", "当前后端不支持资源发现")
 		return
 	}
 	discovery, counts, warnings, err := a.discoverNode(request.Context(), node)
@@ -47,7 +46,7 @@ func (a *API) handleDiscoverNode(writer http.ResponseWriter, request *http.Reque
 			writeError(writer, http.StatusConflict, "node_changed", "发现期间节点配置已变化，请重试")
 			return
 		}
-		a.logger.Error("ComfyUI discovery failed", "node_id", node.ID, "error", err)
+		a.logger.Error("发现工作流失败", "node_id", node.ID, "error", err)
 		writeError(writer, http.StatusBadGateway, "discovery_failed", err.Error())
 		return
 	}
@@ -55,6 +54,9 @@ func (a *API) handleDiscoverNode(writer http.ResponseWriter, request *http.Reque
 	if err != nil {
 		a.handleError(writer, err)
 		return
+	}
+	for i := range discovery.Workflows {
+		discovery.Workflows[i].Config = nil
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"node": node, "system": discovery.System, "models": discovery.Models, "workflows": discovery.Workflows,
@@ -76,29 +78,15 @@ func (a *API) discoverNode(ctx context.Context, node model.Node) (model.NodeDisc
 	workflowIndexes := []int{}
 	for index := range discovery.Workflows {
 		workflow := &discovery.Workflows[index]
-		if !workflow.Executable {
+		if !workflow.Executable || !slices.Contains(a.scheduler.Providers().Capability(node).Kinds, workflow.Kind) {
 			continue
 		}
-		source := model.PipelineSource{Provider: model.ProviderComfyUI, NodeID: node.ID, Path: "workflows/" + workflow.Path}
-		config, err := addPipelineSource(workflow.Config, source)
+		input, err := a.importDefinition(node, *workflow)
 		if err != nil {
 			a.recordDiscoveryFailure(node, err)
 			return discovery, nil, nil, err
 		}
-		description := fmt.Sprintf("从 ComfyUI 节点 %s 的 %s 自动导入", node.Name, source.Path)
-		if len([]rune(description)) > 500 {
-			description = string([]rune(description)[:500])
-		}
-		kind := comfyui.PipelineKind(config)
-		if err := validatePipelineType(node.Provider, kind); err != nil {
-			a.recordDiscoveryFailure(node, err)
-			return discovery, nil, nil, err
-		}
-		baseName := discoveredPipelineName(workflow.Path)
-		inputs = append(inputs, store.PipelineSyncInput{
-			BaseName: baseName, AlternateName: alternateDiscoveredPipelineName(baseName, node.ID, workflow.Path),
-			Kind: kind, Description: description, Config: config, Source: source,
-		})
+		inputs = append(inputs, input)
 		workflowIndexes = append(workflowIndexes, index)
 	}
 	results, err := a.store.SyncDiscoveredPipelines(ctx, node, inputs)
@@ -150,7 +138,8 @@ func (a *API) discoverNode(ctx context.Context, node model.Node) (model.NodeDisc
 func (a *API) maybeAutoDiscover(nodes []model.Node) {
 	now := time.Now()
 	for _, node := range nodes {
-		if !node.AutoPipelines || node.Provider != model.ProviderComfyUI || !node.Enabled || node.Blocked ||
+		d := a.scheduler.Providers().Capability(node)
+		if !node.AutoPipelines || !d.Discovery || !node.Enabled || node.Blocked ||
 			node.Health == model.HealthOffline {
 			continue
 		}
@@ -177,14 +166,25 @@ func (a *API) autoDiscoverNode(node model.Node) {
 	ctx, cancel := context.WithTimeout(context.Background(), autoDiscoveryTimeout)
 	defer cancel()
 	discovery, counts, warnings, err := a.discoverNode(ctx, node)
+	log := a.logger.With("client_id", node.ClientID, "resource_id", node.ResourceID)
 	if err != nil {
-		a.logger.Warn("自动发现资源失败", "node_id", node.ID, "error", err)
+		if node.DiscoveryError != err.Error() {
+			log.Warn("自动发现失败", "error", err)
+		} else {
+			log.Debug("自动发现仍不可用", "error", err)
+		}
 		return
 	}
-	a.logger.Info("自动发现资源完成", "node_id", node.ID, "workflows", len(discovery.Workflows),
-		"imported", counts["imported"], "updated", counts["updated"], "existing", counts["existing"])
+	if node.DiscoveryError != "" {
+		log.Info("自动发现已恢复")
+	}
+	if counts["imported"]+counts["updated"] > 0 || node.LastDiscoveredAt == nil {
+		log.Info("工作流已同步", "workflows", len(discovery.Workflows), "imported", counts["imported"], "updated", counts["updated"])
+	} else {
+		log.Debug("工作流无变化", "existing", counts["existing"])
+	}
 	for _, warning := range warnings {
-		a.logger.Warn("自动发现提示", "node_id", node.ID, "warning", warning)
+		log.Warn("自动发现提示", "warning", warning)
 	}
 }
 
@@ -258,13 +258,13 @@ func pipelineHasSource(config json.RawMessage, expected model.PipelineSource) bo
 	return value.Source == expected
 }
 
-func discoveredPipelineName(workflowPath string) string {
+func discoveredPipelineName(id model.Provider, workflowPath string) string {
 	base := strings.TrimSuffix(pathpkg.Base(workflowPath), pathpkg.Ext(workflowPath))
 	slug := pipelineSlug(base)
 	if slug == "" {
 		slug = "workflow"
 	}
-	return truncatePipelineName("comfyui-"+slug, "")
+	return truncatePipelineName(string(id)+"-"+slug, "")
 }
 
 func alternateDiscoveredPipelineName(base, nodeID, workflowPath string) string {
@@ -280,7 +280,7 @@ func truncatePipelineName(base, suffix string) string {
 		base = strings.Trim(base[:maxBase], "-.")
 	}
 	if base == "" {
-		base = "comfyui-workflow"
+		base = "workflow"
 		if len(base) > maxBase {
 			base = base[:maxBase]
 		}
@@ -304,4 +304,53 @@ func pipelineSlug(value string) string {
 		}
 	}
 	return strings.Trim(result.String(), "-")
+}
+
+// Shared workflows opt in through a common deployment profile. A change to
+// the graph or contract creates a different binding instead of mutating the
+// definition under other hosts. Ordinary paths stay private to one node.
+func (a *API) importDefinition(node model.Node, w model.DiscoveredWorkflow) (store.PipelineSyncInput, error) {
+	base := discoveredPipelineName(node.Provider, w.Path)
+	p, err := a.validatePipeline(context.Background(), model.PipelineInput{Name: base, Kind: w.Kind, Provider: node.Provider, Config: w.Config, InputSchema: w.InputSchema}, true)
+	if err != nil {
+		return store.PipelineSyncInput{}, err
+	}
+	source := model.PipelineSource{Provider: node.Provider, NodeID: node.ID, Path: "workflows/" + w.Path}
+	description := fmt.Sprintf("从 %s 节点 %s 的 %s 自动导入", node.Provider, node.Name, source.Path)
+	key := node.ID
+	parts := strings.Split(w.Path, "/")
+	if len(parts) >= 3 && parts[0] == "shared" && namePattern.MatchString(parts[1]) {
+		identity := model.Pipeline{Name: w.Path, Provider: p.Provider, Kind: p.Kind, Config: p.Config, InputSchema: p.InputSchema}
+		key = identity.Digest()
+		source.NodeID = ""
+		source.SharedDigest = key
+		base = truncatePipelineName(base, "-"+key[:12])
+		description = "共享工作流 " + source.Path
+	}
+	config, err := addPipelineSource(w.Config, source)
+	if err != nil {
+		return store.PipelineSyncInput{}, err
+	}
+	if len([]rune(description)) > 500 {
+		description = string([]rune(description)[:500])
+	}
+	return store.PipelineSyncInput{
+		BaseName: base, AlternateName: alternateDiscoveredPipelineName(base, key, w.Path),
+		Kind: w.Kind, InputSchema: p.InputSchema, Description: description, Config: config, Source: source,
+	}, nil
+}
+
+func sourceMetadata(config json.RawMessage) json.RawMessage {
+	var obj map[string]json.RawMessage
+	_ = json.Unmarshal(config, &obj)
+	return obj["source"]
+}
+func hasSource(config json.RawMessage) bool { return len(sourceMetadata(config)) > 0 }
+func sameSource(oldConfig, newConfig json.RawMessage) bool {
+	old, next := sourceMetadata(oldConfig), sourceMetadata(newConfig)
+	if len(old) == 0 || len(next) == 0 {
+		return len(old) == len(next)
+	}
+	var a, b model.PipelineSource
+	return json.Unmarshal(old, &a) == nil && json.Unmarshal(next, &b) == nil && a == b && a.SharedDigest == ""
 }

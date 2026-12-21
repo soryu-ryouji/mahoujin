@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"mahoujin/server/internal/model"
+	"mahoujin/contracts/model"
 )
 
 func TestSaveWorkflowUsesEncodedUserdataPath(t *testing.T) {

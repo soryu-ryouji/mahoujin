@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"mahoujin/client/provider/comfyui"
 	"mahoujin/server/internal/jobfiles"
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
-	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
@@ -103,7 +103,7 @@ func TestCreateJobAcceptsInlineImage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	providers := provider.NewRegistry(comfyui.NewClient())
+	providers := provider.NewRegistry(comfyui.Definition(comfyui.NewClient()))
 	application := New(storage, scheduler.New(storage, providers, directory, slog.New(slog.DiscardHandler)),
 		"secret", "", slog.New(slog.DiscardHandler))
 

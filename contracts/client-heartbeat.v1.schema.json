@@ -2,10 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mahoujin.local/contracts/client-heartbeat.v1.schema.json",
   "title": "Mahoujin Client Heartbeat v1",
-  "description": "The client owns generation resources. Each heartbeat is authoritative: resources omitted from it are removed by the server. Pipelines may be declared manually or discovered by the server when autoPipelines is true.",
+  "description": "The client owns generation resources. Each heartbeat is authoritative: resources omitted from it are removed by the server. Pipelines may be declared manually or discovered by the client when autoPipelines is true.",
   "type": "object",
   "additionalProperties": false,
   "required": ["clientId", "hostId", "gpus"],
+  "if": {"required":["resources"],"properties":{"resources":{"minItems":1}}},
+  "then": {"required":["workerUrl"]},
   "properties": {
     "clientId": {
       "type": "string",
@@ -15,14 +17,14 @@
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
     },
-    "agentUrl": {
+    "workerUrl": {
       "type": "string",
       "pattern": "^https?://",
-      "description": "Client agent base URL reachable from the server. Required when resources is non-empty."
+      "description": "Client worker base URL reachable from the server. Required when resources is non-empty."
     },
     "system": {
       "type": "object",
-      "description": "Client 主机自身的 CPU 与内存占用。旧 client 不发送时 server 按未知处理。",
+      "description": "Client 主机自身的 CPU 与内存占用。未上报时按未知处理。",
       "additionalProperties": false,
       "required": ["cpuUtilization", "memoryTotal", "memoryUsed"],
       "properties": {
@@ -71,7 +73,9 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "provider", "baseUrl", "pipelines", "enabled"],
+        "required": ["id", "provider", "binding", "capacity", "capability", "pipelines", "enabled"],
+        "if": {"properties":{"capability":{"properties":{"target":{"const":"host"}}}}},
+        "then": {"properties":{"capacity":{"const":1}}},
         "properties": {
           "id": {
             "type": "string",
@@ -84,12 +88,23 @@
           "provider": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-            "description": "新资源使用 comfyui。保留 v1 字段格式以兼容旧客户端。"
+            "description": "Client 公开的执行驱动标识，与 capability.id 一致。"
           },
-          "baseUrl": {
-            "type": "string",
-            "pattern": "^https?://",
-            "description": "Resource address as seen from the client machine. The server only uses it for display; traffic goes through agentUrl."
+          "binding": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+          "capacity": {"type":"integer","minimum":1,"maximum":128},
+          "capability": {
+            "type":"object", "additionalProperties":false,
+            "required":["id","label","target","kinds","discovery","workflowWrite","fileUpload"],
+            "properties":{
+              "id":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,31}$"},
+              "label":{"type":"string","minLength":1,"maxLength":100},
+              "target":{"enum":["host","slots"]},
+              "kinds":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"}},
+              "discovery":{"type":"boolean"},
+              "workflowWrite":{"type":"boolean"},
+              "fileUpload":{"type":"boolean"},
+              "example":{"type":"object"}
+            }
           },
           "pipelines": {
             "type": "array",
@@ -103,7 +118,7 @@
           },
           "autoPipelines": {
             "type": "boolean",
-            "description": "为 true 时，server 读取 ComfyUI workflow 并关联可执行管线，手动 pipelines 仍然有效。"
+            "description": "为 true 时，Client 发现工作流，Server 导入 并关联可执行管线，手动 pipelines 仍然有效。"
           },
           "enabled": { "type": "boolean" }
         }

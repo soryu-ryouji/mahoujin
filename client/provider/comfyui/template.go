@@ -16,7 +16,7 @@ type pipelineConfig struct {
 var exactPlaceholder = regexp.MustCompile(`^\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}$`)
 var embeddedPlaceholder = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}`)
 
-func ValidateConfig(configJSON []byte) error {
+func ValidateConfig(configJSON json.RawMessage) error {
 	var config pipelineConfig
 	if err := json.Unmarshal(configJSON, &config); err != nil {
 		return fmt.Errorf("解析 ComfyUI 管线配置: %w", err)

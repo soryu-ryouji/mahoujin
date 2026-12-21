@@ -24,6 +24,11 @@ require mahoujin/contracts v0.0.0
 
 replace mahoujin/contracts => ../contracts
 
+// Integration tests exercise the real Client worker. The server executable only imports contracts.
+require mahoujin/client v0.0.0
+
+replace mahoujin/client => ../client
+
 require mahoujin/logging v0.0.0
 
 replace mahoujin/logging => ../logging

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,9 @@ import (
 )
 
 type API struct {
+	// A small fixed set of locks avoids duplicate inline files on racing retries.
+	// SQLite still enforces uniqueness independently.
+	submissions    [64]sync.Mutex
 	store          *store.Store
 	scheduler      *scheduler.Scheduler
 	token          string
@@ -57,6 +61,15 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
 	mux.HandleFunc("POST /api/v1/client/heartbeat", a.handleClientHeartbeat)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)
+	mux.HandleFunc("GET /api/v1/providers", func(w http.ResponseWriter, r *http.Request) {
+		items, err := a.scheduler.Providers().List(r.Context())
+		if err != nil {
+			a.handleError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	})
+	mux.HandleFunc("POST /api/v1/jobs/{id}/release-slot", a.handleReleaseSlot)
 	mux.HandleFunc("GET /api/v1/pipelines", a.handleListPipelines)
 	mux.HandleFunc("POST /api/v1/pipelines", a.handleCreatePipeline)
 	mux.HandleFunc("PUT /api/v1/pipelines/{name}", a.handleUpdatePipeline)
@@ -64,6 +77,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("POST /api/v1/jobs", a.handleCreateJob)
 	mux.HandleFunc("GET /api/v1/jobs", a.handleListJobs)
 	mux.HandleFunc("GET /api/v1/jobs/{id}", a.handleGetJob)
+	mux.HandleFunc("GET /api/v1/jobs/{id}/pipeline", a.handleJobPipeline)
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", a.handleCancelJob)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", a.handleArtifact)
 	mux.HandleFunc("POST /api/v1/files", a.handleUploadFile)
@@ -117,7 +131,7 @@ func (a *API) recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				a.logger.Error("HTTP panic", "path", request.URL.Path, "panic", recovered)
+				a.logger.Error("HTTP 请求处理异常", "path", request.URL.Path, "panic", recovered)
 				writeError(writer, http.StatusInternalServerError, "internal", "服务器内部错误")
 			}
 		}()
@@ -161,7 +175,7 @@ func (a *API) handleError(writer http.ResponseWriter, err error) {
 	case strings.Contains(err.Error(), "UNIQUE constraint failed"):
 		writeError(writer, http.StatusConflict, "conflict", "名称或幂等键已存在")
 	default:
-		a.logger.Error("request failed", "error", err)
+		a.logger.Error("请求失败", "error", err)
 		writeError(writer, http.StatusInternalServerError, "internal", err.Error())
 	}
 }
@@ -203,7 +217,7 @@ func (a *API) handleCheckNode(writer http.ResponseWriter, request *http.Request)
 	id := request.PathValue("id")
 	err := a.scheduler.CheckNode(request.Context(), id)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		a.logger.Info("manual node check", "node_id", id, "error", err)
+		a.logger.Debug("手动检查失败", "node_id", id, "error", err)
 	}
 	node, getErr := a.store.GetNode(request.Context(), id)
 	if getErr != nil {
@@ -232,6 +246,7 @@ func (a *API) handleUnblockHost(writer http.ResponseWriter, request *http.Reques
 		a.handleError(writer, err)
 		return
 	}
+	a.logger.Info("主机已解锁", "host_id", hostID)
 	nodes, err := a.store.ListNodes(request.Context())
 	if err != nil {
 		a.handleError(writer, err)
@@ -249,28 +264,25 @@ func (a *API) handleListPipelines(writer http.ResponseWriter, request *http.Requ
 	writeJSON(writer, http.StatusOK, map[string]any{"items": pipelines})
 }
 
-func writeProviderRetired(writer http.ResponseWriter) {
-	writeError(writer, http.StatusConflict, "provider_retired", "YuE2 已停止接单，历史管线只读；请使用 ComfyUI 管线")
-}
-
 func (a *API) handleCreatePipeline(writer http.ResponseWriter, request *http.Request) {
 	var input model.PipelineInput
 	if err := decodeJSON(writer, request, &input); err != nil {
 		a.handleError(writer, err)
 		return
 	}
-	if input.Provider == model.ProviderYuE2 {
-		writeProviderRetired(writer)
-		return
-	}
-	input, err := validatePipeline(input)
+	input, err := a.validatePipeline(request.Context(), input, false)
 	if err != nil {
 		a.handleError(writer, err)
 		return
 	}
+	if hasSource(input.Config) {
+		a.handleError(writer, invalid("config.source 由自动发现维护"))
+		return
+	}
 	now := time.Now()
 	pipeline := model.Pipeline{Name: input.Name, Kind: input.Kind, Provider: input.Provider,
-		Description: input.Description, Config: input.Config, CreatedAt: now, UpdatedAt: now}
+		Description: input.Description, Config: input.Config, InputSchema: input.InputSchema, Outputs: input.Outputs, CreatedAt: now, UpdatedAt: now}
+	pipeline.Revision = pipeline.Digest()
 	if err := a.store.CreatePipeline(request.Context(), pipeline); err != nil {
 		a.handleError(writer, err)
 		return
@@ -293,15 +305,11 @@ func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Req
 		a.handleError(writer, err)
 		return
 	}
-	if pipeline.Provider == model.ProviderYuE2 {
-		writeProviderRetired(writer)
-		return
-	}
 	if pipeline.Kind != input.Kind || pipeline.Provider != input.Provider {
 		writeError(writer, http.StatusBadRequest, "immutable_pipeline_type", "管线的 kind 和 provider 不可修改，请新建管线")
 		return
 	}
-	input, err = validatePipeline(input)
+	input, err = a.validatePipeline(request.Context(), input, false)
 	if err != nil {
 		a.handleError(writer, err)
 		return
@@ -310,8 +318,14 @@ func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Req
 		writeError(writer, http.StatusBadRequest, "rename_unsupported", "首版不支持重命名管线，请新建管线")
 		return
 	}
+	if !sameSource(pipeline.Config, input.Config) {
+		a.handleError(writer, invalid("不能修改 config.source 或共享工作流，请另建手动管线"))
+		return
+	}
 	pipeline.Description = input.Description
 	pipeline.Config, pipeline.UpdatedAt = input.Config, time.Now()
+	pipeline.InputSchema, pipeline.Outputs = input.InputSchema, input.Outputs
+	pipeline.Revision = pipeline.Digest()
 	if err := a.store.UpdatePipeline(request.Context(), originalName, pipeline); err != nil {
 		a.handleError(writer, err)
 		return
@@ -321,13 +335,9 @@ func (a *API) handleUpdatePipeline(writer http.ResponseWriter, request *http.Req
 
 func (a *API) handleDeletePipeline(writer http.ResponseWriter, request *http.Request) {
 	name := request.PathValue("name")
-	pipeline, err := a.store.GetPipeline(request.Context(), name)
+	_, err := a.store.GetPipeline(request.Context(), name)
 	if err != nil {
 		a.handleError(writer, err)
-		return
-	}
-	if pipeline.Provider == model.ProviderYuE2 {
-		writeProviderRetired(writer)
 		return
 	}
 	nodes, err := a.store.ListNodes(request.Context())
@@ -371,11 +381,6 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	input.Pipeline = strings.TrimSpace(input.Pipeline)
-	pipeline, err := a.store.GetPipeline(request.Context(), input.Pipeline)
-	if err != nil {
-		a.handleError(writer, err)
-		return
-	}
 	if len(input.Input) == 0 || string(input.Input) == "null" {
 		input.Input = json.RawMessage(`{}`)
 	}
@@ -397,20 +402,52 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, http.StatusBadRequest, "validation", "maxAttempts 必须在 1-5 之间")
 		return
 	}
-	if pipeline.Provider == model.ProviderYuE2 {
-		// A replay is read-only: never create a queued row or save new input files.
-		existing, err := a.store.GetJobByIdempotencyKey(request.Context(), key)
-		if errors.Is(err, store.ErrNotFound) {
-			writeProviderRetired(writer)
-			return
-		}
-		if err != nil {
-			a.handleError(writer, err)
-			return
-		}
-		input.Input, _ = json.Marshal(object)
-		writeJobReplay(writer, existing, pipeline.Provider, input)
+	// Hash the normalized request before data URLs are replaced with random file IDs.
+	// Replay also precedes pipeline lookup: later changes cannot invalidate a retry.
+	input.Input, _ = json.Marshal(object)
+	canonical, _ := json.Marshal(input)
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256(canonical))
+	stripe := sha256.Sum256([]byte(key))
+	lock := &a.submissions[int(stripe[0])%len(a.submissions)]
+	lock.Lock()
+	defer lock.Unlock()
+	existing, err := a.store.GetJobByIdempotencyKey(request.Context(), key)
+	if err == nil {
+		writeJobReplay(writer, existing, fingerprint)
 		return
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		a.handleError(writer, err)
+		return
+	}
+	pipeline, err := a.store.GetPipeline(request.Context(), input.Pipeline)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	if input.PipelineRevision != "" && input.PipelineRevision != pipeline.Revision {
+		writeError(writer, http.StatusConflict, "revision_conflict", "管线版本已变化，请重新读取管线")
+		return
+	}
+	needsUpload := model.RequiresUpload(object)
+	def, ok, err := a.scheduler.Providers().Accepts(request.Context(), pipeline, needsUpload)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	if !ok {
+		writeError(writer, http.StatusConflict, "provider_unavailable", "没有已启用的 Client 同时支持所需管线、类型和文件权限")
+		return
+	}
+	if err = pipeline.InputSchema.Validate(object); err != nil {
+		a.handleError(writer, invalid("%s", err))
+		return
+	}
+	if def.ValidateInput != nil {
+		if err = def.ValidateInput(pipeline.Config, input.Input); err != nil {
+			a.handleError(writer, invalid("%s", err))
+			return
+		}
 	}
 	captured, err := a.captureInputFiles(object)
 	if err != nil {
@@ -419,23 +456,24 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 	}
 	input.Input, _ = json.Marshal(captured)
 	now := time.Now()
-	job := model.Job{ID: ids.New("job"), IdempotencyKey: key, Pipeline: pipeline.Name, Kind: pipeline.Kind,
+	job := model.Job{NeedsUpload: needsUpload, ID: ids.New("job"), IdempotencyKey: key, RequestHash: fingerprint, Pipeline: pipeline.Name, Kind: pipeline.Kind,
 		Provider: pipeline.Provider, Input: input.Input, Status: model.JobQueued, MaxAttempts: input.MaxAttempts,
 		CreatedAt: now, UpdatedAt: now}
-	createdJob, created, err := a.store.CreateJob(request.Context(), job)
+	createdJob, created, err := a.store.Enqueue(request.Context(), job, pipeline)
 	if err != nil {
 		a.handleError(writer, err)
 		return
 	}
 	if !created {
-		writeJobReplay(writer, createdJob, pipeline.Provider, input)
+		writeJobReplay(writer, createdJob, fingerprint)
 		return
 	}
+	a.logger.Info("任务已入队", "job_id", createdJob.ID, "pipeline", createdJob.Pipeline, "kind", createdJob.Kind)
 	writeJSON(writer, http.StatusAccepted, createdJob)
 }
 
-func writeJobReplay(writer http.ResponseWriter, existing model.Job, provider model.Provider, input model.JobInput) {
-	if existing.Pipeline != input.Pipeline || existing.Provider != provider || !bytes.Equal(existing.Input, input.Input) || existing.MaxAttempts != input.MaxAttempts {
+func writeJobReplay(writer http.ResponseWriter, existing model.Job, fingerprint string) {
+	if existing.RequestHash != fingerprint {
 		writeError(writer, http.StatusConflict, "idempotency_conflict", "该幂等键已用于不同的任务参数")
 		return
 	}
@@ -529,7 +567,7 @@ func (a *API) handleCancelJob(writer http.ResponseWriter, request *http.Request)
 	id := request.PathValue("id")
 	cancelErr := a.scheduler.Cancel(request.Context(), id)
 	if errors.Is(cancelErr, scheduler.ErrCancellationUnconfirmed) {
-		writeError(writer, http.StatusConflict, "cancel_unconfirmed", "远端取消未确认；任务已取消本地等待，主机已锁定，确认 GPU 空闲后可解锁")
+		writeError(writer, http.StatusConflict, "cancel_unconfirmed", "远端取消未确认，已保留主机锁或资源池名额，请核查任务详情")
 		return
 	}
 	if cancelErr != nil && !errors.Is(cancelErr, store.ErrNotFound) {
@@ -599,4 +637,34 @@ func (a *API) handleWeb(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	http.ServeContent(writer, request, "index.html", info.ModTime(), file)
+}
+
+func (a *API) handleReleaseSlot(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil || !body.Confirmed {
+		writeError(w, 400, "confirmation_required", "先确认远端任务已结束，再释放并发名额")
+		return
+	}
+	if err := a.store.ReleaseSlot(r.Context(), r.PathValue("id")); err != nil {
+		a.handleError(w, err)
+		return
+	}
+	a.logger.Info("槽位已释放", "job_id", r.PathValue("id"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) handleJobPipeline(w http.ResponseWriter, r *http.Request) {
+	job, err := a.store.GetJob(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.handleError(w, err)
+		return
+	}
+	p, err := a.store.GetRevision(r.Context(), job.PipelineRevision)
+	if err != nil {
+		a.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }

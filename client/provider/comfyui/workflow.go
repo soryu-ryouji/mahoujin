@@ -3,7 +3,6 @@ package comfyui
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,12 +10,16 @@ import (
 	"strings"
 	"time"
 
-	"mahoujin/server/internal/model"
+	"mahoujin/client/provider/workflow"
+	"mahoujin/contracts/model"
+	"mahoujin/contracts/provider"
 )
 
 // ErrWorkflowExists is returned when overwrite is false and the target file
 // already exists in ComfyUI's workflows directory.
-var ErrWorkflowExists = errors.New("ComfyUI workflow already exists")
+var ErrWorkflowExists = provider.ErrWorkflowExists
+
+func (c *Client) ValidateWorkflow(data []byte) error { return workflow.ValidateAPI(data) }
 
 // SaveWorkflow writes an API-format workflow into ComfyUI's user workflow
 // directory. The slash in "workflows/<name>" must stay URL-encoded for

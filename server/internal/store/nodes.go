@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"mahoujin/contracts/provider"
 	"mahoujin/server/internal/model"
 )
 
@@ -19,7 +20,8 @@ var ErrNotFound = errors.New("not found")
 var ErrHostBlocked = errors.New("host is blocked")
 var ErrNodeBusy = errors.New("node has a running job")
 
-const nodeColumns = `id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
+const nodeColumns = `capability_json,capacity,
+ (SELECT COUNT(*) FROM jobs WHERE jobs.node_id=nodes.id AND (jobs.status='running' OR jobs.slot_held=1)),id, name, provider, base_url, binding, host_id, client_id, resource_id, worker_url,
 pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at,
 last_discovered_at, discovery_error, enabled,
 EXISTS(SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id), health,
@@ -27,18 +29,21 @@ status_message, last_checked_at, last_assigned_at, last_heartbeat_at, created_at
 
 func scanNode(scanner interface{ Scan(...any) error }) (model.Node, error) {
 	var node model.Node
-	var manualPipelines, discoveredPipelines string
+	var capability, manualPipelines, discoveredPipelines string
 	var autoPipelines, enabled, blocked int
 	var lastDiscoveryAttempt, lastDiscovered, lastChecked, lastAssigned, lastHeartbeat sql.NullString
 	var createdAt, updatedAt string
-	err := scanner.Scan(&node.ID, &node.Name, &node.Provider, &node.BaseURL, &node.LocalURL, &node.HostID,
-		&node.ClientID, &node.ResourceID, &node.AgentURL, &manualPipelines, &discoveredPipelines, &autoPipelines,
+	err := scanner.Scan(&capability, &node.Capacity, &node.InUse, &node.ID, &node.Name, &node.Provider, &node.BaseURL, &node.Binding, &node.HostID,
+		&node.ClientID, &node.ResourceID, &node.WorkerURL, &manualPipelines, &discoveredPipelines, &autoPipelines,
 		&lastDiscoveryAttempt, &lastDiscovered, &node.DiscoveryError, &enabled, &blocked, &node.Health,
 		&node.StatusMessage, &lastChecked, &lastAssigned, &lastHeartbeat, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return node, ErrNotFound
 	}
 	if err != nil {
+		return node, err
+	}
+	if err = json.Unmarshal([]byte(capability), &node.Capability); err != nil {
 		return node, err
 	}
 	node.ManualPipelines, err = decodePipelines(manualPipelines)
@@ -114,9 +119,9 @@ func NodeID(clientID, resourceID string) string {
 	return "node_" + hex.EncodeToString(digest[:8])
 }
 
-// ResourceURL is the agent proxy address the server uses to reach a resource.
-func ResourceURL(agentURL, resourceID string) string {
-	return strings.TrimRight(agentURL, "/") + "/agent/v1/resources/" + url.PathEscape(resourceID)
+// ResourceURL is the Client RPC address the server uses to reach a resource.
+func ResourceURL(workerURL, resourceID string) string {
+	return strings.TrimRight(workerURL, "/") + provider.Prefix + url.PathEscape(resourceID)
 }
 
 func (s *Store) ListNodes(ctx context.Context) ([]model.Node, error) {
@@ -158,13 +163,13 @@ func (s *Store) CreateNode(ctx context.Context, node model.Node) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO nodes
-(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
+(id, name, provider, base_url, binding, host_id, client_id, resource_id, worker_url,
 pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at, last_discovered_at,
 discovery_error, enabled, blocked, health, status_message, last_checked_at, last_assigned_at,
 last_heartbeat_at, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		node.ID, node.Name, node.Provider, node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID,
-		node.AgentURL, manual, discovered, node.AutoPipelines, nullableTime(node.LastDiscoveryAttemptAt),
+		node.ID, node.Name, node.Provider, node.BaseURL, node.Binding, node.HostID, node.ClientID, node.ResourceID,
+		node.WorkerURL, manual, discovered, node.AutoPipelines, nullableTime(node.LastDiscoveryAttemptAt),
 		nullableTime(node.LastDiscoveredAt), node.DiscoveryError, node.Enabled, node.Blocked, node.Health,
 		node.StatusMessage, nullableTime(node.LastCheckedAt), nullableTime(node.LastAssignedAt),
 		nullableTime(node.LastHeartbeatAt), formatTime(node.CreatedAt), formatTime(node.UpdatedAt))
@@ -182,13 +187,13 @@ func (s *Store) UpdateNode(ctx context.Context, node model.Node) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = ?, provider = ?, base_url = ?, local_url = ?,
-host_id = ?, client_id = ?, resource_id = ?, agent_url = ?, pipelines_json = ?, discovered_pipelines_json = ?,
+	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = ?, provider = ?, base_url = ?, binding = ?,
+host_id = ?, client_id = ?, resource_id = ?, worker_url = ?, pipelines_json = ?, discovered_pipelines_json = ?,
 auto_pipelines = ?, last_discovery_attempt_at = ?, last_discovered_at = ?, discovery_error = ?, enabled = ?, health = ?,
 status_message = ?, last_checked_at = ?, last_heartbeat_at = ?, updated_at = ?
 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = nodes.host_id) AND NOT EXISTS
 (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, node.Name, node.Provider,
-		node.BaseURL, node.LocalURL, node.HostID, node.ClientID, node.ResourceID, node.AgentURL, manual, discovered,
+		node.BaseURL, node.Binding, node.HostID, node.ClientID, node.ResourceID, node.WorkerURL, manual, discovered,
 		node.AutoPipelines, nullableTime(node.LastDiscoveryAttemptAt), nullableTime(node.LastDiscoveredAt),
 		node.DiscoveryError, node.Enabled, node.Health, node.StatusMessage, nullableTime(node.LastCheckedAt),
 		nullableTime(node.LastHeartbeatAt), formatTime(node.UpdatedAt), node.ID)
@@ -227,7 +232,7 @@ EXISTS(SELECT 1 FROM nodes WHERE id = ?)`, id, id, id).Scan(&blocked, &running, 
 // SyncClientResources upserts every resource reported by a heartbeat and
 // removes resources the client no longer reports. A node with a running job is
 // kept but disabled until the job finishes and the next sweep removes it.
-func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientHeartbeat, agentURL string, now time.Time) ([]model.Node, error) {
+func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientHeartbeat, workerURL string, now time.Time) ([]model.Node, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -242,6 +247,26 @@ func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientH
 			continue
 		}
 		seen[nodeID] = true
+		host, capacity := heartbeat.HostID, resource.Capacity
+		if capacity == 0 {
+			capacity = 1
+		}
+		if resource.Capability.Target == provider.Slots {
+			host = ""
+		}
+		// Keep the old route for cancellation/recovery. Do not admit new work
+		// on a replacement until the running or uncertain job has been resolved.
+		var pinned bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=? AND
+ (binding<>? OR base_url<>? OR provider<>? OR host_id<>?) AND EXISTS
+ (SELECT 1 FROM jobs WHERE node_id=nodes.id AND (status='running' OR slot_held=1)))`,
+			nodeID, resource.Binding, ResourceURL(workerURL, resource.ID), resource.Provider, host).Scan(&pinned)
+		if err != nil {
+			return nil, err
+		}
+		if pinned {
+			continue
+		}
 		nodeIDs = append(nodeIDs, nodeID)
 		manual, err := encodePipelines(resource.Pipelines)
 		if err != nil {
@@ -250,19 +275,20 @@ func (s *Store) SyncClientResources(ctx context.Context, heartbeat model.ClientH
 		// Toggling auto discovery or changing the endpoint invalidates the
 		// previous discovered set because the workflows may differ. Keeping it
 		// in manual mode lets the console show the last manual discovery.
-		resetDiscovery := `nodes.auto_pipelines <> excluded.auto_pipelines OR nodes.base_url <> excluded.base_url
+		resetDiscovery := `nodes.binding <> excluded.binding OR nodes.capability_json <> excluded.capability_json OR nodes.auto_pipelines <> excluded.auto_pipelines OR nodes.base_url <> excluded.base_url
     OR nodes.provider <> excluded.provider OR nodes.host_id <> excluded.host_id`
 		_, err = tx.ExecContext(ctx, `INSERT INTO nodes
-(id, name, provider, base_url, local_url, host_id, client_id, resource_id, agent_url,
+(capacity,capability_json,id, name, provider, base_url, binding, host_id, client_id, resource_id, worker_url,
 pipelines_json, discovered_pipelines_json, auto_pipelines, last_discovery_attempt_at, last_discovered_at,
 discovery_error, enabled, blocked, health, status_message, last_checked_at, last_assigned_at,
 last_heartbeat_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, NULL, '', ?, 0, 'unknown', '', NULL, NULL, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, NULL, '', ?, 0, 'unknown', '', NULL, NULL, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
+capacity=excluded.capacity,capability_json=excluded.capability_json,
 name = excluded.name,
 provider = excluded.provider,
 base_url = excluded.base_url,
-local_url = excluded.local_url,
+binding = excluded.binding,
 host_id = excluded.host_id,
 pipelines_json = excluded.pipelines_json,
 auto_pipelines = excluded.auto_pipelines,
@@ -271,17 +297,17 @@ last_discovery_attempt_at = CASE WHEN `+resetDiscovery+` THEN NULL ELSE nodes.la
 last_discovered_at = CASE WHEN `+resetDiscovery+` THEN NULL ELSE nodes.last_discovered_at END,
 discovery_error = CASE WHEN `+resetDiscovery+` THEN '' ELSE nodes.discovery_error END,
 enabled = excluded.enabled,
-health = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
+health = CASE WHEN nodes.binding<>excluded.binding OR nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
     OR nodes.host_id <> excluded.host_id THEN 'unknown' ELSE nodes.health END,
-status_message = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
+status_message = CASE WHEN nodes.binding<>excluded.binding OR nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
     OR nodes.host_id <> excluded.host_id THEN '' ELSE nodes.status_message END,
-last_checked_at = CASE WHEN nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
+last_checked_at = CASE WHEN nodes.binding<>excluded.binding OR nodes.base_url <> excluded.base_url OR nodes.provider <> excluded.provider
     OR nodes.host_id <> excluded.host_id THEN NULL ELSE nodes.last_checked_at END,
-agent_url = excluded.agent_url,
+worker_url = excluded.worker_url,
 last_heartbeat_at = excluded.last_heartbeat_at,
 updated_at = excluded.updated_at`,
-			nodeID, resource.Name, resource.Provider, ResourceURL(agentURL, resource.ID), resource.BaseURL,
-			heartbeat.HostID, heartbeat.ClientID, resource.ID, agentURL, string(manual), resource.AutoPipelines,
+			capacity, encode(resource.Capability), nodeID, resource.Name, resource.Provider, ResourceURL(workerURL, resource.ID), resource.Binding,
+			host, heartbeat.ClientID, resource.ID, workerURL, string(manual), resource.AutoPipelines,
 			resource.Enabled, formatTime(now), formatTime(now), formatTime(now))
 		if err != nil {
 			return nil, err
@@ -297,13 +323,13 @@ updated_at = excluded.updated_at`,
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE `+missing+` AND NOT EXISTS
-(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, missingArgs...); err != nil {
+(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND (jobs.status = 'running' OR jobs.slot_held=1))`, missingArgs...); err != nil {
 		return nil, err
 	}
 	busyArgs := append([]any{"client 已不再上报该资源；等待运行中的任务结束后移除", formatTime(now)}, missingArgs...)
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET enabled = 0, health = 'offline',
 status_message = ?, updated_at = ? WHERE `+missing+` AND EXISTS
-(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`, busyArgs...); err != nil {
+(SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND (jobs.status = 'running' OR jobs.slot_held=1))`, busyArgs...); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -330,7 +356,7 @@ func (s *Store) RemoveStaleClientNodes(ctx context.Context, cutoff time.Time) (i
 	}
 	defer tx.Rollback()
 	stale := `client_id <> '' AND (last_heartbeat_at IS NULL OR julianday(last_heartbeat_at) < julianday(?))
-AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`
+AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND (jobs.status = 'running' OR jobs.slot_held=1))`
 	result, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE `+stale, formatTime(cutoff))
 	if err != nil {
 		return 0, err
@@ -342,7 +368,7 @@ AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET enabled = 0, health = 'offline',
 status_message = 'client 心跳已过期；等待运行中的任务结束后移除', updated_at = ?
 WHERE client_id <> '' AND (last_heartbeat_at IS NULL OR julianday(last_heartbeat_at) < julianday(?))
-AND EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND jobs.status = 'running')`,
+AND EXISTS (SELECT 1 FROM jobs WHERE jobs.node_id = nodes.id AND (jobs.status = 'running' OR jobs.slot_held=1))`,
 		formatTime(time.Now()), formatTime(cutoff)); err != nil {
 		return 0, err
 	}
@@ -356,12 +382,12 @@ func placeholders(count int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
 }
 
-func (s *Store) UpdateNodeHealth(ctx context.Context, id string, expectedProvider model.Provider, expectedBaseURL string,
+func (s *Store) UpdateNodeHealth(ctx context.Context, id string, expectedProvider model.Provider, expectedBaseURL, binding string,
 	health model.Health, message string, checkedAt time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET health = ?,
 status_message = CASE WHEN blocked = 1 THEN status_message ELSE ? END,
-last_checked_at = ?, updated_at = ? WHERE id = ? AND provider = ? AND base_url = ?`,
-		health, message, formatTime(checkedAt), formatTime(checkedAt), id, expectedProvider, expectedBaseURL)
+last_checked_at = ?, updated_at = ? WHERE id = ? AND provider = ? AND base_url = ? AND binding=?`,
+		health, message, formatTime(checkedAt), formatTime(checkedAt), id, expectedProvider, expectedBaseURL, binding)
 	// A configuration edit invalidates an in-flight probe; a zero-row update is
 	// intentionally ignored because the probe belongs to the old endpoint.
 	return err
@@ -378,8 +404,8 @@ func (s *Store) SetNodeDiscoveredPipelines(ctx context.Context, node model.Node,
 	timestamp := formatTime(discoveredAt)
 	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET discovered_pipelines_json = ?,
 last_discovery_attempt_at = ?, last_discovered_at = ?, discovery_error = '', updated_at = ?
-WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ?`,
-		encoded, timestamp, timestamp, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID)
+WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ? AND binding=?`,
+		encoded, timestamp, timestamp, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID, node.Binding)
 	if err != nil {
 		return err
 	}
@@ -402,8 +428,8 @@ func (s *Store) SetNodeDiscoveryFailure(ctx context.Context, node model.Node, me
 	}
 	timestamp := formatTime(attemptedAt)
 	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_discovery_attempt_at = ?, discovery_error = ?,
-updated_at = ? WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ?`,
-		timestamp, message, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID)
+updated_at = ? WHERE id = ? AND provider = ? AND base_url = ? AND host_id = ? AND binding=?`,
+		timestamp, message, timestamp, node.ID, node.Provider, node.BaseURL, node.HostID, node.Binding)
 	if err != nil {
 		return err
 	}

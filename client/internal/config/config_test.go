@@ -42,8 +42,8 @@ func TestNormalizeResourcesAutoPipelinesDefaults(t *testing.T) {
 	}
 }
 
-func TestRejectUnsupportedProvider(t *testing.T) {
-	file := File{Resources: []Resource{{ID: "old", Provider: "unknown", BaseURL: "http://localhost:8188"}}}
+func TestRejectMalformedProvider(t *testing.T) {
+	file := File{Resources: []Resource{{ID: "old", Provider: "bad provider", BaseURL: "http://localhost:8188"}}}
 	if _, err := file.NormalizeResources(); err == nil {
 		t.Fatal("unsupported provider should not be proxied")
 	}

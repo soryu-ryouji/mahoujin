@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"mahoujin/server/internal/model"
+	"mahoujin/contracts/model"
 )
 
 const (
@@ -412,6 +412,7 @@ func parseDiscoveredWorkflow(workflowPath string, body []byte) model.DiscoveredW
 	workflow.ImportStatus = "pending"
 	workflow.Message = ""
 	workflow.Config = config
+	workflow.Kind = PipelineKind(config)
 	return workflow
 }
 

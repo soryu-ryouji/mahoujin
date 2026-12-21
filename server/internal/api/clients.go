@@ -25,10 +25,12 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 	if err != nil {
 		return nil, err
 	}
+	counts := map[string]int{}
 	runningByNode := make(map[string]model.Job)
 	if runningJobs, jobsErr := a.store.ListRunningJobs(ctx); jobsErr == nil {
 		for _, job := range runningJobs {
 			if job.NodeID != "" {
+				counts[job.NodeID]++
 				runningByNode[job.NodeID] = job
 			}
 		}
@@ -63,18 +65,18 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 		view := model.ClientView{ClientID: clientID, GPUs: []model.GPUMetrics{}}
 		if group.monitor != nil {
 			view.HostID = group.monitor.HostID
-			view.AgentURL = group.monitor.AgentURL
+			view.WorkerURL = group.monitor.WorkerURL
 			view.PeerIP = group.monitor.PeerIP
 			view.System = cloneSystem(group.monitor.System)
 			view.GPUs = append(view.GPUs, group.monitor.GPUs...)
 		}
-		if view.HostID == "" || view.AgentURL == "" {
+		if view.HostID == "" || view.WorkerURL == "" {
 			for _, node := range group.nodes {
 				if view.HostID == "" {
 					view.HostID = node.HostID
 				}
-				if view.AgentURL == "" {
-					view.AgentURL = node.AgentURL
+				if view.WorkerURL == "" {
+					view.WorkerURL = node.WorkerURL
 				}
 			}
 		}
@@ -94,10 +96,8 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 
 		view.Resources, view.PipelineCount = clientResourceStatuses(group, runningByNode)
 		view.ResourceCount = len(view.Resources)
-		for index := range view.Resources {
-			if view.Resources[index].Busy {
-				view.RunningJobs++
-			}
+		for _, n := range group.nodes {
+			view.RunningJobs += counts[n.ID]
 		}
 		views = append(views, view)
 	}
@@ -121,7 +121,7 @@ func clientResourceStatuses(group *clientAggregate, runningByNode map[string]mod
 	if len(group.nodes) > 0 {
 		for _, node := range group.nodes {
 			status := model.ClientResourceStatus{
-				ID: node.ResourceID, Name: node.Name, Provider: node.Provider,
+				Capability: node.Capability, Capacity: node.Capacity, InUse: node.InUse, ID: node.ResourceID, Name: node.Name, Provider: node.Provider,
 				Pipelines: append([]string{}, node.Pipelines...), AutoPipelines: node.AutoPipelines,
 				Enabled: node.Enabled, Health: node.Health, Blocked: node.Blocked, StatusMessage: node.StatusMessage,
 			}
@@ -139,7 +139,7 @@ func clientResourceStatuses(group *clientAggregate, runningByNode map[string]mod
 		}
 		for _, resource := range group.monitor.Resources {
 			resources = append(resources, model.ClientResourceStatus{
-				ID: resource.ID, Name: resource.Name, Provider: resource.Provider,
+				Capability: resource.Capability, Capacity: resource.Capacity, ID: resource.ID, Name: resource.Name, Provider: resource.Provider,
 				Pipelines: append([]string{}, resource.Pipelines...), AutoPipelines: resource.AutoPipelines,
 				Enabled: resource.Enabled, Health: health,
 			})
