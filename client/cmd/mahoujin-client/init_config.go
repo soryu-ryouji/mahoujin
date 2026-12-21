@@ -17,6 +17,10 @@ server_url = "http://127.0.0.1:8080"
 # 必填：与 Server 的 client_token 一致。
 token = "替换为 server 的 client token"
 
+# 日志格式可选 console、json，级别可选 debug、info、warn、error。
+# log_format = "console"
+# log_level = "info"
+
 # 可选：默认使用主机名。
 # client_id = "gpu-pc-01"
 # host_id = "gpu-pc-01"

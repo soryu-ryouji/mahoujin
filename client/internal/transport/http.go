@@ -36,8 +36,15 @@ func PostHeartbeat(ctx context.Context, client *http.Client, serverURL, token st
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		message, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
-		return result, fmt.Errorf("Server HTTP %s：%s", response.Status, strings.TrimSpace(string(message)))
+		var problem struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&problem) == nil && problem.Error.Message != "" {
+			return result, fmt.Errorf("Server HTTP %s：%s", response.Status, strings.TrimSpace(problem.Error.Message))
+		}
+		return result, fmt.Errorf("Server HTTP %s", response.Status)
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil && err != io.EOF {
 		return result, fmt.Errorf("解析心跳响应: %w", err)

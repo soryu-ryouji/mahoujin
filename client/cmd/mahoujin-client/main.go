@@ -24,6 +24,7 @@ import (
 	"mahoujin/client/internal/metrics"
 	"mahoujin/client/internal/resource"
 	"mahoujin/client/internal/transport"
+	"mahoujin/logging"
 )
 
 const (
@@ -34,6 +35,7 @@ const (
 )
 
 type clientConfig struct {
+	logs         logging.Options
 	ServerURL    string
 	ClientID     string
 	HostID       string
@@ -49,8 +51,6 @@ type clientConfig struct {
 var clientNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	slog.SetDefault(logger)
 	if handled, err := runClientSubcommand(os.Args[1:]); handled {
 		if errors.Is(err, flag.ErrHelp) {
 			return
@@ -65,13 +65,19 @@ func main() {
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
+	logger, logErr := config.logs.Logger("Client", config.Token)
+	if logErr != nil {
+		fmt.Fprintln(os.Stderr, logErr)
+		os.Exit(1)
+	}
+	slog.SetDefault(logger)
 	if err == nil {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		err = runClient(ctx, logger, config)
 	}
 	if err != nil {
-		logger.Error("mahoujin-client stopped", "error", err)
+		logger.Error("客户端异常退出", "error", err)
 		os.Exit(1)
 	}
 }
@@ -112,12 +118,15 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	server := flags.String("server", defaultServer, "Mahoujin Server HTTP(S) 地址")
 	clientID := flags.String("client-id", defaultClientID, "客户端唯一标识")
 	hostID := flags.String("host-id", defaultHostID, "物理主机 hostId")
-	token := flags.String("token", defaultToken, "client token（server 与 agent 共用）")
+	token := flags.String("token", defaultToken, "client token（server 与 worker 共用）")
 	nvidiaSMI := flags.String("nvidia-smi", defaultNvidiaSMI, "nvidia-smi 可执行文件路径")
-	listen := flags.String("listen", defaultListen, "agent 监听地址，例如 0.0.0.0:9100")
-	advertise := flags.String("advertise-url", defaultAdvertise, "Server 访问本 agent 的地址；留空时按 listen 与 Server 地址推断")
+	listen := flags.String("listen", defaultListen, "worker 监听地址，例如 0.0.0.0:9100")
+	advertise := flags.String("advertise-url", defaultAdvertise, "Server 访问本机执行服务的地址；留空时按 listen 与 Server 地址推断")
 	interval := flags.Duration("interval", defaultInterval, "心跳间隔，范围 2s-10s")
 	once := flags.Bool("once", false, "只采集并上报一次")
+	// Never print tokens from the configuration or environment in --help.
+	flags.Lookup("token").DefValue = ""
+	logs := logging.Bind(flags, file.LogFormat, file.LogLevel)
 	if err := flags.Parse(arguments); err != nil {
 		return clientConfig{}, err
 	}
@@ -161,10 +170,11 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 		}
 		parsedAdvertise, err := url.Parse(advertiseValue)
 		if err != nil || parsedAdvertise.Path != "" {
-			return clientConfig{}, fmt.Errorf("--advertise-url 必须是 agent 根地址，不能包含路径")
+			return clientConfig{}, fmt.Errorf("--advertise-url 必须是 worker 根地址，不能包含路径")
 		}
 	}
 	return clientConfig{
+		logs:      *logs,
 		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
 		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
 		Interval: *interval, Once: *once, Resources: resources,

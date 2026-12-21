@@ -8,6 +8,10 @@ port = 8080
 # 管理 API token；监听非回环地址时必填。
 token = "替换为管理 token"
 
+# 日志格式可选 console、json，级别可选 debug、info、warn、error。
+# log_format = "console"
+# log_level = "info"
+
 # client 心跳与 agent 专用 token；必须与每个 client 的 token 一致。
 client_token = "替换为节点 token"
 

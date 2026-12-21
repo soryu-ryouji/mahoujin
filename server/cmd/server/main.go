@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"mahoujin/logging"
 	"mahoujin/server/internal/api"
 	"mahoujin/server/internal/config"
 	"mahoujin/server/internal/provider"
@@ -26,6 +27,7 @@ import (
 )
 
 type commandOptions struct {
+	logs        logging.Options
 	address     string
 	token       string
 	clientToken string
@@ -35,8 +37,6 @@ type commandOptions struct {
 }
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	slog.SetDefault(logger)
 	if handled, err := runServerSubcommand(os.Args[1:]); handled {
 		if errors.Is(err, flag.ErrHelp) {
 			return
@@ -51,11 +51,17 @@ func main() {
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
+	logger, logErr := options.logs.Logger("Server", options.token, options.clientToken)
+	if logErr != nil {
+		fmt.Fprintln(os.Stderr, logErr)
+		os.Exit(1)
+	}
+	slog.SetDefault(logger)
 	if err == nil {
 		err = run(logger, options)
 	}
 	if err != nil {
-		logger.Error("server stopped", "error", err)
+		logger.Error("服务异常退出", "error", err)
 		os.Exit(1)
 	}
 }
@@ -93,7 +99,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
 	if options.clientToken == "" {
-		logger.Warn("未配置 client token", "hint", "生成资源由 mahoujin-client 上报；没有 client token 时调度器不会有可用节点")
+		logger.Warn("未配置 client token", "hint", "未启用 Client 心跳，无法接收执行能力")
 	}
 	server := &http.Server{
 		Addr: options.address, Handler: application, ReadHeaderTimeout: 10 * time.Second,
@@ -106,6 +112,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 	defer listener.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	logStartup(logger, options.address, absoluteDataDir, webDir, options.token != "")
 	errorsChannel := make(chan error, 2)
 	go func() {
 		if err := jobs.Run(ctx); err != nil {
@@ -115,7 +122,6 @@ func run(logger *slog.Logger, options commandOptions) error {
 		errorsChannel <- nil
 	}()
 	go func() {
-		logStartup(logger, options.address, absoluteDataDir, webDir, options.token != "")
 		err := server.Serve(listener)
 		if errors.Is(err, http.ErrServerClosed) {
 			err = nil
@@ -139,6 +145,9 @@ func run(logger *slog.Logger, options commandOptions) error {
 	if err := <-errorsChannel; err != nil && runErr == nil {
 		runErr = err
 	}
+	if runErr == nil {
+		logger.Info("服务已停止")
+	}
 	return runErr
 }
 
@@ -150,14 +159,15 @@ func logStartup(logger *slog.Logger, address, dataDir, webDir string, authEnable
 		message = "Mahoujin API 已启动"
 		urlPath = "/api/v1/health"
 	}
-	logger.Info(message, "url", localURL+urlPath, "address", address, "data_dir", dataDir, "web_dir", webDir, "auth_enabled", authEnabled)
+	logger.Info(message, "url", localURL+urlPath, "auth_enabled", authEnabled)
+	logger.Debug("运行配置", "address", address, "data_dir", dataDir, "web_dir", webDir)
 	if wildcard {
 		for _, networkURL := range networkAccessURLs(address) {
 			logger.Info("局域网访问", "url", networkURL+urlPath)
 		}
 	}
 	if webDir == "" {
-		logger.Warn("Web 控制台未启用", "hint", "将 MAHOUJIN_WEB_DIR 指向包含 index.html 的 web 目录，或把 web 目录放到程序旁边")
+		logger.Debug("仅启用 API", "hint", "设置 MAHOUJIN_WEB_DIR 可启用控制台")
 	}
 }
 
@@ -308,6 +318,10 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
 	token := flags.String("token", defaultToken, "API Bearer token（默认使用配置文件或 MAHOUJIN_API_TOKEN）")
 	clientToken := flags.String("client-token", defaultClientToken, "client 心跳专用 token（默认使用配置文件或 MAHOUJIN_CLIENT_TOKEN）")
+	// Never print tokens from the configuration or environment in --help.
+	flags.Lookup("token").DefValue = ""
+	flags.Lookup("client-token").DefValue = ""
+	logs := logging.Bind(flags, file.LogFormat, file.LogLevel)
 	if err := flags.Parse(arguments); err != nil {
 		return commandOptions{}, err
 	}
@@ -318,6 +332,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 		return commandOptions{}, fmt.Errorf("端口必须在 1-65535 之间：%d", *port)
 	}
 	return commandOptions{
+		logs:        *logs,
 		address:     net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
 		token:       strings.TrimSpace(*token),
 		clientToken: strings.TrimSpace(*clientToken),

@@ -16,6 +16,8 @@ const maxConfigFileBytes = 1 << 20
 // File is the optional server configuration. Host and Port are pointers so an
 // omitted value can fall back to MAHOUJIN_ADDR, flags, or the built-in default.
 type File struct {
+	LogLevel    string  `toml:"log_level"`
+	LogFormat   string  `toml:"log_format"`
 	Host        *string `toml:"host"`
 	Port        *int    `toml:"port"`
 	Token       string  `toml:"token"`

@@ -7,6 +7,10 @@ server_url = "http://192.168.0.10:8080"
 # 必填：与 Server 的 --client-token / MAHOUJIN_CLIENT_TOKEN 一致。
 token = "替换为 server 的 client token"
 
+# 日志格式可选 console、json，级别可选 debug、info、warn、error。
+# log_format = "console"
+# log_level = "info"
+
 # 可选：client 进程标识，默认主机名。
 # 只跑一个 client 时不需要填写 client_id / host_id。
 # client_id = "gpu-pc-01"
