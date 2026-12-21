@@ -277,6 +277,9 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 			return nil, problem("同名资源包来自不同源")
 		}
 	}
+	if err := checkDependencies(candidate); err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	r := m.resources(candidate)[m.index]
 	if len(candidate) > 64 {

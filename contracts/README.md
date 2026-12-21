@@ -16,7 +16,9 @@
 
 [Server 资源目录](../docs/server-catalog.md)使用保留来源 `@server`（不是合法 Client ID）。`sync.acceptServer` 允许目标接收中心签名清单，`sync.runtimeSha256` 额外固定允许解压的归档，`sync.shareCache` 允许按授权提供已安装的中心文件。`pull.mirror` 和 `endpoint` 只用于直传加速；目标向本机配置的 Server 发起 `GET /api/v1/client/blobs/{部署ID}/{sha256}` 时需 Client token、单段 Range 及绑定票据、部署、目标和摘要的 `X-Mahoujin-Proof`。中心凭据绝不发给镜像。中心目录允许只有文件、没有管线的包；Client 的独立 `offers` 仍须有正式管线且不允许可执行归档。
 
-中心清单的 `requiredNodes` 随清单摘要一起签名。`plugins/<名称>/plugin.zip` 与同目录的所有 `.whl` 须在同一包内，必须声明要验证的节点。目标通过 `sync.pluginPins` 上报允许的相对路径和 SHA-256，逐插件精确匹配完整文件集；不传本机 Python 路径、pip 参数或命令。首次安装和重启后都须通过 ComfyUI 节点检查。
+中心清单的 `dependsOn` 是直接依赖的清单摘要列表，和 `requiredNodes` 一样参与清单摘要与签名。目录本身不指定机器。管理员为在线 Client 选择包时，Server 按依赖在前的顺序去重，将展开后的版本列表持久化到计划中并通过心跳交付。中心允许只有依赖的组合包；独立 Client 来源不允许声明包依赖。Client 校验合并后的全部依赖，缺少指定版本时拒绝激活。
+
+`plugins/<名称>/plugin.zip` 与同目录的所有 `.whl` 须在同一包内，必须声明要验证的节点。目标通过 `sync.pluginPins` 上报允许的相对路径和 SHA-256，逐插件精确匹配完整文件集；不传本机 Python 路径、pip 参数或命令。首次安装和重启后都须通过 ComfyUI 节点检查。
 
 心跳 `sync` 上报资源、接受来源、可共享的清单、已安装清单摘要和部署进度。响应 `sync.grants` 供源端临时授权，`sync.pull` 供目标按固定清单下载。目标报告 `draining` 后 Server 禁用派单，复用 Client 更新的空闲检查，只有响应 `sync.activate` 匹配当前计划 ID 才能切换。管理接口和监控不返回授权票据。字段见 [bundle](bundle/bundle.go)、[部署说明](../docs/lan-deployment.md)。
 

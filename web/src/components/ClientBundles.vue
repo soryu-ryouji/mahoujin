@@ -34,9 +34,35 @@ const offers = computed(() => {
   const all = sources.value.flatMap(p => p.sync?.offers ?? [])
   return [...new Map(all.map(m => [m.id, m])).values()]
 })
-const picked = computed(() => offers.value.filter(m => !blockedBy(m) && selected.value.includes(m.id)))
+// Preview the exact pinned revisions. Only explicit roots go in the request;
+// the Server independently expands and authorizes the complete selection.
+const choices = computed(() => {
+  const byId = new Map(offers.value.map(m => [m.id, m]))
+  return offers.value.map(m => {
+    const packs = new Map<string, ResourceBundle>()
+    let reason = ''
+    function include(id: string) {
+      if (packs.has(id)) return
+      const pack = byId.get(id)
+      if (!pack) { reason = '等待依赖缓存就绪'; return }
+      packs.set(id, pack)
+      const key = blockedBy(pack)
+      if (key && !reason) reason = `${pack.name}：请在本机核对并配置 ${key}`
+      pack.dependsOn?.forEach(include)
+    }
+    include(m.id)
+    const dependencies = [...packs.values()].filter(pack => pack.id !== m.id)
+    return { m, dependencies, reason }
+  })
+})
+const picked = computed(() => choices.value.filter(c => !c.reason && selected.value.includes(c.m.id)))
+const included = computed(() => new Set(picked.value.flatMap(c => c.dependencies.map(dep => dep.id))))
+function toggle(id: string) {
+  selected.value = selected.value.includes(id) ? selected.value.filter(v => v !== id) : [...selected.value, id]
+}
 const total = computed(() => {
-  const files = new Map(picked.value.flatMap(m => (m.files ?? []).map(f => [f.path, f.size] as const)))
+  const packs = picked.value.flatMap(c => [c.m, ...c.dependencies])
+  const files = new Map(packs.flatMap(m => (m.files ?? []).map(f => [f.path, f.size] as const)))
   return [...files.values()].reduce((sum, size) => sum + size, 0)
 })
 watch(source, () => { selected.value = []; error.value = '' })
@@ -45,7 +71,7 @@ async function submit(cancelId?: string) {
   error.value = ''
   try {
     if (cancelId) await clientsApi.cancelDeployment(cancelId)
-    else await clientsApi.deploy(source.value === '*' ? '' : source.value, props.client.clientId, picked.value.map(m => m.id))
+    else await clientsApi.deploy(source.value === '*' ? '' : source.value, props.client.clientId, picked.value.map(c => c.m.id))
     selected.value = []
     emit('refresh')
   } catch (cause) {
@@ -67,7 +93,7 @@ async function submit(cancelId?: string) {
       <span v-for="m in client.sync.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
     </div>
     <div v-if="plan" class="plan" aria-live="polite">
-      <strong>{{ labels[plan.state] }}</strong> · {{ plan.source === '@server' ? 'Server' : plan.source }} → {{ plan.names.join('、') }}
+      <strong>{{ active && !client.online ? '等待客户端重新上线' : labels[plan.state] }}</strong> · {{ plan.source === '@server' ? 'Server' : plan.source }} → {{ plan.names.join('、') }}
       <progress v-if="active && plan.total" :max="plan.total" :value="plan.done" aria-label="部署进度" />
       <p>{{ formatBytes(plan.done) }} / {{ formatBytes(plan.total) }} · 已复用 {{ formatBytes(plan.reused) }}</p>
       <p v-if="plan.message">{{ plan.message }}</p>
@@ -84,11 +110,14 @@ async function submit(cancelId?: string) {
         </select>
         <p v-if="source === '@server' && !offers.length">等待 Server 配置并缓存资源包。</p>
         <p v-if="source === '*'">按信任顺序选择能提供全部所选版本的在线源。</p>
-        <label v-for="m in offers" :key="m.id">
-          <input v-model="selected" type="checkbox" :value="m.id" :disabled="busy || !!blockedBy(m)" />
+        <label v-for="{ m, dependencies, reason } in choices" :key="m.id">
+          <input type="checkbox" :value="m.id" :checked="selected.includes(m.id) || included.has(m.id)"
+            :disabled="busy || !!reason || included.has(m.id)" @change="toggle(m.id)" />
           <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }} {{ client.sync.installed?.includes(m.id) ? '（已安装）' : '' }}
+            <small v-if="included.has(m.id)">随所选资源包自动部署</small>
+            <small v-if="dependencies.length">依赖：{{ dependencies.map(d => d.name).join('、') }}</small>
             <small v-if="m.requiredNodes?.length">验证节点：{{ m.requiredNodes.join('、') }}</small>
-            <small v-if="blockedBy(m)">请在本机核对并配置 {{ blockedBy(m) }}</small>
+            <small v-if="reason">{{ reason }}</small>
             <small v-else>{{ m.pipelines.map(p => p.path).join('、') || m.files?.map(f => f.path).join('、') }}</small>
           </span>
         </label>

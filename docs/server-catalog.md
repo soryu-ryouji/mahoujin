@@ -1,6 +1,6 @@
 # 从 GitHub、Hugging Face 和 PyPI 首次部署 ComfyUI
 
-**Server 是资源来源，其他 Client 只是可选的下载加速节点。** 只有 Server 需要能访问上游。没有任何在线源 Client 时，也能给一台空机器部署运行时、插件及其 Python 依赖、权重、共享素材和正式管线。管线只有在目标 Client 验证并发布后才进入调度目录。
+**目录只定义资源和依赖，不绑定机器。** Client 主动向 Server 发送心跳。管理员在 Web 的「客户端」页选择当前在线节点和一个或多个包，Server 展开依赖，Client 通过心跳领取计划并主动拉取文件。上线本身不会触发安装。其他 Client 只是可选的下载加速节点。 只有 Server 需要能访问上游。没有任何在线源 Client 时，也能给一台空机器部署运行时、插件及其 Python 依赖、权重、共享素材和正式管线。管线只有在目标 Client 验证并发布后才进入调度目录。
 
 ## 1. Server 配置
 
@@ -10,16 +10,12 @@
 catalog_file = 'comfyui/server-catalog.toml'
 ```
 
-**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例包括 Windows NVIDIA 便携包、ComfyUI-GGUF 插件包、三个模型包、四条管线；Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例包括 Windows NVIDIA 便携包、ComfyUI-GGUF 插件包、三个模型包、四条管线，以及四个不重复存储文件的组合包；Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
 
 [完整清单](../client/examples/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，不需要 `pipelines/`：
 
 ```toml
 key_env = 'MAHOUJIN_SYNC_KEY'
-
-[[targets]]
-client_id = 'gpu-b'
-bundles = ['audio-encoder']
 
 [[bundles]]
 name = 'audio-encoder'
@@ -36,7 +32,22 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 - `path` 使用 `/`，相对**目标 Client 的 `sync.root`**，不是 Server 路径。支持[允许的模型和输入目录](lan-deployment.md#2-源-client)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
 - `pipeline_files` 可选，放在对应 `[[bundles]]` 下、首个 `[[bundles.files]]` 之前。明确列出相对于**资源目录 TOML** 的 ComfyUI 管线 JSON。Server 校验、规范化后分发，不扫描任意工作流目录。纯运行时或纯模型包不发布管线。
 - 上游鉴权只在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
-- `[[targets]]` 可省略。指定后，仅在目标首次上线、无已安装包且没有历史部署计划时，在所选包全部就绪后自动创建一次部署。若要用完整样例自动装机，取消其 `[[targets]]` 三行的注释，修改 `client_id` 和 `bundles`，例如 `['comfyui-nvidia', 'stable-audio']`。失败、取消和版本升级需要在 Web 明确重试，不会反复强制安装。
+- `depends_on` 在 `[[bundles]]` 内按名称引用同一目录的其他包。可以与文件和管线一起使用，也可以只声明依赖，组成一个整套安装包。旧版目录中的按机器自动分配段需要删除，否则未知字段校验会拒绝加载。
+
+### 资源包依赖
+
+例如，目录中已有运行时、插件和 Qwen 模型包，以下声明允许在任意在线 Client 上只选 `qwen-image-2.1-nvidia`：
+
+```toml
+[[bundles]]
+name = 'qwen-image-2.1-nvidia'
+version = '1.0.0'
+depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
+```
+
+- 支持前向引用和多层依赖。未定义、重复或循环引用会在下载前报错。某项未缓存时，依赖它的包也不会开放部署。裁剪清单时请同步修改或移除引用这些包的组合包。
+- Server 把依赖解析到具体的清单摘要，递归去重，统一检查本机授权、路径冲突、管线冲突和总量。Client 复核已安装的相同文件，不重新下载或覆盖。任一依赖未通过，整批不激活。
+- 依赖版本变化会改变上层包的清单摘要，不会自动升级已经分配的计划。若更新共享依赖会破坏旧包的版本约束，请把受影响的上层包同时选上。旧版本停供导致计划等待时，取消后重新选择新版本。
 
 ## 2. Client 配置
 
@@ -72,13 +83,7 @@ accept_server = true
 
 ## 3. 自动安装自定义节点和 Python 依赖
 
-**首次安装 Qwen**：使用样例中已配对的 `server-catalog.toml` 和 `server-target.toml`。在 Server 清单里取消 `[[targets]]` 的注释并替换 `client_id`，或在 Web 中同时勾选这三个包：
-
-```toml
-[[targets]]
-client_id = 'gpu-b'
-bundles = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
-```
+**首次安装 Qwen**：使用样例中已配对的 `server-catalog.toml` 和 `server-target.toml`。等 Client 上线，在它的「资源部署」区域只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要四条管线时选 `all-nvidia`，三套模型共用同一个运行时。
 
 - `comfyui-gguf` 固定 `city96/ComfyUI-GGUF` 的提交 `373048b8`，补齐 `gguf==0.19.0`、`protobuf==6.33.5`。样例便携环境已提供 `sentencepiece`、NumPy、PyYAML、requests 和 tqdm。已有可用 `UnetLoaderGGUF` 时只选模型和管线，不重复装插件。TRELLIS.2 和 Stable Audio 样例不需要此插件。
 - 在目标本机**独立核对** ZIP 和每个 wheel 的来源及 SHA-256，再保留示例中的 `plugin_python` 和 `[resources.sync.plugin_pins]`。前者是实际运行 ComfyUI 的 Python 解释器路径（相对 Client TOML，须有 pip），不是命令；后者是带引号的完整相对路径到摘要的映射。未授权、缺少或多出一个 wheel、文件改名或摘要不同，都会拒绝部署。只授权指定插件；无需插件时去掉整段。独立 Client 来源不能发布或安装插件。
@@ -93,7 +98,8 @@ bundles = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 
 ## 4. 操作与排查
 
+- 资源部署使用心跳中的 `client_id` 和资源 ID，不按 IP 分配。每个 Client 应使用稳定且唯一的身份。离线节点不能新建部署，进行中的计划保留在 Server，同一 Client 重新上线后继续领取，不会转派给其他节点。失败或取消后需管理员明确重试。
 - Web「客户端」显示中心缓存状态。选择目标卡片的「Server 目录」，勾选已就绪资源包部署。Server 在 `<data_dir>/catalog/sha256/` 下缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
 - 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[resources.sync]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。直接选 Client 来源仍支持[旧直传方式](lan-deployment.md)，与 Server 目录分发不同。
 - 目标验证 SHA-256、节点和常用加载器；启用前暂停接单并等待旧任务结束。缺失节点时保留旧管线和校验过的文件，补好插件后重试。纯文件包完成不代表已验证推理能力。取消、手动回退与挂载限制见[部署和回退](lan-deployment.md#4-部署验证与回退)。
-- 管理 API：`GET /api/v1/catalog` 返回 `offers`、`pending`；`POST /api/v1/deployments` 发送 `{"source":"@server","target":"gpu-b","bundles":["<offers[0].id>"]}`。目标授权 Server 后省略 `source` 会优先匹配 Server。`GET /api/v1/clients` 查看部署进度；激活前可用 `POST /api/v1/deployments/{id}/cancel` 取消。
+- 管理 API：`GET /api/v1/catalog` 返回 `offers`、`pending`；`POST /api/v1/deployments` 发送 `{"source":"@server","target":"<在线客户端的 clientId>","bundles":["<所选包的 id>"]}`。这里只需传选中的包，返回的计划包含全部依赖。目标授权 Server 后省略 `source` 会优先匹配 Server。`GET /api/v1/clients` 查看部署进度；激活前可用 `POST /api/v1/deployments/{id}/cancel` 取消。

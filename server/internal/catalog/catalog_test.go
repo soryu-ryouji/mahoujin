@@ -28,7 +28,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.cfg.Bundles) != 5 || len(c.pipelines) != 4 {
+	if len(c.cfg.Bundles) != 9 || len(c.pipelines) != 4 {
 		t.Fatal("missing example packs")
 	}
 	var target struct {
@@ -117,9 +117,6 @@ func TestCacheResumeAndAuthorization(t *testing.T) {
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 	file := filepath.Join(root, "resources.toml")
 	raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[targets]]
-client_id='worker'
-bundles=['demo']
 [[bundles]]
 name='demo'
 version='v1'
@@ -140,7 +137,7 @@ sha256='%s'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Initial("worker") != nil {
+	if len(c.Snapshot().Offers) != 0 {
 		t.Fatal("uncached pack is visible")
 	}
 	if err = os.WriteFile(filepath.Join(c.dir, digest+".part"), []byte(body[:4]), 0600); err != nil {
@@ -169,10 +166,10 @@ sha256='%s'
 	defer cancel()
 	c.Run(ctx, slog.New(slog.DiscardHandler))
 	state := c.Snapshot()
-	ids := c.Initial("worker")
-	if len(ids) != 1 || len(state.Offers) != 1 || !state.Offers[0].Valid() || !strings.EqualFold(ids[0], state.Offers[0].Revision) || hits != 2 {
+	if len(state.Offers) != 1 || !state.Offers[0].Valid() || hits != 2 {
 		t.Fatal(state)
 	}
+	ids := []string{state.Offers[0].Revision}
 	data, _ := json.Marshal(state)
 	if strings.Contains(string(data), "https:") || strings.Contains(string(data), "private-upstream") {
 		t.Fatal("sensitive catalog fields in response")

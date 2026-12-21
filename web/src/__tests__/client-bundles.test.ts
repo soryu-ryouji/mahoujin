@@ -28,6 +28,40 @@ describe('LAN deployments', () => {
     }
   })
 
+  it('previews a shared transitive dependency once, submits only roots and propagates authorization', async () => {
+    const client = { clientId: 'A', online: true, sync: { resource: 'gpu', acceptServer: true, installed: ['base'] } } as ClientInfo
+    const pack = (id: string, dependsOn: string[], path?: string) => ({
+      id, name: id, version: '1', pipelines: [], dependsOn, files: path ? [{ path, size: 42, sha256: 'hash' }] : null,
+    })
+    const catalog = { offers: [pack('base', [], 'models/vae/demo.gguf'), pack('plugin', ['base']),
+      pack('B', ['plugin', 'base']), pack('runtime', [], 'runtimes/gpu.7z'), pack('blocked', ['runtime'])] }
+    const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
+    const el = document.createElement('div')
+    const app = createApp(ClientBundles, { client, peers: [], catalog })
+    document.body.append(el)
+    app.mount(el)
+    try {
+      const [base, plugin, root, , blocked] = el.querySelectorAll('input')
+      expect(blocked.disabled).toBe(true)
+      expect(blocked.closest('label')!.textContent).toContain('runtime_sha256')
+      root.click()
+      await nextTick()
+      expect(base.checked && plugin.checked && base.disabled && plugin.disabled).toBe(true)
+      expect(el.textContent).toContain('42 B')
+      root.click()
+      await nextTick()
+      expect(base.checked || plugin.checked || base.disabled || plugin.disabled).toBe(false)
+      root.click()
+      await nextTick()
+      el.querySelector('button')!.click()
+      expect(deploy).toHaveBeenCalledWith('@server', 'A', ['B'])
+    } finally {
+      app.unmount()
+      el.remove()
+      deploy.mockRestore()
+    }
+  })
+
   it('requires the exact plugin and wheel set pinned on the target', () => {
     const zip = 'plugins/Example/plugin.zip'
     const wheel = 'plugins/Example/demo-1-py3-none-any.whl'

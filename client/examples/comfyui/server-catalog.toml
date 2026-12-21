@@ -2,10 +2,29 @@
 # 启用后将后台下载所有列出的文件（约 25.9 GiB）；只保留需要且允许分发的包。
 key_env = 'MAHOUJIN_SYNC_KEY'
 
-# 首次上线自动部署。后续改版、失败或取消后由管理员在 Web 重新选择。
-# [[targets]]
-# client_id = 'gpu-b'
-# bundles = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
+# 这里只声明资源及依赖。等 Client 上线后，在 Web 的客户端卡片选择需要的包。
+
+# Windows NVIDIA 整套包。可前向引用、嵌套和共享依赖，不需要复制文件或管线定义。
+# 裁剪目录时，也要删掉引用已删除包的组合，或修改其 depends_on。
+[[bundles]]
+name = 'qwen-image-2.1-nvidia'
+version = '1.0.0'
+depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
+
+[[bundles]]
+name = 'stable-audio-nvidia'
+version = '1.0.0'
+depends_on = ['comfyui-nvidia', 'stable-audio']
+
+[[bundles]]
+name = 'trellis2-nvidia'
+version = '1.0.0'
+depends_on = ['comfyui-nvidia', 'trellis2']
+
+[[bundles]]
+name = 'all-nvidia'
+version = '1.0.0'
+depends_on = ['qwen-image-2.1-nvidia', 'stable-audio-nvidia', 'trellis2-nvidia']
 
 # Windows / NVIDIA。解压到 <sync.root>/runtimes/comfyui-0.37.0/，保留压缩包原有层级。
 [[bundles]]
@@ -75,7 +94,7 @@ url = 'https://huggingface.co/Comfy-Org/BiRefNet/resolve/884af709e9b795d89dafbf9
 path = 'models/background_removal/birefnet.safetensors'
 sha256 = '9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154'
 
-# 需要 UnetLoaderGGUF。首次装机请同时选择上面的 comfyui-gguf。
+# 仅模型与管线，需要本机已有 UnetLoaderGGUF。首次装机直接选 qwen-image-2.1-nvidia。
 [[bundles]]
 name = 'qwen-image-2.1'
 version = '1.0.0'

@@ -70,6 +70,8 @@ type Manifest struct {
 	Files         []File   `json:"files"`
 	Signature     string   `json:"signature"`
 	RequiredNodes []string `json:"requiredNodes,omitempty"`
+	// The Server resolves catalog names to immutable direct dependency IDs.
+	DependsOn []string `json:"dependsOn,omitempty"`
 }
 
 func (m Manifest) ID() string {
@@ -102,8 +104,13 @@ func ValidPath(p string) bool {
 }
 
 func (m Manifest) Valid() bool {
-	if m.Revision != m.ID() || !Name.MatchString(m.Name) || !Name.MatchString(m.Version) || !Digest.MatchString(m.Signature) || len(m.Pipelines)+len(m.Files) == 0 || len(m.Pipelines) > 64 || len(m.Files) > 256 {
+	if m.Revision != m.ID() || !Name.MatchString(m.Name) || !Name.MatchString(m.Version) || !Digest.MatchString(m.Signature) || len(m.Pipelines)+len(m.Files)+len(m.DependsOn) == 0 || len(m.Pipelines) > 64 || len(m.Files) > 256 || len(m.DependsOn) > 31 {
 		return false
+	}
+	for i, id := range m.DependsOn {
+		if !Digest.MatchString(id) || id == m.Revision || slices.Contains(m.DependsOn[:i], id) {
+			return false
+		}
 	}
 	seen := map[string]bool{}
 	for _, f := range m.Pipelines {
@@ -192,7 +199,7 @@ func (v Inventory) Valid() bool {
 	}
 	seen := map[string]bool{}
 	for _, m := range v.Offers {
-		if !m.Valid() || seen[m.Name] || len(m.Pipelines) == 0 || len(m.RequiredNodes) > 0 || slices.ContainsFunc(m.Files, func(f File) bool { return !ValidPath(f.Path) }) {
+		if !m.Valid() || seen[m.Name] || len(m.Pipelines) == 0 || len(m.RequiredNodes) > 0 || len(m.DependsOn) > 0 || slices.ContainsFunc(m.Files, func(f File) bool { return !ValidPath(f.Path) }) {
 			return false
 		}
 		seen[m.Name] = true

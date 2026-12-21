@@ -482,6 +482,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			return nil
 		}
 		if heartbeatErr != nil {
+			syncer.Disconnected()
 			resources = advertised
 			if options.Once {
 				return fmt.Errorf("心跳失败: %w", heartbeatErr)

@@ -33,18 +33,14 @@ type source struct {
 type pack struct {
 	Name          string   `toml:"name"`
 	Version       string   `toml:"version"`
+	DependsOn     []string `toml:"depends_on"`
 	Pipelines     []string `toml:"pipeline_files"`
 	RequiredNodes []string `toml:"required_nodes"`
 	Files         []source `toml:"files"`
 }
-type target struct {
-	Client  string   `toml:"client_id"`
-	Bundles []string `toml:"bundles"`
-}
 type config struct {
-	KeyEnv  string   `toml:"key_env"`
-	Bundles []pack   `toml:"bundles"`
-	Targets []target `toml:"targets"`
+	KeyEnv  string `toml:"key_env"`
+	Bundles []pack `toml:"bundles"`
 }
 type State struct {
 	Offers  []bundle.Manifest `json:"offers"`
@@ -87,17 +83,20 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 	if len(cfg.Bundles) < 1 || len(cfg.Bundles) > 32 {
 		return nil, errors.New("资源目录需要 1–32 个资源包")
 	}
+	cfg.Bundles, err = dependencyOrder(cfg.Bundles)
+	if err != nil {
+		return nil, err
+	}
 	c := &Catalog{
 		dir: filepath.Join(data, "catalog", "sha256"), cfg: cfg, key: []byte(key), http: downloadClient(),
 		pipelines: map[string][]byte{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
 	}
+	provisional := map[string]bundle.Manifest{}
 	for _, b := range cfg.Bundles {
-		if _, ok := c.pending[b.Name]; ok {
-			return nil, fmt.Errorf("资源包重复: %s", b.Name)
-		}
 		// Validate the complete layout before starting any downloads. File
 		// sizes are placeholders until the content has passed SHA-256.
 		m := bundle.Manifest{Name: b.Name, Version: b.Version, Pipelines: []bundle.File{}, RequiredNodes: b.RequiredNodes}
+		m.DependsOn, _ = b.dependencyIDs(provisional)
 		for _, p := range b.Pipelines {
 			if !filepath.IsLocal(p) {
 				return nil, fmt.Errorf("%s: 管线须在目录配置文件所在目录之下", b.Name)
@@ -136,20 +135,9 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		if !m.Valid() {
 			return nil, fmt.Errorf("资源包 %q 名称、版本、安装路径、SHA-256 或插件声明无效（插件须指定 required_nodes）", b.Name)
 		}
+		provisional[b.Name] = m
 		c.templates = append(c.templates, m)
 		c.pending[b.Name] = "等待缓存"
-	}
-	seen := map[string]bool{}
-	for _, t := range cfg.Targets {
-		if !bundle.Name.MatchString(t.Client) || seen[t.Client] || len(t.Bundles) == 0 {
-			return nil, errors.New("自动部署目标为空或重复")
-		}
-		seen[t.Client] = true
-		for i, n := range t.Bundles {
-			if _, ok := c.pending[n]; !ok || slices.Contains(t.Bundles[:i], n) {
-				return nil, fmt.Errorf("目标 %s 的资源包 %q 未定义或重复", t.Client, n)
-			}
-		}
 	}
 	if err = os.MkdirAll(c.dir, 0700); err != nil {
 		return nil, err
@@ -193,11 +181,18 @@ func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
 			}
 			c.mu.RLock()
 			_, done := c.ready[b.Name]
+			deps, missing := b.dependencyIDs(c.ready)
 			c.mu.RUnlock()
 			if done {
 				continue
 			}
+			if missing != "" {
+				c.report(b.Name, "等待依赖 "+missing)
+				retry = true
+				continue
+			}
 			m := c.templates[i]
+			m.DependsOn = deps
 			m.Files = slices.Clone(m.Files)
 			var err error
 			for j, s := range b.Files {
@@ -254,41 +249,6 @@ func (c *Catalog) Snapshot() State {
 		}
 	}
 	return out
-}
-
-func (c *Catalog) Initial(client string) []string {
-	if c == nil {
-		return nil
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	for _, t := range c.cfg.Targets {
-		if t.Client == client {
-			var ids []string
-			for _, n := range t.Bundles {
-				m, ok := c.ready[n]
-				if !ok {
-					return nil
-				}
-				ids = append(ids, m.Revision)
-			}
-			return ids
-		}
-	}
-	return nil
-}
-
-func (c *Catalog) Select(ids []string) ([]bundle.Manifest, error) {
-	offers := c.Snapshot().Offers
-	var out []bundle.Manifest
-	for i, id := range ids {
-		j := slices.IndexFunc(offers, func(m bundle.Manifest) bool { return m.Revision == id })
-		if j < 0 || slices.Contains(ids[:i], id) {
-			return nil, errors.New("Server 资源包未缓存、重复或版本不符")
-		}
-		out = append(out, offers[j])
-	}
-	return out, nil
 }
 
 // A Client token alone is insufficient: require a live deployment grant

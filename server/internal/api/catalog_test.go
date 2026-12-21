@@ -39,18 +39,19 @@ func TestPluginAdmission(t *testing.T) {
 	}
 }
 
-func TestInitialServerDeployment(t *testing.T) {
+func TestOnlineClientDeploymentWithDependencies(t *testing.T) {
 	root := t.TempDir()
 	key := strings.Repeat("k", 32)
 	t.Setenv("TEST_KEY", key)
 	data := []byte("test-model")
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	config := fmt.Sprintf(`key_env='TEST_KEY'
-[[targets]]
-client_id='client-a'
-bundles=['starter']
 [[bundles]]
 name='starter'
+version='1'
+depends_on=['model']
+[[bundles]]
+name='model'
 version='1'
 [[bundles.files]]
 url='https://huggingface.co/demo/repo/resolve/main/file.gguf'
@@ -101,9 +102,37 @@ path='models/vae/file.gguf'
 		t.Fatal("offered uncached files")
 	}
 	c.Run(t.Context(), slog.New(slog.DiscardHandler))
+	if beat(h).Pull != nil {
+		t.Fatal("registration triggered a deployment")
+	}
+	offers := c.Snapshot().Offers
+	if len(offers) != 2 || offers[1].Name != "starter" {
+		t.Fatal(offers)
+	}
+	deploy := func(target string, status int) bundle.Deployment {
+		t.Helper()
+		body, _ := json.Marshal(bundle.Request{Source: bundle.Server, Target: target, Bundles: []string{offers[1].Revision}})
+		res := performRequest(app, "POST", "/api/v1/deployments", string(body), "admin")
+		assertStatus(t, res, status)
+		var d bundle.Deployment
+		if status == 202 {
+			if err := json.Unmarshal(res.Body.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d
+	}
+	deploy("not-connected", 400)
+	d := deploy(h.ClientID, 202)
+	if len(d.Bundles) != 2 || d.Bundles[0] != offers[0].Revision || d.Bundles[1] != offers[1].Revision || d.Total != int64(len(data)) || strings.Join(d.Names, ",") != "model@1,starter@1" {
+		t.Fatal(d)
+	}
 	p := beat(h).Pull
 	if p == nil || p.Source != bundle.Server || p.Mirror != "" || p.Endpoint != "" {
 		t.Fatal(p)
+	}
+	if len(p.Manifests) != 2 || p.Manifests[0].Name != "model" || p.Manifests[1].Name != "starter" {
+		t.Fatal("omitted dependency", p)
 	}
 	url := bundle.ServerPrefix + p.ID + "/" + digest
 	get := func(token, proof string) *httptest.ResponseRecorder {
@@ -128,8 +157,8 @@ path='models/vae/file.gguf'
 	mirror.WorkerURL = "http://10.0.0.8:9100"
 	mirror.HostID = "host-b"
 	mirror.Sync = &bundle.Inventory{Resource: h.Sync.Resource, AcceptServer: true, Installed: []string{p.Manifests[0].Revision}}
-	if len(beat(mirror).Grants) != 0 {
-		t.Fatal("sharing without opt-in")
+	if ctl := beat(mirror); len(ctl.Grants) != 0 || ctl.Pull != nil {
+		t.Fatal("new Client received someone else's plan or an unauthorized grant")
 	}
 	mirror.Sync.ShareCache = true
 	if len(beat(mirror).Grants) != 1 {
@@ -140,7 +169,21 @@ path='models/vae/file.gguf'
 	}
 	assertStatus(t, performRequest(app, "POST", "/api/v1/deployments/"+p.ID+"/cancel", "", "admin"), 200)
 	if beat(h).Pull != nil || len(beat(mirror).Grants) > 0 {
-		t.Fatal("cancelled bootstrap plan recreated")
+		t.Fatal("cancelled plan recreated")
 	}
 	assertStatus(t, get("worker", proof), 404)
+
+	// The second Client already has the dependency. A new Server session
+	// and address must preserve the plan for that identity, not the IP.
+	d = deploy(mirror.ClientID, 202)
+	app = New(db, scheduler.New(db, provider.NewRemoteRegistry("worker", db), root, nil), "admin", "", nil)
+	app.SetClientToken("worker")
+	app.SetCatalog(c)
+	if beat(h).Pull != nil {
+		t.Fatal("plan moved to another Client")
+	}
+	mirror.WorkerURL = "http://10.0.0.9:9200"
+	if pull := beat(mirror).Pull; pull == nil || pull.ID != d.ID || len(pull.Manifests) != 2 || pull.Manifests[0].Name != "model" {
+		t.Fatal(pull)
+	}
 }

@@ -160,6 +160,7 @@ export interface ResourceBundle {
   pipelines: BundleFile[]
   files: BundleFile[] | null
   requiredNodes?: string[]
+  dependsOn?: string[]
 }
 
 export interface ServerCatalog {

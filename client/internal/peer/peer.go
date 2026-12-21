@@ -114,7 +114,7 @@ func (m *Manager) trusted(source string, b bundle.Manifest) bool {
 		if !m.cfg.AcceptServer || !m.cfg.PluginPins.Allows(b) {
 			return false
 		}
-	} else if !slices.Contains(m.cfg.AcceptFrom, source) || len(b.Pipelines) == 0 || len(b.RequiredNodes) > 0 || len(b.Plugins()) > 0 {
+	} else if !slices.Contains(m.cfg.AcceptFrom, source) || len(b.Pipelines) == 0 || len(b.RequiredNodes) > 0 || len(b.DependsOn) > 0 || len(b.Plugins()) > 0 {
 		return false
 	}
 	for _, f := range b.Files {
@@ -168,6 +168,25 @@ func (m *Manager) load(ctx context.Context) error {
 		m.inventory.Installed = append(m.inventory.Installed, b.Revision)
 	}
 	m.restoring = len(installedDefinitions(m.active)) != 0 || len(requiredNodes(m.active)) != 0
+	return checkDependencies(m.active)
+}
+
+// Verify the merged set too: replacing a shared dependency alone must not
+// silently break another installed bundle that pins its previous revision.
+func checkDependencies(items []installed) error {
+	present := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.Source == bundle.Server {
+			present[item.Manifest.Revision] = true
+		}
+	}
+	for _, item := range items {
+		for _, id := range item.Manifest.DependsOn {
+			if !present[id] {
+				return problem("资源包 " + item.Manifest.Name + " 依赖缺失或版本不符，请将关联包一起部署")
+			}
+		}
+	}
 	return nil
 }
 
@@ -285,6 +304,23 @@ func (m *Manager) fail(err error) {
 type problem string
 
 func (p problem) Error() string { return string(p) }
+
+// Disconnected pauses a network transfer before its bounded retries turn a
+// lost connection into a terminal failure. Reconfirm the plan on the next
+// heartbeat; keep partial files and never discard a pending activation ACK.
+func (m *Manager) Disconnected() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.grants = nil
+	s := m.inventory.Status
+	if s != nil && m.cancel != nil && (s.State == "checking" || s.State == "downloading") {
+		m.cancel()
+		m.session = ""
+	}
+}
 
 // Advance is called only on the heartbeat goroutine. An acknowledged drain
 // is required even though activation swaps the worker without restarting it.

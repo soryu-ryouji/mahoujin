@@ -9,9 +9,9 @@
 | `comfyui-trellis2-image-to-3d` | 与游戏版共用全部权重，不必重复复制 | GLB，目标 70 万面 |
 | `comfyui-stable-audio-sfx` | Stable Audio Open 1.0，2 个文件，约 5.35 GiB | MP3 音效 |
 
-## 首次自动安装
+## 给在线 Client 部署
 
-新机器运行 Qwen 时，同批选择 `comfyui-nvidia`、`comfyui-gguf`、`qwen-image-2.1`。确认目标本机已核对并授权 `runtime_sha256`、`plugin_python` 和 `plugin_pins`。Client 会在首次启动前安装 ComfyUI-GGUF 和两个离线 wheel，再检查 `UnetLoaderGGUF`。已有可用插件时跳过 `comfyui-gguf`；其他两组管线也不需要该包。详见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
+Server 清单只定义包和 `depends_on`，不填写机器信息。连接 Server 后，在 Web 的「客户端」页找到要安装的机器。新机器运行 Qwen 时只选 `qwen-image-2.1-nvidia`，自动包含 `comfyui-nvidia`、`comfyui-gguf`、`qwen-image-2.1`。需要整套四条管线时选 `all-nvidia`。确认目标本机已核对并授权 `runtime_sha256`、`plugin_python` 和 `plugin_pins`。Client 会在首次启动前安装 ComfyUI-GGUF 和两个离线 wheel，再检查 `UnetLoaderGGUF`。已有环境和插件时直接选 `qwen-image-2.1`；其他两组管线也不需要该包。详见[插件与依赖安装](../../../docs/server-catalog.md#3-自动安装自定义节点和-python-依赖)。
 
 ## 手工部署
 

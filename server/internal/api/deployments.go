@@ -119,6 +119,12 @@ func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.Manifest) (bundle.Deployment, error) {
+	// Persist the full immutable selection, not just the roots chosen in
+	// the UI. Grants, progress, restarts and completion use these same IDs.
+	req.Bundles = make([]string, len(selected))
+	for i, m := range selected {
+		req.Bundles[i] = m.Revision
+	}
 	d := bundle.Deployment{Request: req, Resource: inv.Resource, Status: bundle.Status{ID: ids.New("deploy"), State: "queued"}}
 	paths := map[string]bundle.File{}
 	for _, m := range selected {
@@ -249,26 +255,8 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 	if q.tickets == nil {
 		q.tickets = map[string]string{}
 	}
-	// Only seed a new target once. Never re-create a cancelled or failed
-	// plan on each heartbeat. Later updates are explicit admin operations.
-	if _, exists := plans[mon.ClientID]; !exists && mon.Sync.AcceptServer && len(mon.Sync.Installed) == 0 {
-		if revisions := a.catalog.Initial(mon.ClientID); len(revisions) > 0 {
-			req := bundle.Request{Source: bundle.Server, Target: mon.ClientID, Bundles: revisions}
-			packs, err := a.catalog.Select(revisions)
-			if err != nil {
-				return nil, err
-			}
-			d, err := newDeployment(req, mon.Sync, packs)
-			if err != nil {
-				d.State = "failed"
-				d.Message = err.Error()
-			}
-			if err = a.store.SaveDeployment(ctx, d); err != nil {
-				return nil, err
-			}
-			plans[d.Target] = d
-		}
-	}
+	// Heartbeats only deliver existing plans. Joining the network is not
+	// a request to install anything, even on a completely empty Client.
 	var out bundle.Control
 	for _, d := range plans {
 		if !d.Active() {

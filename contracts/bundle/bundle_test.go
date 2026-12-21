@@ -1,6 +1,35 @@
 package bundle
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestSignedBundleDependencies(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	m := Manifest{Name: "group", Version: "1", Signature: digest, DependsOn: []string{digest}}
+	m.Revision = m.ID()
+	if !m.Valid() {
+		t.Fatal("dependency-only group rejected")
+	}
+	m.DependsOn = []string{strings.Repeat("b", 64)}
+	if m.Valid() {
+		t.Fatal("dependency substitution did not invalidate id")
+	}
+	for _, deps := range [][]string{nil, {"name"}, {digest, digest}} {
+		m.DependsOn = deps
+		m.Revision = m.ID()
+		if m.Valid() {
+			t.Fatal("invalid dependency list", deps)
+		}
+	}
+	m.DependsOn = []string{digest}
+	m.Pipelines = []File{{Path: "image", Size: 1, SHA256: digest}}
+	m.Revision = m.ID()
+	if !m.Valid() || (Inventory{Resource: "gpu", Offers: []Manifest{m}}).Valid() {
+		t.Fatal("independent peer offered Server dependencies")
+	}
+}
 
 func TestLANAndPathPolicy(t *testing.T) {
 	for _, raw := range []string{"http://example.org:9100", "http://8.8.8.8:9100", "http://127.0.0.1:1/other", "https://user@10.0.0.1:2", "http://169.254.169.254:80", "http://192.168.0.3:99999", "http://10.0.0.1:9?foo=bar"} {
