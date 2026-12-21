@@ -18,7 +18,7 @@ Mahoujin 上的 `comfyui-stable-audio-sfx` 管线：文生音效，走 ComfyUI �
 ```powershell
 python skills/mahoujin/scripts/mahoujin.py generate `
   --pipeline comfyui-stable-audio-sfx `
-  --input output/sfx/coin-pickup.input.json `
+  --input tools/sfx/test.input.json `
   --output-dir output/sfx
 ```
 

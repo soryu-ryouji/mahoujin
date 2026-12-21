@@ -21,7 +21,7 @@ import type { Pipeline, PipelineKind, Provider } from '../types'
 import { errorMessage, formatDate, kindLabels, providerLabels } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
-const COMFYUI_EXAMPLE = {
+const COMFYUI_EXAMPLE = JSON.stringify({
   workflow: {
     '1': {
       class_type: 'ExampleNode',
@@ -31,7 +31,7 @@ const COMFYUI_EXAMPLE = {
       },
     },
   },
-}
+}, null, 2)
 
 const pipelines = usePipelinesStore()
 const toasts = useToasts()
@@ -69,7 +69,7 @@ function workflowCount(pipeline: Pipeline): number {
 function openCreate() {
   editing.value = null
   Object.assign(form, { name: '', kind: 'image' as PipelineKind, provider: 'comfyui' as Provider, description: '' })
-  configText.value = JSON.stringify(COMFYUI_EXAMPLE, null, 2)
+  configText.value = COMFYUI_EXAMPLE
   formError.value = ''
   modalOpen.value = true
 }
@@ -87,10 +87,11 @@ function openEdit(pipeline: Pipeline) {
   modalOpen.value = true
 }
 
-function useExample() {
-  form.provider = 'comfyui'
-  form.kind = 'image'
-  configText.value = JSON.stringify(COMFYUI_EXAMPLE, null, 2)
+function onProviderChange() {
+  if (form.provider === 'yue2') {
+    form.kind = 'audio'
+    if (configText.value === COMFYUI_EXAMPLE) configText.value = '{}'
+  }
 }
 
 async function save() {
@@ -179,17 +180,36 @@ onMounted(() => void pipelines.load())
       <form id="pipeline-form" class="pipeline-form" @submit.prevent="save">
         <div class="form-grid">
           <label class="field"><span class="field__label">管线名称 <b>*</b></span><input v-model="form.name" class="input mono" placeholder="例如：image-sdxl" :disabled="Boolean(editing)" required /><span class="field__hint">{{ editing ? '管线名称作为主键，不可修改。' : '提交任务时使用此名称引用管线。' }}</span></label>
-          <div class="form-row"><label class="field"><span class="field__label">生成类型</span><select v-model="form.kind" class="select" :disabled="Boolean(editing)"><option value="image">图像生成</option><option value="3d">3D 生成</option><option value="audio">音频生成</option></select></label><label class="field"><span class="field__label">提供者</span><select v-model="form.provider" class="select" :disabled="Boolean(editing)"><option value="comfyui">ComfyUI</option><option value="yue2">YuE2</option></select></label></div>
+          <div class="form-row">
+            <label class="field">
+              <span class="field__label">生成类型</span>
+              <select v-model="form.kind" class="select" :disabled="Boolean(editing) || form.provider === 'yue2'">
+                <option value="image">图像生成</option><option value="3d">3D 生成</option><option value="audio">音频生成</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field__label">提供者</span>
+              <select v-model="form.provider" class="select" :disabled="Boolean(editing)" @change="onProviderChange">
+                <option value="comfyui">ComfyUI</option><option value="yue2">YuE2</option>
+              </select>
+            </label>
+          </div>
           <label class="field field--full"><span class="field__label">描述</span><input v-model="form.description" class="input" placeholder="说明这条管线的用途和适用场景" /></label>
         </div>
-        <div v-if="form.provider === 'yue2'" class="inline-alert inline-alert--warning">YuE2 Adapter 尚待实际 HTTP 请求与响应格式；当前只能登记管线和节点，不能执行任务。</div>
+        <div v-if="editing?.provider === 'comfyui' && editing.config.source" class="inline-alert inline-alert--warning">
+          <CircleAlert :size="17" />这条管线由自动发现导入，下次同步可能覆盖描述和配置。要保留修改，请更新 ComfyUI 源文件或另建手动管线。
+        </div>
         <div class="pipeline-editor-layout">
           <JsonEditor v-model="configText" v-model:valid="configValid" v-model:parsed="configParsed" label="Pipeline config" description="顶层必须是 JSON 对象，保存时会解析为 object。" :rows="17" />
-          <aside class="template-help">
-            <div class="template-help__heading"><span><Sparkles :size="16" /></span><div><strong>ComfyUI workflow 模板</strong><p>使用双花括号引用任务 input 字段</p></div></div>
-            <pre>{{ JSON.stringify(COMFYUI_EXAMPLE, null, 2) }}</pre>
+          <aside v-if="form.provider === 'comfyui'" class="template-help">
+            <div class="template-help__heading"><span><Sparkles :size="16" /></span><div><strong>ComfyUI workflow 模板</strong><p>支持图像、3D 和音频。将 API Format 工作流放在 workflow 字段中。</p></div></div>
+            <pre>{{ COMFYUI_EXAMPLE }}</pre>
             <div class="template-help__rules"><p><code v-text="'{{prompt}}'"></code> 独占字符串时，保留 input 的原始 JSON 类型。</p><p><code v-text="'size-{{width}}'"></code> 嵌入文本时，执行普通字符串替换。</p></div>
-            <button class="button button--secondary button--small" type="button" @click="useExample"><CopyPlus :size="15" />使用此示例</button>
+            <button v-if="!editing" class="button button--secondary button--small" type="button" @click="configText = COMFYUI_EXAMPLE"><CopyPlus :size="15" />使用此示例</button>
+          </aside>
+          <aside v-else class="template-help">
+            <div class="template-help__heading"><strong>YuE2 歌曲参数</strong></div>
+            <div class="template-help__rules"><p>YuE2 仅支持音频。配置中填写默认参数，任务 input 中的同名参数会覆盖默认值。</p></div>
           </aside>
         </div>
         <div v-if="formError" class="inline-alert inline-alert--error" role="alert"><CircleAlert :size="17" />{{ formError }}</div>

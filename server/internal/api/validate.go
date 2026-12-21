@@ -21,12 +21,19 @@ func invalid(format string, args ...any) error {
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
-func validProvider(provider model.Provider) bool {
-	return provider == model.ProviderComfyUI || provider == model.ProviderYuE2
-}
-
-func validKind(kind model.PipelineKind) bool {
-	return kind == model.PipelineKindImage || kind == model.PipelineKindAudio || kind == model.PipelineKind3D
+// Both manual and discovered pipelines use this matrix. Node recognition is
+// only a discovery heuristic: custom output nodes can use any supported kind.
+func validatePipelineType(provider model.Provider, kind model.PipelineKind) error {
+	if provider != model.ProviderComfyUI && provider != model.ProviderYuE2 {
+		return invalid("不支持的 Provider: %s", provider)
+	}
+	if kind != model.PipelineKindImage && kind != model.PipelineKindAudio && kind != model.PipelineKind3D {
+		return invalid("不支持的管线类型: %s", kind)
+	}
+	if provider == model.ProviderYuE2 && kind != model.PipelineKindAudio {
+		return invalid("YuE2 Provider 仅支持 audio 管线")
+	}
+	return nil
 }
 
 func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
@@ -35,17 +42,8 @@ func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
 	if !namePattern.MatchString(input.Name) {
 		return input, invalid("管线名称需为 1-64 位字母、数字、点、下划线或连字符")
 	}
-	if !validProvider(input.Provider) {
-		return input, invalid("不支持的 Provider: %s", input.Provider)
-	}
-	if !validKind(input.Kind) {
-		return input, invalid("不支持的管线类型: %s", input.Kind)
-	}
-	if input.Provider == model.ProviderComfyUI && input.Kind != model.PipelineKindImage && input.Kind != model.PipelineKind3D {
-		return input, invalid("ComfyUI Provider 仅支持 image 或 3d 管线")
-	}
-	if input.Provider == model.ProviderYuE2 && input.Kind != model.PipelineKindAudio {
-		return input, invalid("YuE2 Provider 仅支持 audio 管线")
+	if err := validatePipelineType(input.Provider, input.Kind); err != nil {
+		return input, err
 	}
 	if len(input.Config) == 0 || !json.Valid(input.Config) {
 		return input, invalid("config 必须是有效 JSON")
@@ -59,7 +57,7 @@ func validatePipeline(input model.PipelineInput) (model.PipelineInput, error) {
 			return input, invalid("%s", err.Error())
 		}
 	}
-	if len(input.Description) > 500 {
+	if len([]rune(input.Description)) > 500 {
 		return input, invalid("管线描述不能超过 500 个字符")
 	}
 	return input, nil

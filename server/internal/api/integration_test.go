@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,25 +114,10 @@ func TestAPIComfyUIJobAndArtifactEndToEnd(t *testing.T) {
 	}
 }
 
-// TestAPIJobThroughClientAgent exercises the production path: the heartbeat
-// registers a resource, the server probes and submits through an authenticated
-// agent proxy, and artifacts are downloaded back through that proxy.
-func TestAPIJobThroughClientAgent(t *testing.T) {
-	comfy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/system_stats":
-			writer.Write([]byte(`{}`))
-		case "/prompt":
-			writer.Write([]byte(`{"prompt_id":"remote-agent"}`))
-		case "/history/remote-agent":
-			writer.Write([]byte(`{"remote-agent":{"status":{"status_str":"success","completed":true},"outputs":{"9":{"images":[{"filename":"agent.png","subfolder":"","type":"output"}]}}}}`))
-		case "/view":
-			writer.Write([]byte("agent-png"))
-		default:
-			http.NotFound(writer, request)
-		}
-	}))
-	defer comfy.Close()
+func newAgentAPI(t *testing.T, handler http.HandlerFunc) (application *API, agentURL, comfyURL string) {
+	t.Helper()
+	comfy := httptest.NewServer(handler)
+	t.Cleanup(comfy.Close)
 	target, err := url.Parse(comfy.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -151,31 +139,50 @@ func TestAPIJobThroughClientAgent(t *testing.T) {
 		}}
 		proxy.ServeHTTP(writer, request)
 	}))
-	defer agent.Close()
+	t.Cleanup(agent.Close)
 
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	t.Cleanup(func() { storage.Close() })
 	comfyClient := &comfyui.Client{HTTPClient: provider.NewAgentHTTPClient("client-secret"), PollInterval: time.Millisecond}
 	jobs := scheduler.New(storage, provider.NewRegistry(comfyClient, provider.YuE2{}), t.TempDir(), slog.New(slog.DiscardHandler))
-	application := New(storage, jobs, "secret", "", slog.New(slog.DiscardHandler))
+	application = New(storage, jobs, "secret", "", slog.New(slog.DiscardHandler))
 	application.SetClientToken("client-secret")
-	runContext, cancel := context.WithCancel(context.Background())
 	runDone := make(chan error, 1)
-	go func() { runDone <- jobs.Run(runContext) }()
-	defer func() {
-		cancel()
+	go func() { runDone <- jobs.Run(t.Context()) }()
+	t.Cleanup(func() {
 		if err := <-runDone; err != nil {
 			t.Error(err)
 		}
-	}()
+	})
+	return application, agent.URL, comfy.URL
+}
+
+// TestAPIJobThroughClientAgent exercises the production path: the heartbeat
+// registers a resource, the server probes and submits through an authenticated
+// agent proxy, and artifacts are downloaded back through that proxy.
+func TestAPIJobThroughClientAgent(t *testing.T) {
+	application, agentURL, comfyURL := newAgentAPI(t, func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/system_stats":
+			writer.Write([]byte(`{}`))
+		case "/prompt":
+			writer.Write([]byte(`{"prompt_id":"remote-agent"}`))
+		case "/history/remote-agent":
+			writer.Write([]byte(`{"remote-agent":{"status":{"status_str":"success","completed":true},"outputs":{"9":{"images":[{"filename":"agent.png","subfolder":"","type":"output"}]}}}}`))
+		case "/view":
+			writer.Write([]byte("agent-png"))
+		default:
+			http.NotFound(writer, request)
+		}
+	})
 
 	pipeline := `{"name":"image","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"Test","inputs":{"text":"{{prompt}}"}}}}}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", pipeline, "secret"), http.StatusCreated)
-	heartbeatBody := `{"clientId":"client-a","hostId":"host-a","agentUrl":"` + agent.URL +
-		`","gpus":[],"resources":[{"id":"comfyui","name":"ComfyUI","provider":"comfyui","baseUrl":"` + comfy.URL +
+	heartbeatBody := `{"clientId":"client-a","hostId":"host-a","agentUrl":"` + agentURL +
+		`","gpus":[],"resources":[{"id":"comfyui","name":"ComfyUI","provider":"comfyui","baseUrl":"` + comfyURL +
 		`","pipelines":["image"],"enabled":true}]}`
 	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeatBody, "client-secret"), http.StatusOK)
 
@@ -188,7 +195,7 @@ func TestAPIJobThroughClientAgent(t *testing.T) {
 	if len(nodes.Items) != 1 {
 		t.Fatalf("nodes = %#v", nodes.Items)
 	}
-	if err := jobs.CheckNode(context.Background(), nodes.Items[0].ID); err != nil {
+	if err := application.scheduler.CheckNode(t.Context(), nodes.Items[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	jobBody := `{"pipeline":"image","input":{"prompt":"test"},"maxAttempts":1}`
@@ -214,5 +221,114 @@ func TestAPIJobThroughClientAgent(t *testing.T) {
 	assertStatus(t, artifact, http.StatusOK)
 	if artifact.Body.String() != "agent-png" {
 		t.Fatalf("artifact body = %q", artifact.Body.String())
+	}
+}
+
+func TestAPIComfyUIAudioThroughClientAgent(t *testing.T) {
+	workflow, err := os.ReadFile("../../../tools/sfx/comfyui-stable-audio-sfx.workflow.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := os.ReadFile("../../../tools/sfx/test.input.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const audio = "ID3-test-mp3"
+	application, agentURL, comfyURL := newAgentAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /system_stats", "GET /object_info":
+			io.WriteString(w, `{}`)
+		case "GET /api/userdata":
+			io.WriteString(w, `["stable-audio-sfx.json"]`)
+		case "GET /api/userdata/workflows/stable-audio-sfx.json":
+			w.Write(workflow)
+		case "POST /prompt":
+			var payload struct {
+				Prompt map[string]struct {
+					Inputs map[string]any `json:"inputs"`
+				} `json:"prompt"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Prompt["11"].Inputs["seconds"] != float64(2) ||
+				payload.Prompt["20"].Inputs["filename_prefix"] != "audio/sfx/sfx-test" {
+				t.Errorf("unexpected audio prompt: %+v err=%v", payload, err)
+			}
+			io.WriteString(w, `{"prompt_id":"sfx"}`)
+		case "GET /history/sfx":
+			io.WriteString(w, `{"sfx":{"status":{"status_str":"success","completed":true},"outputs":{"20":{"audio":[{"filename":"sfx-test_00001_.mp3","subfolder":"audio/sfx","type":"output"}]}}}}`)
+		case "GET /view":
+			q := r.URL.Query()
+			if q.Get("filename") != "sfx-test_00001_.mp3" || q.Get("subfolder") != "audio/sfx" || q.Get("type") != "output" {
+				t.Errorf("incorrect audio reference: %v", q)
+			}
+			io.WriteString(w, audio)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	const discovered = "comfyui-stable-audio-sfx"
+	t.Run("manual", func(t *testing.T) {
+		body := `{"name":"manual-sfx","provider":"comfyui","kind":"audio","config":{"workflow":` + string(workflow) + `}}`
+		assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/pipelines", body, "secret"), http.StatusCreated)
+		checkAudioPipelineEdit(t, application, "manual-sfx")
+	})
+
+	heartbeat := `{"clientId":"pc","hostId":"pc","agentUrl":"` + agentURL + `","resources":[{"id":"comfyui",
+		"provider":"comfyui","baseUrl":"` + comfyURL + `","pipelines":["manual-sfx"],"autoPipelines":true,"enabled":true}]}`
+	assertStatus(t, performRequest(application, http.MethodPost, "/api/v1/client/heartbeat", heartbeat, "client-secret"), http.StatusOK)
+	nodeID := store.NodeID("pc", "comfyui")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		node, err := application.store.GetNode(t.Context(), nodeID)
+		if err != nil || node.DiscoveryError != "" || time.Now().After(deadline) {
+			t.Fatalf("audio discovery failed: %+v err=%v", node, err)
+		}
+		if slices.Contains(node.DiscoveredPipelines, discovered) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Run("discovered", func(t *testing.T) {
+		checkAudioPipelineEdit(t, application, discovered)
+	})
+	if err := application.scheduler.CheckNode(t.Context(), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"pipeline":"` + discovered + `","input":` + string(input) + `}`
+	response := performRequestWithKey(application, http.MethodPost, "/api/v1/jobs", body, "secret", "sfx-job")
+	assertStatus(t, response, http.StatusAccepted)
+	var job model.Job
+	if err := json.Unmarshal(response.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	response = performRequest(application, http.MethodGet, "/api/v1/jobs/"+job.ID+"?wait=3", "", "secret")
+	assertStatus(t, response, http.StatusOK)
+	if err := json.Unmarshal(response.Body.Bytes(), &job); err != nil || job.Status != model.JobSucceeded ||
+		job.Provider != model.ProviderComfyUI || job.Kind != model.PipelineKindAudio || len(job.Artifacts) != 1 {
+		t.Fatalf("unexpected audio job: %+v err=%v", job, err)
+	}
+	artifact := job.Artifacts[0]
+	if artifact.Name != "sfx-test.mp3" || artifact.MediaType != "audio/mpeg" || artifact.Size != int64(len(audio)) {
+		t.Fatalf("unexpected audio metadata: %+v", artifact)
+	}
+	assertStatus(t, performRequest(application, http.MethodGet, artifact.URL, "", ""), http.StatusUnauthorized)
+	download := performRequest(application, http.MethodGet, artifact.URL, "", "secret")
+	assertStatus(t, download, http.StatusOK)
+	if download.Header().Get("Content-Type") != artifact.MediaType || !strings.Contains(download.Header().Get("Content-Disposition"), artifact.Name) || download.Body.String() != audio {
+		t.Fatalf("unexpected download: %v %q", download.Header(), download.Body.String())
+	}
+}
+
+func checkAudioPipelineEdit(t *testing.T, application *API, name string) {
+	t.Helper()
+	p, err := application.store.GetPipeline(t.Context(), name)
+	if err != nil || p.Provider != model.ProviderComfyUI || p.Kind != model.PipelineKindAudio {
+		t.Fatalf("expected ComfyUI audio pipeline, got %+v err=%v", p, err)
+	}
+	body := `{"provider":"comfyui","kind":"audio","description":"updated","config":` + string(p.Config) + `}`
+	assertStatus(t, performRequest(application, http.MethodPut, "/api/v1/pipelines/"+name, body, "secret"), http.StatusOK)
+	updated, err := application.store.GetPipeline(t.Context(), name)
+	if err != nil || updated.Description != "updated" || string(updated.Config) != string(p.Config) {
+		t.Fatalf("description-only edit: %+v err=%v", updated, err)
 	}
 }

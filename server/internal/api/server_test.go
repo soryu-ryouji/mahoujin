@@ -108,6 +108,45 @@ func TestAuthenticationCRUDAndIdempotentJobs(t *testing.T) {
 	assertStatus(t, response, http.StatusConflict)
 }
 
+func TestPipelineProviderAndKindValidation(t *testing.T) {
+	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	application := New(storage, nil, "secret", "", nil)
+	const route = "/api/v1/pipelines"
+	const custom = `{"name":"custom","kind":"audio","provider":"comfyui","config":{"workflow":{"1":{"class_type":"CustomOutput","inputs":{}}}}}`
+	for _, body := range []string{
+		strings.Replace(custom, `"custom"`, `"bad name"`, 1),
+		strings.Replace(custom, `"audio"`, `"video"`, 1),
+		strings.Replace(custom, `"comfyui"`, `"other"`, 1),
+		`{"name":"missing","provider":"comfyui","kind":"audio","config":{}}`,
+		`{"name":"empty","provider":"comfyui","kind":"audio","config":{"workflow":{}}}`,
+		`{"name":"wrong","provider":"yue2","kind":"image","config":{}}`,
+		`{"name":"wrong","provider":"yue2","kind":"3d","config":{}}`,
+	} {
+		assertStatus(t, performRequest(application, http.MethodPost, route, body, "secret"), http.StatusBadRequest)
+	}
+	for _, body := range []string{
+		`{"name":"song","provider":"yue2","kind":"audio","config":{}}`,
+		`{"name":"mesh","provider":"comfyui","kind":"3d","config":{"workflow":{"1":{"class_type":"SaveGLB","inputs":{}}}}}`,
+		custom,
+	} {
+		assertStatus(t, performRequest(application, http.MethodPost, route, body, "secret"), http.StatusCreated)
+	}
+	for _, body := range []string{
+		strings.Replace(custom, `"audio"`, `"image"`, 1),
+		strings.Replace(custom, `"comfyui"`, `"yue2"`, 1),
+	} {
+		resp := performRequest(application, http.MethodPut, route+"/custom", body, "secret")
+		assertStatus(t, resp, http.StatusBadRequest)
+		if !strings.Contains(resp.Body.String(), "immutable_pipeline_type") {
+			t.Fatalf("expected immutable type error: %s", resp.Body.String())
+		}
+	}
+}
+
 func TestRejectsInvalidClientResourcesAndMissingIdempotency(t *testing.T) {
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

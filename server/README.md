@@ -90,7 +90,13 @@ curl.exe -X POST 'http://127.0.0.1:8080/api/v1/pipelines' `
 - 大整数通过 `json.Number` 处理，不会先转为 float64，适用于 ComfyUI 64 位 seed。
 - 管线的 `name`、`kind`、`provider` 创建后不可修改；需要变更时新建管线。
 
-ComfyUI 管线支持 `kind = "image"` 和 `"3d"`。自动发现时，workflow 里含 `Save3DAdvanced`、`SaveGLB`、`SaveGaussianSplat`、`SavePointCloud`、`Preview3D*` 任一节点就导入为 `3d`，否则按 `image` 处理。3D 产物来自 ComfyUI history 的 `3d` 字段，和图片一起集中保存；`.glb` 会记为 `model/gltf-binary`，控制台只能下载、不做预览。
+`provider` 指定生成服务，`kind` 描述主要产物。ComfyUI 支持 `image`、`3d` 和 `audio`。手动创建时按实际输出选择类型，自定义输出节点无需在内置名单中。自动发现按以下优先级推断：
+
+1. `3d`：含 `Save3DAdvanced`、`SaveGLB`、`SaveGaussianSplat`、`SavePointCloud`、`Preview3D` 等 3D 输出节点。产物来自 history 的 `outputs.*.3d[]`，`.glb` 的 MIME 为 `model/gltf-binary`。
+2. `audio`：含 `SaveAudio`、`SaveAudioMP3`、`SaveAudioOpus` 或 `SaveAudioAdvanced`。产物来自 `outputs.*.audio[]`，`.mp3` 的 MIME 为 `audio/mpeg`，可在控制台播放和下载。
+3. `image`：未识别出上述节点时的默认类型。
+
+例如手动创建音效管线时，选择 ComfyUI / 音频，把 [Stable Audio 示例](../tools/sfx/comfyui-stable-audio-sfx.workflow.json) 的整个 JSON 对象作为 `config.workflow`，并在目标 client 的 `pipelines` 中声明管线名。模型和测试输入见 [音效说明](../tools/sfx/README.md)。
 
 ### 2. 在目标机器配置 client 资源
 
@@ -210,7 +216,7 @@ curl.exe -X POST 'http://127.0.0.1:8080/api/v1/nodes/node_xxx/workflows' `
 
 注意：workflow 会执行 ComfyUI 的节点图，自定义节点可能读写文件或访问网络。这个接口只应开放给可信的 AI/脚本，并使用管理 token；不要把它当成无副作用的 JSON 上传。
 
-自动导入的管线沿用现有模板规则：workflow 中的 `{{name}}` 字符串会从任务 input 的同名字段取值；没有占位符的 workflow 可以用空 input 直接运行。自动发现负责“有哪些管线”，具体输入契约仍由 workflow 里的占位符决定，也可以在管线页编辑 config 补充。
+自动导入的管线沿用现有模板规则：workflow 中的 `{{name}}` 字符串会从任务 input 的同名字段取值；没有占位符的 workflow 可以用空 input 直接运行。具体输入契约由 workflow 里的占位符决定。**自动发现的管线可在管线页编辑，但下次同步可能用源文件覆盖配置并重置描述。** 要长期保留修改，请更新生成机上的源文件，或另建不同名称的手动管线（只复制 `workflow`，不复制 `source`），并在 client 的 `pipelines` 中声明新名称。
 
 发现成功后，server 会把本次可执行的管线写入该资源的 `discoveredPipelines` 并自动参与调度，不需要再改 client 配置。自动发现未启用时仍保持旧行为：只导入管线，`discoveredPipelines` 不参与调度，需要在 `pipelines` 中显式声明或设置 `autoPipelines: true`。
 
@@ -307,15 +313,7 @@ ComfyUI 取消会先检查 `/queue`：仅删除目标 pending prompt；只有目
 
 ## YuE2 接入
 
-统一 `provider.Provider` 已定义 `Check`、`Submit`、`Wait`、`Download`、`Cancel`。当前 YuE2 实现会返回“适配信息尚未配置”，资源保持离线，任务不会误派发。YuE2 资源现在同样由 client 配置并上报，只需在 server 实现 adapter，经同一个 agent 转发访问即可。
-
-完成实际接入需要：
-
-1. 提交方法、路径和请求 JSON/表单格式。
-2. 任务 ID 字段及进度查询方式。
-3. 成功、失败、输出文件的响应示例。
-4. 取消接口及确认语义。
-5. 可选鉴权方式。
+YuE2 仅支持 `kind = "audio"`。Server 经 client agent 访问 `/health`、`/synth` 和 `/job`，完成健康检查、提交、轮询、取消及产物下载。管线 `config` 保存默认参数，任务 `input` 覆盖同名参数。歌曲管线 `yue2-song` 使用 `style`、`lyrics`、`duration` 等字段，不能直接替换为音效工作流。详见 [YuE2 输入说明](../skills/mahoujin/references/yue2.md)。
 
 ## 测试
 

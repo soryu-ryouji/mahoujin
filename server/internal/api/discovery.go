@@ -126,10 +126,15 @@ func (a *API) discoverNode(ctx context.Context, node model.Node) (model.NodeDisc
 		if len([]rune(description)) > 500 {
 			description = string([]rune(description)[:500])
 		}
+		kind := comfyui.PipelineKind(config)
+		if err := validatePipelineType(node.Provider, kind); err != nil {
+			a.recordDiscoveryFailure(node, err)
+			return discovery, nil, nil, err
+		}
 		baseName := discoveredPipelineName(workflow.Path)
 		inputs = append(inputs, store.PipelineSyncInput{
 			BaseName: baseName, AlternateName: alternateDiscoveredPipelineName(baseName, node.ID, workflow.Path),
-			Kind: comfyui.PipelineKind(config), Description: description, Config: config, Source: source,
+			Kind: kind, Description: description, Config: config, Source: source,
 		})
 		workflowIndexes = append(workflowIndexes, index)
 	}
