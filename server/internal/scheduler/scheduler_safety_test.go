@@ -2,17 +2,22 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/provider"
+	"mahoujin/server/internal/provider/comfyui"
 	"mahoujin/server/internal/store"
 )
 
@@ -165,6 +170,173 @@ func TestUncertainSubmissionQuarantinesWithoutRetry(t *testing.T) {
 	}
 	if !strings.Contains(job.Error, "主机已锁定") {
 		t.Fatalf("job does not explain host lock: %s", job.Error)
+	}
+}
+
+func TestRejectedSubmissionDoesNotBlockHost(t *testing.T) {
+	implementation := &controlledProvider{submitErr: provider.Safe(errors.New("invalid prompt"))}
+	storage, _, cancel, done := setupSafetyScheduler(t, implementation)
+	defer storage.Close()
+	defer stopSafetyScheduler(t, cancel, done)
+	for _, id := range []string{"A", "B"} {
+		createSafetyJob(t, storage, id, 3)
+		job := waitForJobStatus(t, storage, id, model.JobFailed)
+		if job.Attempt != 1 || job.Error != "invalid prompt" {
+			t.Fatalf("unexpected rejection: %+v", job)
+		}
+	}
+	if blocked, err := storage.HostBlocked(t.Context(), "host-a"); err != nil || blocked {
+		t.Fatalf("rejection blocked host: blocked=%v err=%v", blocked, err)
+	}
+}
+
+func TestPartialSubmissionHoldsHostUntilQueueConfirmation(t *testing.T) {
+	for name, confirmed := range map[string]bool{"confirmed": true, "queue unavailable": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			var submissions, interrupts atomic.Int32
+			var release atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "POST /a/prompt":
+					if submissions.Add(1) == 1 {
+						io.WriteString(w, `{"prompt_id":"p1","node_errors":{"94":{"errors":[{}]}}}`)
+						return
+					}
+					io.WriteString(w, `{"prompt_id":"ok"}`)
+				case "GET /a/queue":
+					if !release.Load() {
+						io.WriteString(w, `{"queue_running":[[1,"p1"]],"queue_pending":[]}`)
+					} else if confirmed {
+						io.WriteString(w, `{"queue_running":[],"queue_pending":[]}`)
+					} else {
+						http.Error(w, "offline", http.StatusBadGateway)
+					}
+				case "POST /a/interrupt":
+					interrupts.Add(1)
+				case "POST /b/prompt":
+					io.WriteString(w, `{"prompt_id":"ok"}`)
+				case "GET /a/history/ok", "GET /b/history/ok":
+					io.WriteString(w, `{"ok":{"status":{"completed":true},"outputs":{"9":{"images":[{"filename":"ok.png"}]}}}}`)
+				case "GET /a/view", "GET /b/view":
+					io.WriteString(w, "png")
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			db := filepath.Join(t.TempDir(), "jobs.db")
+			storage, err := store.Open(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer storage.Close()
+			s := New(storage, provider.NewRegistry(comfyui.NewClient(), provider.YuE2{}), t.TempDir(), nil)
+			defer s.workers.Wait()
+			defer release.Store(true)
+			now := time.Now()
+			for _, p := range []string{"image", "other"} {
+				if err := storage.CreatePipeline(ctx, model.Pipeline{Name: p, Kind: model.PipelineKindImage,
+					Provider: model.ProviderComfyUI, Config: []byte(`{"workflow":{"1":{}}}`), CreatedAt: now, UpdatedAt: now}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, node := range []model.Node{
+				{ID: "a", HostID: "host-a", Pipelines: []string{"image"}},
+				{ID: "b", HostID: "host-b", Pipelines: []string{"other"}},
+			} {
+				node.BaseURL, node.Provider = server.URL+"/"+node.ID, model.ProviderComfyUI
+				node.Enabled, node.Health = true, model.HealthOnline
+				node.ClientID, node.LastHeartbeatAt = node.ID, &now
+				if err := storage.CreateNode(ctx, node); err != nil {
+					t.Fatal(err)
+				}
+			}
+			createSafetyJob(t, storage, "A", 3)
+			s.dispatch(ctx)
+			// Wait until the first response has been processed, even on the buggy path.
+			deadline := time.Now().Add(3 * time.Second)
+			for interrupts.Load() == 0 && s.isActive("A") && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if err := s.Cancel(ctx, "A"); err != nil {
+				t.Fatal(err)
+			}
+			createSafetyJob(t, storage, "B", 1)
+			if _, _, err := storage.CreateJob(ctx, model.Job{ID: "C", IdempotencyKey: "C", Pipeline: "other",
+				Kind: model.PipelineKindImage, Provider: model.ProviderComfyUI, Input: []byte(`{}`), Status: model.JobQueued,
+				MaxAttempts: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			s.dispatch(ctx)
+			waitForJobStatus(t, storage, "C", model.JobSucceeded)
+			if b, err := storage.GetJob(ctx, "B"); err != nil || b.Status != model.JobQueued || submissions.Load() != 1 || interrupts.Load() != 1 {
+				t.Fatalf("before confirmation: B=%+v submissions=%d interrupts=%d err=%v", b, submissions.Load(), interrupts.Load(), err)
+			}
+
+			// Capture exactly the durable state a restart during cancellation would see.
+			snapshot := filepath.Join(t.TempDir(), "restart.db")
+			if !confirmed {
+				conn, err := sql.Open("sqlite", db)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				if _, err := conn.ExecContext(ctx, "VACUUM INTO ?", snapshot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release.Store(true)
+			s.workers.Wait()
+			a := waitForJobStatus(t, storage, "A", model.JobFailed)
+			if a.RemoteJobID != "p1" || !strings.Contains(a.Error, "94") || a.Attempt != 1 {
+				t.Fatalf("partial failure lost: %+v", a)
+			}
+			if blocked, err := storage.HostBlocked(ctx, "host-a"); err != nil || blocked == confirmed {
+				t.Fatalf("blocked=%v confirmed=%v err=%v", blocked, confirmed, err)
+			}
+			s.dispatch(ctx)
+			if confirmed {
+				waitForJobStatus(t, storage, "B", model.JobSucceeded)
+				return
+			}
+			if b, err := storage.GetJob(ctx, "B"); err != nil || b.Status != model.JobQueued {
+				t.Fatalf("host released without confirmation: B=%+v err=%v", b, err)
+			}
+			testRestartDuringPartialCleanup(t, snapshot)
+		})
+	}
+}
+
+func testRestartDuringPartialCleanup(t *testing.T, snapshot string) {
+	t.Helper()
+	ctx := t.Context()
+	storage, err := store.Open(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	// Wait would return a successful partial output. Only cancellation is valid.
+	implementation := &controlledProvider{cancelErr: context.DeadlineExceeded}
+	s := New(storage, provider.NewRegistry(implementation, provider.YuE2{}), t.TempDir(), nil)
+	if err := storage.FailOrphanedSubmissions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.dispatch(ctx)
+	s.workers.Wait()
+	s.dispatch(ctx)
+	s.workers.Wait()
+	a := waitForJobStatus(t, storage, "A", model.JobFailed)
+	if a.RemoteJobID != "p1" || !strings.Contains(a.Error, "94") || len(a.Artifacts) != 0 ||
+		implementation.downloads != 0 || implementation.submitCalls != 0 || implementation.cancelCalls != 1 {
+		t.Fatalf("restart accepted partial output or resubmitted: %+v", a)
+	}
+	if blocked, err := storage.HostBlocked(ctx, "host-a"); err != nil || !blocked {
+		t.Fatalf("restart did not quarantine host: blocked=%v err=%v", blocked, err)
+	}
+	if b, err := storage.GetJob(ctx, "B"); err != nil || b.Status != model.JobQueued {
+		t.Fatalf("restart released host without confirmation: B=%+v err=%v", b, err)
 	}
 }
 

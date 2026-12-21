@@ -152,9 +152,11 @@ AND NOT EXISTS (SELECT 1 FROM host_blocks WHERE host_blocks.host_id = ?)`,
 	return true, tx.Commit()
 }
 
-func (s *Store) SetRemoteJobID(ctx context.Context, id, remoteJobID string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET remote_job_id = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
-		remoteJobID, formatTime(time.Now()), id)
+// RecordSubmission saves the ID and failure together. ClaimJob clears error;
+// a running job with an ID and an error must resume cleanup, not fetch results.
+func (s *Store) RecordSubmission(ctx context.Context, id, remoteJobID, submissionError string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET remote_job_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+		remoteJobID, submissionError, formatTime(time.Now()), id)
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mahoujin/server/internal/model"
+	"mahoujin/server/internal/provider"
 )
 
 func TestComfyUIExecutionProtocol(t *testing.T) {
@@ -114,16 +115,51 @@ func TestComfyUIReturnsAudioArtifacts(t *testing.T) {
 	}
 }
 
-func TestComfyUIRejectsPromptWithNodeErrors(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		io.WriteString(writer, `{"prompt_id":"remote-1","node_errors":{"94":{"errors":[{"type":"value_smaller_than_min","message":"Value 512 smaller than min of 1024"}]}}}`)
-	}))
-	defer server.Close()
-	client := &Client{HTTPClient: server.Client()}
-	pipeline := model.Pipeline{Config: []byte(`{"workflow":{"1":{"inputs":{}}}}`)}
-	_, err := client.Submit(context.Background(), model.Node{BaseURL: server.URL}, pipeline, []byte(`{}`), "job-1")
-	if err == nil || !strings.Contains(err.Error(), "校验未通过") {
-		t.Fatalf("expected node_errors rejection, got %v", err)
+func TestComfyUISubmitClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		id     string
+		reason string
+		safe   bool
+	}{
+		{"accepted", 200, `{"prompt_id":"p1","node_errors":{}}`, "p1", "", false},
+		{"partial", 200, `{"prompt_id":"p1","node_errors":{"94":{"errors":[{"message":"bad input"}]}}}`, "p1", "bad input", false},
+		{"unknown", 200, `{"node_errors":{"94":{"errors":[{}]}}}`, "", "94", false},
+		{"missing id", 200, `{}`, "", "prompt_id", false},
+		{"rejected", 400, `{"error":"invalid prompt","node_errors":{"94":{}}}`, "", "invalid prompt", true},
+		{"error with id", 400, `{"prompt_id":"p1","node_errors":{"94":{}}}`, "p1", "94", false},
+		{"proxy failure", 502, `bad gateway`, "", "bad gateway", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			client := &Client{HTTPClient: server.Client()}
+			pipeline := model.Pipeline{Config: []byte(`{"workflow":{"1":{"inputs":{}}}}`)}
+			id, err := client.Submit(t.Context(), model.Node{BaseURL: server.URL}, pipeline, []byte(`{}`), "job-1")
+			if id != tc.id || (err == nil) != (tc.reason == "") || (err != nil && !strings.Contains(err.Error(), tc.reason)) ||
+				provider.IsSafe(err) != tc.safe || provider.IsRetryable(err) || provider.IsRemoteStatus(err) {
+				t.Fatalf("submit: id=%q err=%T %v", id, err, err)
+			}
+		})
+	}
+}
+
+func TestComfyUICancelRequiresCompleteQueue(t *testing.T) {
+	for _, body := range []string{`{}`, `{"queue_running":[],"queue_pending":null}`, `{"queue_running":[[1]],"queue_pending":[]}`} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, body)
+		}))
+		client := &Client{HTTPClient: server.Client()}
+		err := client.Cancel(t.Context(), model.Node{BaseURL: server.URL}, "p1")
+		server.Close()
+		if err == nil {
+			t.Errorf("incomplete queue counted as confirmation: %s", body)
+		}
 	}
 }
 

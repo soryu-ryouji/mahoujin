@@ -71,6 +71,9 @@ type RemoteArtifact struct {
 
 type Provider interface {
 	Check(ctx context.Context, node model.Node) error
+	// Submit may return both a remote ID and an error: work was accepted but
+	// must be cancelled, never retried or collected as a successful result.
+	// With no ID, only Safe and Retryable guarantee that no work was accepted.
 	Submit(ctx context.Context, node model.Node, pipeline model.Pipeline, input []byte, jobID string) (string, error)
 	Wait(ctx context.Context, node model.Node, remoteJobID string) ([]RemoteArtifact, error)
 	Download(ctx context.Context, node model.Node, artifact RemoteArtifact, destination io.Writer) error

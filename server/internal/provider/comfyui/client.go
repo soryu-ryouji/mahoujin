@@ -80,7 +80,7 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("ComfyUI HTTP %s: %s", e.Status, e.Body)
 }
 
-func responseError(response *http.Response) error {
+func responseError(response *http.Response) *HTTPError {
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
 	message := strings.TrimSpace(string(body))
@@ -134,25 +134,31 @@ func (c *Client) Submit(ctx context.Context, node model.Node, pipeline model.Pip
 		}
 		return "", err
 	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		if response.StatusCode >= 400 && response.StatusCode < 500 {
-			return "", baseprovider.Safe(responseError(response))
-		}
-		return "", responseError(response)
-	}
-	defer response.Body.Close()
 	var result struct {
 		PromptID   string                     `json:"prompt_id"`
 		NodeErrors map[string]json.RawMessage `json:"node_errors"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
-		return "", fmt.Errorf("解析 ComfyUI 提交响应: %w", err)
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		httpErr := responseError(response)
+		_ = json.Unmarshal([]byte(httpErr.Body), &result)
+		if id := strings.TrimSpace(result.PromptID); id != "" {
+			return id, httpErr
+		}
+		if response.StatusCode >= 400 && response.StatusCode < 500 {
+			return "", baseprovider.Safe(httpErr)
+		}
+		return "", httpErr
 	}
-	// ComfyUI 在节点输入不合法时仍返回 200 和 prompt_id，但同时给出 node_errors，
-	// 并且只执行剩下的合法子图。这里必须当成失败，否则会拿到不完整的产物。
+	defer response.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
+		return strings.TrimSpace(result.PromptID), fmt.Errorf("解析 ComfyUI 提交响应: %w", err)
+	}
+	result.PromptID = strings.TrimSpace(result.PromptID)
+	// 校验失败的输出不影响其他子图入队。返回编号让调度器在提交锁释放后取消；
+	// 即使缺少编号，HTTP 200 也不能证明远端未接单。
 	if len(result.NodeErrors) > 0 {
 		encoded, _ := json.Marshal(result.NodeErrors)
-		return "", baseprovider.Safe(fmt.Errorf("ComfyUI 校验未通过: %s", string(encoded)))
+		return result.PromptID, fmt.Errorf("ComfyUI 校验未通过: %s", encoded)
 	}
 	if result.PromptID == "" {
 		return "", fmt.Errorf("ComfyUI 提交响应缺少 prompt_id")
@@ -368,7 +374,7 @@ func (item queueItem) promptID() string {
 	}
 	var id string
 	_ = json.Unmarshal(item[1], &id)
-	return id
+	return strings.TrimSpace(id)
 }
 
 func (c *Client) queue(ctx context.Context, node model.Node) (queueState, error) {
@@ -387,6 +393,10 @@ func (c *Client) queue(ctx context.Context, node model.Node) (queueState, error)
 	defer response.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&state); err != nil {
 		return state, fmt.Errorf("解析 ComfyUI 队列: %w", err)
+	}
+	// Missing lists or unreadable IDs are not evidence that the target left.
+	if state.Running == nil || state.Pending == nil || containsPrompt(state.Running, "") || containsPrompt(state.Pending, "") {
+		return state, fmt.Errorf("ComfyUI 队列缺少运行列表、等待列表或任务编号")
 	}
 	return state, nil
 }

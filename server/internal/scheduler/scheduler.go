@@ -58,7 +58,8 @@ func (s *Scheduler) DataDir() string {
 	return s.dataDir
 }
 
-func (s *Scheduler) Run(ctx context.Context) error {	if err := s.store.FailOrphanedSubmissions(ctx); err != nil {
+func (s *Scheduler) Run(ctx context.Context) error {
+	if err := s.store.FailOrphanedSubmissions(ctx); err != nil {
 		return fmt.Errorf("recover submitted jobs: %w", err)
 	}
 	s.reconcileRunning(ctx)
@@ -158,12 +159,8 @@ func (s *Scheduler) reconcileRunning(ctx context.Context) {
 			s.logger.Error("resume job node unavailable", "job_id", job.ID, "error", err)
 			continue
 		}
-		pipeline, err := s.store.GetPipeline(ctx, job.Pipeline)
-		if err != nil {
-			s.logger.Error("resume job pipeline unavailable", "job_id", job.ID, "error", err)
-			continue
-		}
-		s.start(job, node, pipeline)
+		// Already submitted: neither cancellation nor collection needs the current workflow.
+		s.start(job, node, model.Pipeline{})
 	}
 }
 
@@ -359,6 +356,11 @@ func (s *Scheduler) Cancel(ctx context.Context, id string) error {
 	if job.Status != model.JobRunning {
 		return nil
 	}
+	if job.RemoteJobID != "" && job.Error != "" {
+		// The worker is already cancelling a failed submission. Do not replace
+		// its failure with a user cancellation or interrupt the instance twice.
+		return nil
+	}
 	s.mu.Lock()
 	active, hasWorker := s.active[id]
 	s.mu.Unlock()
@@ -399,18 +401,31 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 		return
 	}
 	remoteJobID := job.RemoteJobID
+	if remoteJobID != "" && job.Error != "" {
+		// Restart during cleanup: a successful history can contain partial outputs.
+		s.handleExecutionError(ctx, job, node, implementation, remoteJobID, errors.New(job.Error))
+		return
+	}
 	if remoteJobID == "" {
 		current, err := s.store.GetJob(ctx, job.ID)
 		if err != nil || current.Status != model.JobRunning {
 			return
 		}
 		remoteJobID, err = s.submitJob(ctx, implementation, node, pipeline, current)
-		if err != nil {
-			s.handleExecutionError(ctx, job, node, implementation, "", err)
-			return
+		if remoteJobID != "" {
+			message := ""
+			if err != nil {
+				message = err.Error()
+			}
+			// Persist even if shutdown or the job deadline raced the response.
+			if saveErr := s.store.RecordSubmission(context.WithoutCancel(ctx), job.ID, remoteJobID, message); saveErr != nil {
+				err = errors.Join(err, fmt.Errorf("保存远端任务编号失败: %w", saveErr))
+			}
+		} else if err == nil {
+			err = errors.New("提交响应缺少远端任务编号")
 		}
-		if err := s.store.SetRemoteJobID(ctx, job.ID, remoteJobID); err != nil {
-			s.handleExecutionError(ctx, job, node, implementation, remoteJobID, fmt.Errorf("保存远端任务编号失败: %w", err))
+		if err != nil {
+			s.handleExecutionError(ctx, job, node, implementation, remoteJobID, err)
 			return
 		}
 	}
