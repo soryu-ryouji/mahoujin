@@ -1,0 +1,100 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { Package } from 'lucide-vue-next'
+import { clientsApi } from '../api'
+import type { ClientInfo, Deployment } from '../types'
+import { errorMessage, formatBytes } from '../utils/format'
+
+const props = defineProps<{ client: ClientInfo; peers: ClientInfo[] }>()
+const emit = defineEmits<{ refresh: [] }>()
+const source = ref('')
+const selected = ref<string[]>([])
+const busy = ref(false)
+const error = ref('')
+const labels: Record<Deployment['state'], string> = {
+  queued: '等待直传', checking: '比对文件', downloading: '正在直传', verifying: '校验文件和节点',
+  draining: '等待任务结束', activating: '正在启用', complete: '已部署', failed: '部署失败', cancelled: '已取消',
+}
+const plan = computed(() => props.client.deployment)
+const active = computed(() => plan.value && !['complete', 'cancelled', 'failed'].includes(plan.value.state))
+const sources = computed(() => props.peers.filter(p => p.online && p.clientId !== props.client.clientId &&
+  props.client.sync?.acceptFrom?.includes(p.clientId) && p.sync?.offers?.length))
+const offers = computed(() => {
+  if (source.value !== '*') return sources.value.find(p => p.clientId === source.value)?.sync?.offers ?? []
+  const all = sources.value.flatMap(p => p.sync?.offers ?? [])
+  return [...new Map(all.map(m => [m.id, m])).values()]
+})
+const picked = computed(() => offers.value.filter(m => selected.value.includes(m.id)))
+const total = computed(() => {
+  const files = new Map(picked.value.flatMap(m => (m.files ?? []).map(f => [f.path, f.size] as const)))
+  return [...files.values()].reduce((sum, size) => sum + size, 0)
+})
+watch(source, () => { selected.value = []; error.value = '' })
+async function submit(cancelId?: string) {
+  busy.value = true
+  error.value = ''
+  try {
+    if (cancelId) await clientsApi.cancelDeployment(cancelId)
+    else await clientsApi.deploy(source.value === '*' ? '' : source.value, props.client.clientId, picked.value.map(m => m.id))
+    selected.value = []
+    emit('refresh')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="client-block bundles">
+    <div class="client-block__title">
+      <span><Package :size="13" />局域网资源包</span>
+      <span>共享 {{ client.sync?.offers?.length ?? 0 }} · 已装 {{ client.sync?.installed?.length ?? 0 }}</span>
+    </div>
+    <p v-if="client.sync?.index" class="client-block__empty">{{ client.sync.index }}</p>
+    <div v-if="client.sync?.offers?.length" class="tag-list">
+      <span v-for="m in client.sync.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
+    </div>
+    <div v-if="plan" class="plan" aria-live="polite">
+      <strong>{{ labels[plan.state] }}</strong> · {{ plan.source }} → {{ plan.names.join('、') }}
+      <progress v-if="active && plan.total" :max="plan.total" :value="plan.done" aria-label="部署进度" />
+      <p>{{ formatBytes(plan.done) }} / {{ formatBytes(plan.total) }} · 已复用 {{ formatBytes(plan.reused) }}</p>
+      <p v-if="plan.message">{{ plan.message }}</p>
+      <button v-if="active && plan.state !== 'activating'" class="button button--secondary button--small" :disabled="busy" @click="submit(plan.id)">取消部署</button>
+    </div>
+    <template v-if="client.online && client.sync?.acceptFrom?.length && !active">
+      <p v-if="!sources.length" class="client-block__empty">等待受信任的源客户端上线并完成索引</p>
+      <template v-else>
+        <select v-model="source" class="select" aria-label="选择资源来源" :disabled="busy">
+          <option value="">从其他客户端部署…</option>
+          <option v-if="sources.length > 1" value="*">由 Server 自动选源</option>
+          <option v-for="peer in sources" :key="peer.clientId" :value="peer.clientId">{{ peer.clientId }}</option>
+        </select>
+        <p v-if="source === '*'">按信任顺序选择能提供全部所选版本的在线源。</p>
+        <label v-for="m in offers" :key="m.id">
+          <input v-model="selected" type="checkbox" :value="m.id" :disabled="busy" />
+          <span>{{ m.name }} · {{ m.version }} {{ source === '*' ? m.id.slice(0, 8) : '' }} {{ client.sync.installed?.includes(m.id) ? '（已安装）' : '' }}
+            <small>{{ m.pipelines.map(p => p.path).join('、') }}</small>
+          </span>
+        </label>
+        <template v-if="picked.length">
+          <p>文件合计 {{ formatBytes(total) }}，自动跳过相同文件。激活前会暂停派单，等待在途任务结束。</p>
+          <button class="button button--primary button--small" :disabled="busy" @click="submit()">部署到 {{ client.sync.resource }}</button>
+        </template>
+      </template>
+    </template>
+    <p v-if="error" role="alert">{{ error }}</p>
+  </section>
+</template>
+
+<style scoped>
+.bundles { font-size: 12px; overflow-wrap: anywhere; }
+.plan { padding: 10px; border-radius: 8px; background: var(--surface-2); }
+.plan p, small, .bundles > p { color: var(--muted); }
+.plan button { margin-top: 6px; }
+label { display: flex; gap: 7px; align-items: baseline; cursor: pointer; }
+small { display: block; }
+progress { display: block; width: 100%; height: 6px; margin: 6px 0; accent-color: var(--accent); }
+.bundles [role=alert] { color: var(--red); }
+</style>

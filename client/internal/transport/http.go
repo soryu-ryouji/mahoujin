@@ -10,12 +10,14 @@ import (
 	"strings"
 
 	"mahoujin/client/internal/heartbeat"
+	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/release"
 )
 
 // HeartbeatResult is the server acknowledgement. Warnings explain resources the
 // server accepted but cannot schedule yet, such as conflicting pipeline definitions.
 type HeartbeatResult struct {
+	Sync         *bundle.Control   `json:"sync,omitempty"`
 	Update       *release.Manifest `json:"update,omitempty"`
 	RestartReady bool              `json:"restartReady"`
 	Warnings     []string          `json:"warnings"`
@@ -49,7 +51,13 @@ func PostHeartbeat(ctx context.Context, client *http.Client, serverURL, token st
 		}
 		return result, fmt.Errorf("Server HTTP %s", response.Status)
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil && err != io.EOF {
+	// Selected source manifests may exceed 1 MiB for large inventories.
+	// The response never contains model or workflow bytes.
+	limit := int64(1 << 20)
+	if payload.Sync != nil {
+		limit = 16 << 20
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(&result); err != nil && err != io.EOF {
 		return result, fmt.Errorf("解析心跳响应: %w", err)
 	}
 	return result, nil

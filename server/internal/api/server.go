@@ -27,7 +27,8 @@ import (
 )
 
 type API struct {
-	updateDir string
+	deployments deploymentQueue
+	updateDir   string
 	// A small fixed set of locks avoids duplicate inline files on racing retries.
 	// SQLite still enforces uniqueness independently.
 	submissions    [64]sync.Mutex
@@ -56,6 +57,8 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
 	mux.HandleFunc("GET /api/v1/clients", a.handleListClients)
+	mux.HandleFunc("POST /api/v1/deployments", a.handleDeploy)
+	mux.HandleFunc("POST /api/v1/deployments/{id}/cancel", a.handleCancelDeployment)
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/discover", a.handleDiscoverNode)

@@ -108,6 +108,37 @@ func TestStartCommandValidation(t *testing.T) {
 	}
 }
 
+func TestLANExampleAndSyncPolicy(t *testing.T) {
+	f, err := Load("../../examples/comfyui/lan-source.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := f.NormalizeResources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 1 || len(rs[0].Definitions) != 4 || rs[0].Sync == nil || len(rs[0].Sync.Bundles) != 3 || !filepath.IsAbs(rs[0].Sync.Root) {
+		t.Fatal("example not ready for LAN sharing")
+	}
+	for _, mutate := range []func(*Resource){
+		func(r *Resource) { r.BaseURL = "http://10.0.0.1:8188" },
+		func(r *Resource) { r.AutoPipelines = boolPointer(true) },
+		func(r *Resource) { r.ComfyKeyEnv = "secret" },
+		func(r *Resource) { r.Sync.Bundles[0].Pipelines = []string{"unpublished"} },
+		func(r *Resource) { r.Sync.Bundles[0].Files = []string{"input/private.png"} },
+		func(r *Resource) { r.Sync.AcceptFrom = []string{"../other"} },
+	} {
+		f, err := Load("../../examples/comfyui/lan-source.toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(&f.Resources[0])
+		if _, err = f.NormalizeResources(); err == nil {
+			t.Error("accepted unsafe sync configuration")
+		}
+	}
+}
+
 func TestRejectMalformedProvider(t *testing.T) {
 	file := File{Resources: []Resource{{ID: "old", Provider: "bad provider", BaseURL: "http://localhost:8188"}}}
 	if _, err := file.NormalizeResources(); err == nil {

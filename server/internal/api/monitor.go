@@ -72,7 +72,7 @@ func cloneSystem(system *model.SystemMetrics) *model.SystemMetrics {
 
 func (m *clientMonitor) record(heartbeat model.ClientHeartbeat, receivedAt time.Time, peerIP string) (model.ClientMonitor, string) {
 	monitor := model.ClientMonitor{
-		Software: heartbeat.Software,
+		Software: heartbeat.Software, Sync: heartbeat.Sync,
 		ClientID: heartbeat.ClientID, HostID: heartbeat.HostID, WorkerURL: heartbeat.WorkerURL, PeerIP: peerIP,
 		ReceivedAt: receivedAt.UTC(), System: cloneSystem(heartbeat.System), GPUs: cloneGPUs(heartbeat.GPUs),
 		Resources: cloneResources(heartbeat.Resources),
@@ -200,6 +200,35 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		a.handleError(writer, err)
 		return
 	}
+	draining := false
+	if inv := heartbeat.Sync; inv != nil {
+		if !inv.Valid() || !slices.ContainsFunc(resources, func(r model.ClientResource) bool {
+			return r.ID == inv.Resource && r.Provider == "comfyui" && !r.AutoPipelines
+		}) {
+			a.handleError(writer, invalid("无效的同步资源或清单"))
+			return
+		}
+		// Check digests before ApplyHeartbeat strips the publications. A
+		// manifest must describe the exact local pipeline being published.
+		for _, r := range resources {
+			if r.ID != inv.Resource {
+				continue
+			}
+			published := make(map[string]string, len(r.Publications))
+			for _, p := range r.Publications {
+				published[p.Name] = p.Digest
+			}
+			for _, offer := range inv.Offers {
+				for _, p := range offer.Pipelines {
+					if published[p.Path] != p.SHA256 {
+						a.handleError(writer, invalid("资源包与已发布管线不匹配"))
+						return
+					}
+				}
+			}
+		}
+		draining = inv.Status != nil && inv.Status.State == "draining"
+	}
 	var update *release.Manifest
 	paused := false
 	if software := heartbeat.Software; software != nil {
@@ -211,12 +240,12 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 			update = latest
 		}
 		paused = software.Paused()
-		if paused {
-			// Keep bindings and publications intact so running jobs can finish,
-			// but disable new claims before checking capacity.
-			for i := range resources {
-				resources[i].Enabled = false
-			}
+	}
+	// Keep bindings and publications intact so running jobs can finish,
+	// but disable new claims before checking capacity.
+	if paused || draining {
+		for i := range resources {
+			resources[i].Enabled = false
 		}
 	}
 	heartbeat.Resources = resources
@@ -241,7 +270,7 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	ready := false
-	if paused {
+	if paused || draining {
 		ready, err = a.store.CanRestartClient(request.Context(), heartbeat.ClientID)
 		if err != nil {
 			a.handleError(writer, err)
@@ -252,9 +281,15 @@ func (a *API) handleClientHeartbeat(writer http.ResponseWriter, request *http.Re
 	if event != "" {
 		a.logger.Info(event, "client_id", monitor.ClientID, "host_id", monitor.HostID, "resources", len(monitor.Resources))
 	}
+	control, err := a.deploymentControl(request.Context(), monitor, ready && draining && !paused, paused)
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
 	a.maybeAutoDiscover(nodes)
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"monitor": monitor, "resources": nodes, "warnings": warnings, "update": update, "restartReady": ready,
+		"sync":    control,
+		"monitor": monitor, "resources": nodes, "warnings": warnings, "update": update, "restartReady": paused && ready,
 	})
 }
 

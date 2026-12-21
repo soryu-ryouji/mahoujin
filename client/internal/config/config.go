@@ -19,6 +19,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"mahoujin/client/internal/resource"
+	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/model"
 )
 
@@ -52,6 +53,7 @@ type File struct {
 
 // Resource mirrors the configuration entry before defaults and validation.
 type Resource struct {
+	Sync            *resource.Sync       `toml:"sync"`
 	PipelineFiles   []string             `toml:"pipeline_files"`
 	TokenEnv        string               `toml:"token_env"`
 	Capacity        *int                 `toml:"capacity"`
@@ -142,6 +144,7 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 	result := make([]resource.Resource, 0, len(f.Resources))
 	seen := make(map[string]bool, len(f.Resources))
 	startPorts := map[int]string{}
+	var syncEnabled bool
 	for index, item := range f.Resources {
 		id := strings.TrimSpace(item.ID)
 		name := strings.TrimSpace(item.Name)
@@ -194,6 +197,56 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		if item.Enabled != nil {
 			enabled = *item.Enabled
 		}
+		var syncConfig *resource.Sync
+		if item.Sync != nil {
+			s := *item.Sync
+			u, _ := url.Parse(baseURL)
+			if syncEnabled || provider != "comfyui" || autoPipelines || item.ComfyKeyEnv != "" || (!net.ParseIP(u.Hostname()).IsLoopback() && u.Hostname() != "localhost") {
+				return nil, fmt.Errorf("资源 %s：sync 仅支持一个回环 ComfyUI 资源，须关闭自动发现和付费密钥", id)
+			}
+			if strings.TrimSpace(s.Root) == "" || s.KeyEnv == "" || len(s.AcceptFrom)+len(s.Bundles) == 0 || len(s.Bundles) > 32 || len(s.AcceptFrom) > 64 {
+				return nil, fmt.Errorf("资源 %s：sync 需要 root、key_env 和 bundles 或 accept_from", id)
+			}
+			if !filepath.IsAbs(s.Root) {
+				s.Root = filepath.Join(f.dir, s.Root)
+			}
+			s.Root, err = filepath.Abs(s.Root)
+			if err != nil {
+				return nil, err
+			}
+			for _, peer := range s.AcceptFrom {
+				if !namePattern.MatchString(peer) {
+					return nil, fmt.Errorf("资源 %s：accept_from 无效", id)
+				}
+			}
+			packs := map[string]bool{}
+			for _, b := range s.Bundles {
+				if !namePattern.MatchString(b.Name) || !namePattern.MatchString(b.Version) || packs[b.Name] || len(b.Pipelines) == 0 || len(b.Pipelines) > MaxPipelines || len(b.Files) > 256 {
+					return nil, fmt.Errorf("资源 %s：资源包名称、版本或数量无效", id)
+				}
+				packs[b.Name] = true
+				for j, n := range b.Pipelines {
+					if slices.Contains(b.Pipelines[:j], n) {
+						return nil, fmt.Errorf("资源包 %s：重复的管线 %s", b.Name, n)
+					}
+					if !seenPipelines[n] {
+						return nil, fmt.Errorf("资源包 %s：管线 %s 未列入 pipeline_files", b.Name, n)
+					}
+				}
+				for j, p := range b.Files {
+					if slices.ContainsFunc(b.Files[:j], func(other string) bool { return strings.EqualFold(p, other) }) {
+						return nil, fmt.Errorf("资源包 %s：重复的文件", b.Name)
+					}
+					if !bundle.ValidPath(p) {
+						return nil, fmt.Errorf("资源包 %s：文件路径不在共享范围内", b.Name)
+					}
+				}
+			}
+			if enabled {
+				syncEnabled = true
+				syncConfig = &s
+			}
+		}
 		start, port, err := item.normalizeStart(f.dir, baseURL)
 		if err != nil {
 			return nil, fmt.Errorf("资源 %s：%w", id, err)
@@ -214,7 +267,7 @@ func (f File) NormalizeResources() ([]resource.Resource, error) {
 		result = append(result, resource.Resource{
 			TokenEnv: strings.TrimSpace(item.TokenEnv), Capacity: capacity, Kinds: item.Kinds, AllowFileUpload: item.AllowFileUpload,
 			ComfyKeyEnv: strings.TrimSpace(item.ComfyKeyEnv), ID: id, Name: name, Provider: provider, BaseURL: baseURL,
-			AutoPipelines: autoPipelines, Enabled: enabled, Definitions: definitions, Start: start,
+			AutoPipelines: autoPipelines, Enabled: enabled, Definitions: definitions, Start: start, Sync: syncConfig,
 		})
 	}
 	return result, nil

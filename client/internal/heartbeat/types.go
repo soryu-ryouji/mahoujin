@@ -1,6 +1,7 @@
 package heartbeat
 
 import (
+	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/model"
 	"mahoujin/contracts/release"
 )
@@ -24,6 +25,7 @@ type SystemMetrics struct {
 }
 
 type Payload struct {
+	Sync      *bundle.Inventory      `json:"sync,omitempty"`
 	Software  *release.Status        `json:"software,omitempty"`
 	ClientID  string                 `json:"clientId"`
 	HostID    string                 `json:"hostId"`

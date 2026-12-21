@@ -6,6 +6,7 @@ import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import ClientVersion from '../components/ClientVersion.vue'
+import ClientBundles from '../components/ClientBundles.vue'
 import UsageBar from '../components/UsageBar.vue'
 import { useResourcePolling } from '../composables/useResourcePolling'
 import { resourceAvailable } from '../utils/resourceStatus'
@@ -156,6 +157,7 @@ useResourcePolling(clients.load)
           </div>
 
           <div class="client-card__body">
+            <ClientBundles v-if="client.sync || client.deployment" :client="client" :peers="clients.items" @refresh="clients.load(true)" />
             <section class="client-block">
               <div class="client-block__title">
                 <span><Cpu :size="13" />GPU 占用</span>

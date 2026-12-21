@@ -54,6 +54,10 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 `client token` 同时用于心跳和 server 调用 Client 执行接口，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
 
+## 局域网部署
+
+[资源包部署](../docs/lan-deployment.md)由管理员通过 Web 或 `POST /api/v1/deployments` 发起，Server 持久化每个目标的最新计划并协调切换。部署文件在两个 Client 之间直传，Server 不需要额外的模型存储目录。先升级 Server 和 Web，再按需启用 Client 同步。
+
 ## Client 版本
 
 Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json`。无需重启 Server。版本与升级状态可在“客户端”页查看。发布流程见[自动更新说明](../docs/client-updates.md)。
@@ -188,6 +192,8 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/nodes/{id}/discover` | 立即通过 Client 执行接口 发现 ComfyUI 模型、硬件与 workflow，导入并关联可执行管线 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `GET /api/v1/client/updates/{platform}/{sha256}` | 下载对应平台当前发布的 Client，仅接受 Client token |
+| `POST /api/v1/deployments` | 向信任指定来源的目标 Client 部署所选资源包，进度见 `GET /api/v1/clients` |
+| `POST /api/v1/deployments/{id}/cancel` | 取消尚未开始激活的资源包部署 |
 | `POST /api/v1/client/heartbeat` | client 上报 GPU 与资源，仅接受 client token；启用 autoPipelines 的资源会触发后台发现 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
 | `GET /api/v1/pipelines` | 全部 Client 发布的只读管线目录，含说明、版本、输入输出契约与资源状态 |

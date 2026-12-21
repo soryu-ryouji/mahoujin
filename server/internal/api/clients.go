@@ -60,10 +60,15 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 		}
 	}
 
+	plans, err := a.store.Deployments(ctx)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]model.ClientView, 0, len(groups))
 	for clientID, group := range groups {
 		view := model.ClientView{ClientID: clientID, GPUs: []model.GPUMetrics{}}
 		if group.monitor != nil {
+			view.Sync = group.monitor.Sync
 			view.Software = group.monitor.Software
 			if view.Software != nil {
 				if latest := a.latest(view.Software.Platform); latest != nil {
@@ -104,6 +109,9 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 		view.ResourceCount = len(view.Resources)
 		for _, n := range group.nodes {
 			view.RunningJobs += counts[n.ID]
+		}
+		if d, ok := plans[clientID]; ok {
+			view.Deployment = &d
 		}
 		views = append(views, view)
 	}

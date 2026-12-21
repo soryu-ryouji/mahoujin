@@ -15,16 +15,19 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"mahoujin/client/internal/config"
 	"mahoujin/client/internal/heartbeat"
 	"mahoujin/client/internal/metrics"
+	"mahoujin/client/internal/peer"
 	"mahoujin/client/internal/resource"
 	"mahoujin/client/internal/transport"
 	"mahoujin/client/internal/update"
 	"mahoujin/client/worker"
+	"mahoujin/contracts/bundle"
 	"mahoujin/contracts/model"
 	"mahoujin/logging"
 )
@@ -320,6 +323,18 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	}
 	// Finish the handoff only after the local HTTP server has shut down.
 	defer updater.Close()
+	peerCtx, stopPeer := context.WithCancel(ctx)
+	syncer, err := peer.New(peerCtx, options.ClientID, options.Token, options.Resources, logger)
+	if err != nil {
+		stopPeer()
+		return err
+	}
+	if syncer != nil {
+		defer syncer.Close()
+		options.Resources = syncer.Resources()
+	}
+	defer stopPeer()
+	var active atomic.Pointer[worker.Worker]
 	var advertised []model.ClientResource
 	var pending pendingStarts
 	if len(options.Resources) == 0 {
@@ -334,7 +349,19 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		if err != nil {
 			return fmt.Errorf("worker 监听 %s 失败：%w", options.Listen, err)
 		}
-		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+		active.Store(handler)
+		if !options.Once {
+			syncer.Index(peerCtx, advertised)
+			syncer.CheckRestored(peerCtx)
+		}
+		router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if syncer != nil && strings.HasPrefix(r.URL.Path, bundle.Prefix) {
+				syncer.ServeHTTP(w, r)
+				return
+			}
+			active.Load().ServeHTTP(w, r)
+		})
+		server := &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 		go func() {
 			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Error("执行服务异常停止", "error", err)
@@ -378,14 +405,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	lastGPUError := ""
 	lastSystemError := ""
 	lastHeartbeatError := ""
-	compact := make([]model.ClientResource, len(advertised))
-	for i, r := range advertised {
-		compact[i] = r
-		compact[i].Publications = append([]model.Publication(nil), r.Publications...)
-		for j := range compact[i].Publications {
-			compact[i].Publications[j].Definition = nil
-		}
-	}
+	compact := compactResources(advertised)
 	resources := advertised
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
@@ -430,7 +450,10 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		}
 		payload := heartbeat.Payload{
 			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
-			System: systemMetrics, GPUs: gpus, Resources: pending.snapshot(resources), Software: updater.Status(),
+			System: systemMetrics, GPUs: gpus, Resources: syncer.Advertise(pending.snapshot(resources)), Software: updater.Status(),
+		}
+		if !options.Once {
+			payload.Sync = syncer.Status()
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		now := time.Now()
@@ -475,6 +498,12 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 			}
 			lastWarnings = logWarnings(logger, result.Warnings, lastWarnings)
 			if !options.Once {
+				if next := syncer.Advance(peerCtx, result.Sync, options.HostID, options.Token); next != nil {
+					active.Store(next)
+					advertised = next.Resources()
+					compact = compactResources(advertised)
+					resources = advertised
+				}
 				restart, err := updater.Advance(ctx, options.ServerURL, options.Token, result.Update, result.RestartReady)
 				if err != nil {
 					return err
@@ -493,6 +522,18 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 		case <-ticker.C:
 		}
 	}
+}
+
+func compactResources(advertised []model.ClientResource) []model.ClientResource {
+	compact := make([]model.ClientResource, len(advertised))
+	for i, r := range advertised {
+		compact[i] = r
+		compact[i].Publications = append([]model.Publication(nil), r.Publications...)
+		for j := range compact[i].Publications {
+			compact[i].Publications[j].Definition = nil
+		}
+	}
+	return compact
 }
 
 func logWarnings(logger *slog.Logger, warnings []string, previous string) string {

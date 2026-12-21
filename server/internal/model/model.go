@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"mahoujin/contracts/bundle"
 	shared "mahoujin/contracts/model"
 	"mahoujin/contracts/release"
 )
@@ -97,28 +98,30 @@ type SystemMetrics struct {
 type ClientResource = shared.ClientResource
 
 type ClientHeartbeat struct {
-	Software  *release.Status  `json:"software,omitempty"`
-	ClientID  string           `json:"clientId"`
-	HostID    string           `json:"hostId"`
-	WorkerURL string           `json:"workerUrl"`
-	System    *SystemMetrics   `json:"system"`
-	GPUs      []GPUMetrics     `json:"gpus"`
-	Resources []ClientResource `json:"resources"`
+	Sync      *bundle.Inventory `json:"sync,omitempty"`
+	Software  *release.Status   `json:"software,omitempty"`
+	ClientID  string            `json:"clientId"`
+	HostID    string            `json:"hostId"`
+	WorkerURL string            `json:"workerUrl"`
+	System    *SystemMetrics    `json:"system"`
+	GPUs      []GPUMetrics      `json:"gpus"`
+	Resources []ClientResource  `json:"resources"`
 }
 
 // ClientMonitor is the latest heartbeat snapshot kept in memory. It is keyed
 // by clientId because several clients may share one hostId.
 type ClientMonitor struct {
-	Software   *release.Status  `json:"software,omitempty"`
-	ClientID   string           `json:"clientId"`
-	HostID     string           `json:"hostId"`
-	WorkerURL  string           `json:"workerUrl"`
-	PeerIP     string           `json:"peerIp"`
-	ReceivedAt time.Time        `json:"receivedAt"`
-	Stale      bool             `json:"stale"`
-	System     *SystemMetrics   `json:"system"`
-	GPUs       []GPUMetrics     `json:"gpus"`
-	Resources  []ClientResource `json:"resources"`
+	Sync       *bundle.Inventory `json:"-"`
+	Software   *release.Status   `json:"software,omitempty"`
+	ClientID   string            `json:"clientId"`
+	HostID     string            `json:"hostId"`
+	WorkerURL  string            `json:"workerUrl"`
+	PeerIP     string            `json:"peerIp"`
+	ReceivedAt time.Time         `json:"receivedAt"`
+	Stale      bool              `json:"stale"`
+	System     *SystemMetrics    `json:"system"`
+	GPUs       []GPUMetrics      `json:"gpus"`
+	Resources  []ClientResource  `json:"resources"`
 }
 
 // ClientResourceStatus combines a client-declared resource with the state the
@@ -143,6 +146,8 @@ type ClientResourceStatus struct {
 // ClientView is the API view of one mahoujin-client: liveness, declared
 // resources, pipeline coverage and the GPU usage it reports.
 type ClientView struct {
+	Sync          *bundle.Inventory      `json:"sync,omitempty"`
+	Deployment    *bundle.Deployment     `json:"deployment,omitempty"`
 	LatestVersion string                 `json:"latestVersion,omitempty"`
 	Software      *release.Status        `json:"software,omitempty"`
 	ClientID      string                 `json:"clientId"`

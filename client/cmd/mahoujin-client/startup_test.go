@@ -138,7 +138,7 @@ func TestStartSkipsOccupiedPort(t *testing.T) {
 			var logs bytes.Buffer
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			startResource(ctx, slog.New(slog.NewTextHandler(&logs, nil)), r, w)
+			startResource(ctx, slog.New(slog.NewTextHandler(&logs, nil)), r, w, "")
 			if !called.Load() || ctx.Err() != nil || strings.Contains(logs.String(), "启动失败") || !strings.Contains(logs.String(), "已就绪") {
 				t.Fatalf("unexpected startup: %s", logs.String())
 			}

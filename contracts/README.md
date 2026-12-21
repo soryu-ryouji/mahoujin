@@ -12,6 +12,12 @@
 
 下载固定使用 `GET /api/v1/client/updates/{platform}/{sha256}` 与 Client token。`draining` 和 `verifying` 期间 Server 保持发布关系，暂停派单，仅在本 Client 没有启用的执行资源、运行中的任务、保留的槽位及关联的主机锁时返回 `restartReady=true`。Client 只接受本次心跳对应的许可。详见[发布步骤](../docs/client-updates.md)。
 
+## 局域网资源包（可选）
+
+心跳 `sync` 上报资源、接受来源、可共享的清单、已安装清单摘要和部署进度。响应 `sync.grants` 供源端临时授权，`sync.pull` 供目标按固定清单下载。目标报告 `draining` 后 Server 禁用派单，复用 Client 更新的空闲检查，只有响应 `sync.activate` 匹配当前计划 ID 才能切换。管理接口和监控不返回授权票据。字段见 [bundle](bundle/bundle.go)、[部署说明](../docs/lan-deployment.md)。
+
+Client 之间仅通过 `GET /worker/v1/blobs/{sha256}` 按摘要和 HTTP Range 请求数据，不能指定文件路径。独立同步密钥用于 HMAC-SHA256 校验；清单绑定源 ID 和版本摘要，直传凭证绑定部署票据、来源、目标、内容摘要与分钟时间窗。源只接受最近 35 秒内确认过、且包含该文件的部署授权。与 Server 的心跳和常规 worker 操作仍使用原 `client_token`，它不能用于直传下载。
+
 ## 能力与调度
 
 每次心跳提供完整资源清单。未声明资源的 Client 可以只上报监控数据。只要有资源，`workerUrl` 就必须是 Server 可访问的 HTTP(S) 根地址。资源由 `clientId + resource.id` 唯一确定。`binding` 是 Client 生成的配置指纹，不承担鉴权功能。

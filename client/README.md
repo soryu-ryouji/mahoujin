@@ -98,6 +98,7 @@ base_url = "http://127.0.0.1:8188"
 | `provider` | 是 | Client 已安装的驱动，内置 `comfyui` 和 `http-job` |
 | `comfy_api_key_env` | 否 | 付费节点的本机密钥环境变量名，需指定管线文件和回环地址或 HTTPS，见[示例](../contracts/pipelines.md) |
 | `base_url` | 是 | 资源在本机的地址，例如 `http://127.0.0.1:8188`，不能带查询串 |
+| `sync` | 否 | [局域网资源包直传](../docs/lan-deployment.md)，只共享显式声明的文件、只接收指定来源；默认关闭 |
 | `start_command` | 否 | 启动本机服务的程序和参数数组，省略时只连接，不启动 |
 | `start_dir` | 否 | 启动程序的工作目录，默认是 TOML 所在目录；仅与 `start_command` 一起使用 |
 | `name` | 否 | 显示名称，省略时用 `id` |
@@ -210,7 +211,8 @@ Server 必须能访问 `workerUrl`，所以不要把 `listen` 绑在 `127.0.0.1`
 
 - `cmd/mahoujin-client`：配置解析、进程生命周期、心跳循环、worker 监听。
 - `internal/config`：配置文件校验与资源规范化。
-- `internal/resource`：资源 DTO，与心跳契约字段一致。
+- `internal/resource`：本机私有资源配置，不直接上报。
+- `internal/peer`：局域网资源包索引、授权下载、校验和激活。
 - `worker` 和 `provider` 负责鉴权、授权、驱动选择与执行。
 - `internal/metrics`：本地 `nvidia-smi`、CPU 与内存采集（Windows / Linux），不包含 HTTP 逻辑。
 - `internal/transport`：心跳 HTTP 传输。

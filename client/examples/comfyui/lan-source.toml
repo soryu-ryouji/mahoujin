@@ -1,0 +1,49 @@
+# 共享端示例：pipelines/ 与此文件同级。只在可信局域网、模型许可允许时开启。
+# 在本机配置 server_url、token 和 client_id，或通过环境变量提供。
+[[resources]]
+id = "comfyui-main"
+provider = "comfyui"
+base_url = "http://127.0.0.1:8188"
+auto_pipelines = false
+pipeline_files = [
+    "pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json",
+    "pipelines/3d/trellis2-game-3d.pipeline.json",
+    "pipelines/3d/trellis2-image-to-3d.pipeline.json",
+    "pipelines/audio/stable-audio-sfx.pipeline.json",
+]
+
+# 已有上面的资源时，只把以下内容追加到对应资源的最后一个字段之后。
+[resources.sync]
+root = '../ComfyUI/ComfyUI' # 包含 models/ 和 input/ 的目录，按 TOML 所在位置解析
+key_env = 'MAHOUJIN_SYNC_KEY'
+
+[[resources.sync.bundles]]
+name = 'qwen-image-2.1'
+version = '1.0.0'
+pipelines = ['comfyui-qwen-image-2-1-t2i-gguf-prompt']
+files = [
+    'models/diffusion_models/qwen_image_2.1-Q4_K.gguf',
+    'models/text_encoders/qwen3vl_8b_w4a8.safetensors',
+    'models/vae/qwen_image_2.1_vae_bf16.safetensors',
+]
+
+[[resources.sync.bundles]]
+name = 'trellis2'
+version = '1.0.0'
+pipelines = ['comfyui-trellis2-game-3d', 'comfyui-trellis2-image-to-3d']
+files = [
+    'models/diffusion_models/trellis_2_int8_convrot.safetensors',
+    'models/vae/trellis_2_shape_vae_bf16.safetensors',
+    'models/vae/trellis_2_texture_vae_bf16.safetensors',
+    'models/clip_vision/dino_v3_vit_l.safetensors',
+    'models/background_removal/birefnet.safetensors',
+]
+
+[[resources.sync.bundles]]
+name = 'stable-audio'
+version = '1.0.0'
+pipelines = ['comfyui-stable-audio-sfx']
+files = [
+    'models/checkpoints/stable-audio-open-1.0.safetensors',
+    'models/text_encoders/t5-base.safetensors',
+]

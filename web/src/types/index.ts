@@ -147,7 +147,41 @@ export interface ClientSoftware {
   message?: string
 }
 
+export interface BundleFile {
+  path: string
+  size: number
+  sha256: string
+}
+
+export interface ResourceBundle {
+  id: string
+  name: string
+  version: string
+  pipelines: BundleFile[]
+  files: BundleFile[] | null
+}
+
+export interface Deployment {
+  id: string
+  source: string
+  target: string
+  names: string[]
+  state: 'queued' | 'checking' | 'downloading' | 'verifying' | 'draining' | 'activating' | 'complete' | 'failed' | 'cancelled'
+  total: number
+  done: number
+  reused: number
+  message?: string
+}
+
 export interface ClientInfo {
+  sync?: {
+    resource: string
+    acceptFrom?: string[]
+    offers?: ResourceBundle[]
+    installed?: string[]
+    index?: string
+  }
+  deployment?: Deployment
   software?: ClientSoftware
   latestVersion?: string
   clientId: string

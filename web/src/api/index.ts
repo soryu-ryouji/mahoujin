@@ -2,6 +2,7 @@ import { fetchArtifact, request } from './client'
 import type {
   ClientInfo,
   ClusterNode,
+  Deployment,
   Job,
   JobStatus,
   ListResponse,
@@ -20,6 +21,10 @@ export const summaryApi = {
 }
 
 export const clientsApi = {
+  deploy: (source: string, target: string, bundles: string[]) =>
+    request<Deployment>('/deployments', { method: 'POST', body: JSON.stringify({ source, target, bundles }) }),
+  cancelDeployment: (id: string) =>
+    request<Deployment>(`/deployments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   async list(): Promise<ClientInfo[]> {
     const response = await request<ListResponse<ClientInfo>>('/clients')
     return response.items

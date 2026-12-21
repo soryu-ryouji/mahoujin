@@ -138,6 +138,10 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 .\mahoujin-client.exe --config .\mahoujin-client.toml --log-format json --log-level debug
 ```
 
+## 局域网部署资源包
+
+在 Web「客户端」的目标机器上选择受信任的来源和资源包。Server 保存计划、控制授权和空闲切换，目标 Client 通过现有 worker 端口直连源 Client，按需下载管线、模型和公共素材，支持断点续传、校验与取消。默认关闭。见[配置示例与部署步骤](docs/lan-deployment.md)。
+
 ## 目标机器资源配置
 
 Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，或用 `--client-token` / `MAHOUJIN_CLIENT_TOKEN`。把 `mahoujin-client` 复制到每台生成机器，用子命令生成配置：

@@ -41,6 +41,10 @@ func (s *Store) createTables() error {
 	}
 	defer tx.Rollback()
 	_, err = tx.Exec(`
+CREATE TABLE IF NOT EXISTS deployments (
+    target TEXT PRIMARY KEY,
+    plan TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS nodes (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
