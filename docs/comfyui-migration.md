@@ -1,8 +1,8 @@
 # Mahoujin 架构整改计划：统一使用 ComfyUI 执行生成任务
 
-**状态：D 过渡版本。** 不再需要歌曲生成。已停止 YuE2 新单，暂保留执行器处理已接收的任务。切换前应在部署环境完成存量核查。本文基于提交 `8e344fb` 的代码审查；路径和命令均以仓库根目录为起点，验收结果见第 8 节。
+**状态：E 代码已完成，只使用 ComfyUI 执行新任务。** 旧环境升级前请先执行第 5 节的存量核查。若还有未完成的 YuE2 任务，使用过渡版本 `1b36418` 处理，不能直接切换。本文基于提交 `8e344fb` 的代码审查；路径和命令均以仓库根目录为起点，验收结果见第 8 节。
 
-**目标：保留音频能力，逐步移除 YuE2 独立执行后端。** `provider` 表示调用哪个生成服务，`kind` 表示主要产物类型。`provider=comfyui` 与 `kind=audio` 是有效组合。图片、3D、音效和歌曲可以有不同的命名管线，不需要各自实现一套调度协议。
+**目标：保留音频能力，移除 YuE2 独立执行后端。** `provider` 表示调用哪个生成服务，`kind` 表示主要产物类型。`provider=comfyui` 与 `kind=audio` 是有效组合。图片、3D 和音效可以有不同的命名管线，不需要各自实现一套调度协议。
 
 ## 1. 实施顺序
 
@@ -15,7 +15,7 @@
 | P2 · E | 移除 YuE2 运行时代码及配套入口 | 旧客户端不影响 ComfyUI，上线后可回滚 |
 | 后续 · F | 固定工作流版本、多机共享管线 | 独立立项，不阻塞本次修复 |
 
-建议 A、B 各自提交，可以立即开始。**C 未通过就停在双后端版本；D 未完成不要删除适配器。**
+**切换顺序：** A、B 已分别提交，C 已确认。保留 D 的双后端构建和配置，按环境核实存量任务、远端队列和主机锁后再部署 E。空库可直接使用 E。
 
 保留现有 Server / Client 分工：Server 负责调度、幂等、恢复、主机锁和产物持久化；Client 负责心跳、监控和鉴权代理；ComfyUI 负责运行工作流。继续使用单中心 SQLite 和 `provider.Provider` 执行接口。本次不重写调度器，不删除历史 `provider` 字段，不引入新的基础服务。
 
@@ -43,7 +43,7 @@
 
 **整改前：** [自动发现](../server/internal/api/discovery.go) 调用 [PipelineKind](../server/internal/provider/comfyui/kind.go) 识别 `SaveAudio*`，直接同步到 Store。手动 `POST /api/v1/pipelines` 和 `PUT /api/v1/pipelines/{name}` 共用的 [validatePipeline](../server/internal/api/validate.go) 却只允许 ComfyUI 的 `image` 和 `3d`。因此自动导入后，连只改描述也可能保存失败。
 
-- [x] 先用同一份音频工作流分别测试手动创建、更新和自动发现。允许 `comfyui + audio`，保留合法类型、工作流配置、名称以及手动更新时 `provider` / `kind` 不可变的校验。迁移期间 YuE2 仍只接受 `audio`。
+- [x] 先用同一份音频工作流分别测试手动创建、更新和自动发现。允许 `comfyui + audio`，保留合法类型、工作流配置、名称以及手动更新时 `provider` / `kind` 不可变的校验。此后 D 阶段已停止 YuE2 新单。
 - [x] 统一三条路径的类型规则。自动识别是推断，不要因为自定义输出节点不在内置名单里就拒绝手动指定的合法类型。保留已有 `3d > audio > image` 推断顺序。
 - [x] 扩展 [API 集成测试](../server/internal/api/integration_test.go)：经模拟 Agent 提交，模拟 `/history/{id}` 返回 `outputs.*.audio[]`，经 `/view` 下载，断言任务成功、MIME、文件名、内容以及中心下载接口。保留图片和 3D 回归用例。
 - [x] 更新 [Server 说明](../server/README.md) 和 [管线页面](../web/src/views/PipelinesView.vue) 的过时提示。向用户说明：自动发现的管线下次同步可能被源文件覆盖；长期修改应更新源文件或另建手动管线。
@@ -64,11 +64,11 @@ python $cli generate --pipeline $pipeline --input tools/sfx/test.input.json `
 ```
 
 3. 验收：任务为 `succeeded`，`kind=audio`，示例产物为非空 `sfx-test.mp3`、`audio/mpeg`，Web 可以播放，下载文件可以打开。记录任务 ID 和产物 ID。不要用绕过中心的 `run_workflow.py` 代替验收。
-4. 在 Web 另建手动管线进行编辑测试：`config` 填 `{"workflow": <示例 JSON 对象>}`（将占位部分换成实际对象），选择 ComfyUI / 音频。创建后仅改描述再次保存，刷新后确认生效。若要调度手动管线，还需在 Client 资源 `pipelines` 中声明它。
+4. 在 Web 另建手动管线进行编辑测试：`config` 填 `{"workflow": <示例 JSON 对象>}`（将占位部分换成实际对象），选择音频（提供者固定为 ComfyUI）。创建后仅改描述再次保存，刷新后确认生效。若要调度手动管线，还需在 Client 资源 `pipelines` 中声明它。
 
 ## 4. C — 判断是否可以下线 YuE2（P1）
 
-Stable Audio 音效验收不能证明能生成带歌词的完整歌曲。对照 [YuE2 输入说明](../skills/mahoujin/references/yue2.md) 及实际调用方，**选择并记录一项**：
+Stable Audio 音效验收不能证明能生成带歌词的完整歌曲。决策如下：
 
 - [x] 只需要音效，确认可以放弃原来的歌曲能力。
 - [ ] 仍需要歌曲，已用 ComfyUI 替代工作流生成代表性样本，验证语言与歌词、曲风、段落、时长、输出格式、显存和耗时，调用方已适配新输入。
@@ -80,7 +80,7 @@ Stable Audio 音效验收不能证明能生成带歌词的完整歌曲。对照 
 
 ## 5. D — 停止新单并处理存量（P1，保留双后端的过渡版本）
 
-只移除 Client 资源是不够的：[创建任务](../server/internal/api/server.go) 会读取已存在的管线并入队，[chooseNode](../server/internal/scheduler/scheduler.go) 找不到匹配节点时会跳过，旧任务可能一直处于 `queued`。
+过渡版本：`1b36418`。如需独立构建，可执行 `git worktree add --detach ../mahoujin-drain 1b36418`，在该目录按原有构建流程生成 Server 和 Client。只启动一个 Server。清理旧任务之前保留旧 Client 和资源配置，否则排队任务可能失去可执行节点。
 
 - [ ] 盘点所有 `provider=yue2` 的管线、节点、脚本和调用方，包括自定义名称。保留一条可下载的历史任务作为回归样本。备份配置、旧版构建、工作流、数据库及产物目录；SQLite 使用一致性备份，不要只复制运行中的 `.db` 而忽略 WAL。
 - [x] 在过渡版本中关闭 YuE2 新单入口，保留原适配器处理已受理任务。按管线的 `provider` 判断，不按名称或 `kind=audio` 判断。新请求返回 `409 provider_retired`，不写入 `queued`。同一幂等键和相同请求仍返回原任务，参数冲突仍报 `409`。
@@ -101,6 +101,8 @@ JOIN jobs AS j ON j.id = b.job_id WHERE j.provider = 'yue2';
 ```
 
 ## 6. E — 移除独立执行后端（P2）
+
+新版 Server 在调度器恢复前检查数据库。如遇排队或运行中的 YuE2 任务，会打印任务 ID 和状态并停止启动，不修改该任务及资源注册。检查通过后移除旧节点注册，不删除管线、任务、产物、幂等记录或主机锁。新版 Client 仅接受 `provider = "comfyui"`，更新 Client 前应移除已下线的资源配置。
 
 | 范围 | 修改入口与验收要求 |
 |---|---|
@@ -140,5 +142,6 @@ python skills/mahoujin/scripts/test_mahoujin.py
 | B 音频 API 与 Web | `ce4b9c0` | 同一 Stable Audio 模板的手动创建、自动发现、描述编辑、模拟 Agent 生成与中心鉴权下载通过；验证 `sfx-test.mp3`、`audio/mpeg` 和文件内容。第 8 节全部回归命令及 `go -C server vet ./...` 通过（Web 21 项、Skill 6 项）。 |
 | B 实机生成、播放、下载与编辑 | — | 当前环境未配置完整的中心连接参数，尚未提交实机任务。按第 3 节补验并记录任务及产物 ID。 |
 | C 歌曲需求决策 | 2026-12-21 | 用户确认放弃原歌曲能力。 |
-| D 存量清理、幂等与主机锁 | — | 待验证 |
-| E 空库、旧库、混合客户端与回滚演练 | — | 待验证 |
+| D 停单、幂等与主机锁 | `1b36418` | 过渡版 Server 测试通过：旧管线重新关联但不自动补建、新单拒绝、历史幂等回放、参数冲突、鉴权下载及主机锁保留。未接触部署库，线上存量须按第 5 节核查。 |
+| E 空库、模拟旧库和混合客户端 | `77048bb` | Server / Client 全量测试及 vet、Web 测试（22 项）与构建、Skill 测试（6 项）通过。旧 Client 混合心跳可继续发现并执行 ComfyUI 音效任务；历史记录只读。已检查剩余引用，仅用于迁移、兼容、测试和来源说明。 |
+| E 升级及回滚演练 | `3234a55` → `1b36418` → `77048bb` | 临时数据库：用旧版提交排队任务，新版拒绝启动；过渡版经 API 取消该测试任务。随后升级、回退至过渡版、再次升级，均可查询与回放原任务，拒绝新单。真实环境的远端作业、旧产物播放和 GPU 验收仍待核实。 |
