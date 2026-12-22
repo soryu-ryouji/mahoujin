@@ -41,6 +41,10 @@ func (a *API) handleClientHeartbeat(w http.ResponseWriter, r *http.Request) {
 		a.handleError(w, invalid("Client 请求缺少有效的随机挑战"))
 		return
 	}
+	if h.Proof != bundle.ReportProof(h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync) {
+		a.handleError(w, invalid("Client 心跳摘要与上报内容不匹配"))
+		return
+	}
 	if a.catalog == nil {
 		reload := h.Sync != nil
 		h.Sync = nil
@@ -59,13 +63,13 @@ func (a *API) handleClientHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	inv := h.Sync
 	p := a.catalog.Profile()
-	if !inv.Valid() || inv.TrustedCode && !a.catalog.SignsCode() {
+	if !inv.Valid() {
 		a.handleError(w, invalid("无效的执行状态或已安装版本清单"))
 		return
 	}
 	if inv.ProfileID != p.Digest() || inv.Resource != p.ID {
 		// Retire the old binding and let outstanding work finish before
-		// restarting the worker with the new signed profile.
+		// restarting the worker with the new profile.
 		h.Sync = nil
 		a.applyHeartbeat(w, r, h, nil, true)
 		return
@@ -84,7 +88,7 @@ func (a *API) handleClientHeartbeat(w http.ResponseWriter, r *http.Request) {
 			ids = d.Bundles
 		}
 		if len(ids) > 0 && bundle.SameIDs(ids, inv.Installed) {
-			pubs, err := a.catalog.Publications(ids, inv.TrustedCode)
+			pubs, err := a.catalog.Publications(ids)
 			if err == nil {
 				resource.Publications = pubs
 				resource.Enabled = len(pubs) > 0

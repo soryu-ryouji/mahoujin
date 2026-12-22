@@ -20,7 +20,7 @@
     }
   ],
   "hello": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "proof": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "proof": "3a87b4ea71f3ff2e088e3c471a8614cb78b267dc75044a0ba39afdb2e31c3ed2",
   "sync": {
     "resource": "comfyui-main",
     "profileId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",

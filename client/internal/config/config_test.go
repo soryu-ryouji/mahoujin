@@ -16,6 +16,7 @@ func TestRejectLocalWorkload(t *testing.T) {
 		"[[resources]]\npipeline_files=['test.json']", "[client]\npipeline_files=['local']", "[client]\nstart_command=['run']",
 		"[client]\nruntime_sha256='abc'", "[client.plugin_pins]\ndemo='abc'", "[client]\nbase_url='http://localhost'", "[client]\naccept_server=false", "[client]\nauto_pipelines=true", "[[client.bundles]]\nname='local'",
 		"[agent]\nroot='old'", "[agent]",
+		"update_public_key='old'", "[client]\nserver_public_key='old'", "[client]\nkey_env='old'",
 	} {
 		path := filepath.Join(t.TempDir(), "client.toml")
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
@@ -28,8 +29,6 @@ func TestRejectLocalWorkload(t *testing.T) {
 }
 
 func TestClientDataLayout(t *testing.T) {
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
-	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "client.toml")
 	for _, test := range []struct{ raw, want string }{
@@ -67,9 +66,9 @@ func TestClientWithoutResourceFile(t *testing.T) {
 	p.RuntimeSHA256 = strings.Repeat("a", 64)
 	b := bundle.Bootstrap{Profile: p}
 	nonce := strings.Repeat("e", 64)
-	b.Proof = b.Sign(nil, "a", nonce)
+	b.Proof = b.ExpectedProof("a", nonce)
 	r, err := a.Resource(b, "a", nonce)
-	if err != nil || r.ID != "from-server" || r.BaseURL != "http://127.0.0.1:9210" || *r.AllowFileUpload || r.Kinds[0] != "audio" || len(r.Definitions) != 0 || r.Start == nil || !r.Sync.TrustedCode || r.Sync.PluginPython != "" {
+	if err != nil || r.ID != "from-server" || r.BaseURL != "http://127.0.0.1:9210" || *r.AllowFileUpload || r.Kinds[0] != "audio" || len(r.Definitions) != 0 || r.Start == nil || r.Sync.RuntimeSHA256 != p.RuntimeSHA256 || r.Sync.PluginPython != "" {
 		t.Fatal(r, err)
 	}
 }
@@ -89,9 +88,9 @@ func TestServerBootstrapWithoutKeys(t *testing.T) {
 	p.PluginPins = bundle.PluginPins{"plugins/test/plugin.zip": strings.Repeat("d", 64)}
 	nonce := strings.Repeat("f", 64)
 	b := bundle.Bootstrap{Profile: p}
-	b.Proof = b.Sign(nil, "gpu", nonce)
+	b.Proof = b.ExpectedProof("gpu", nonce)
 	r, err := a.Resource(b, "gpu", nonce)
-	if err != nil || r.Start == nil || r.Sync == nil || !r.Sync.TrustedCode || r.Sync.ShareCache || len(r.Sync.PluginPins) != 1 {
+	if err != nil || r.Start == nil || r.Sync == nil || r.Sync.ShareCache || len(r.Sync.PluginPins) != 1 {
 		t.Fatal(r, err)
 	}
 	b.Proof = ""
@@ -111,7 +110,6 @@ func TestServerBootstrapWithoutKeys(t *testing.T) {
 			t.Fatal("unsafe launcher", bad)
 		}
 	}
-	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
 	for _, bad := range []Client{{PluginPython: "shell.exe"}, {PluginPython: "python -m pip"}, {AcceptFrom: []string{"../other"}}} {
 		if _, err := (File{Client: &bad}).Policy(); err == nil {
 			t.Fatal(bad)

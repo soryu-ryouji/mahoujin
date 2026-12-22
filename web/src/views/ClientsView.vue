@@ -296,7 +296,7 @@ useResourcePolling(clients.load)
                   </details>
                 </div>
               </div>
-              <p v-else class="client-block__empty">正在监控，尚未同步执行配置。请检查中心目录与同步密钥。</p>
+              <p v-else class="client-block__empty">正在监控，尚未同步执行配置。请检查 Server 的 runtime_file 和客户端日志。</p>
             </section>
           </div>
         </article>

@@ -112,7 +112,6 @@ export interface ResourceBundle {
 }
 
 export interface ServerCatalog {
-  signsCode?: boolean
   profile?: { id: string; name: string; provider: string; port: number; kinds: string[]; allowFileUpload: boolean; portable?: string }
   offers: ResourceBundle[]
   pipelineDescriptions?: Record<string, string>
@@ -140,7 +139,6 @@ export interface ClientInfo {
     profileId?: string
     ready?: boolean
     acceptFrom?: string[]
-    trustedCode?: boolean
     externalPython?: boolean
     shareCache?: boolean
     installed?: string[]

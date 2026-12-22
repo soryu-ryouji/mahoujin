@@ -38,7 +38,6 @@ func manager(t *testing.T, id string, r resource.Resource) *Manager {
 }
 
 func TestDeploy(t *testing.T) {
-	t.Setenv("TEST_PEER_KEY", strings.Repeat("a", 32))
 	const name = "models/vae/demo.safetensors"
 	const asset = "input/shared/ref.png"
 	const body = "model bytes"
@@ -53,7 +52,7 @@ func TestDeploy(t *testing.T) {
 	base := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: comfy.URL}
 	src := base
 	def := model.PipelineInput{Name: "demo", Provider: "comfyui", Kind: "image", Description: "demo", Config: json.RawMessage(`{"workflow":{"1":{"class_type":"VAELoader","inputs":{"vae_name":"demo.safetensors"}}}}`)}
-	src.Sync = &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_PEER_KEY", ShareCache: true}
+	src.Sync = &resource.Sync{Root: t.TempDir(), ShareCache: true}
 	put := func(root, path, text string) {
 		t.Helper()
 		p := filepath.Join(root, path)
@@ -81,8 +80,7 @@ func TestDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := bundle.Manifest{Name: "assets", Version: "1", Pipelines: []bundle.File{{Path: def.Name, Size: int64(len(pipeline)), SHA256: pub.Digest}}, Files: []bundle.File{file, ref}}
-	manifest.Revision = manifest.ID()
-	manifest.Signature = sender.mac("manifest-v1", bundle.Server, manifest.Revision)
+	manifest = manifest.WithRevision()
 	sender.active = []installed{{Manifest: manifest, Definitions: []model.PipelineInput{def}}}
 	central := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if filepath.Base(r.URL.Path) != pub.Digest {
@@ -94,7 +92,7 @@ func TestDeploy(t *testing.T) {
 	grant := bundle.Grant{Target: "dest", Token: ticket, Bundles: []string{manifest.Revision}}
 	sender.Advance(t.Context(), &bundle.Control{Grants: []bundle.Grant{grant}}, "", "")
 	now := time.Now()
-	for _, auth := range []string{"Bearer token", sender.proof(ticket, "src", "wrong", file.SHA256, now.Unix()/60), sender.proof(ticket, "src", "dest", file.SHA256, now.Unix()/60-10)} {
+	for _, auth := range []string{"Bearer token", peerAuthorization(ticket, "src", "wrong", file.SHA256, now.Unix()/60), peerAuthorization(ticket, "src", "dest", file.SHA256, now.Unix()/60-10)} {
 		r := httptest.NewRequest("GET", bundle.Prefix+file.SHA256, nil)
 		r.Header.Set("Authorization", auth)
 		res := httptest.NewRecorder()
@@ -119,7 +117,7 @@ func TestDeploy(t *testing.T) {
 	}))
 	defer srv.Close()
 	control := bundle.Control{Pull: &bundle.Pull{Mirror: "src", Endpoint: srv.URL, Resource: "gpu", ID: "plan", Token: ticket, Manifests: []bundle.Manifest{manifest}}}
-	base.Sync = &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_PEER_KEY", AcceptFrom: []string{"src"}}
+	base.Sync = &resource.Sync{Root: t.TempDir(), AcceptFrom: []string{"src"}}
 	dest := manager(t, "dest", base)
 	dest.ConfigureServer(central.URL, nil)
 	put(base.Sync.Root, filepath.Join(dest.dir, file.SHA256+".part"), body[:4])
@@ -184,14 +182,13 @@ func TestDeploy(t *testing.T) {
 		t.Fatal("accepted untrusted manifest")
 	}
 	sender.Advance(t.Context(), nil, "", "")
-	if _, ok := sender.authorized(sender.proof(ticket, "src", "dest", file.SHA256, now.Unix()/60), file.SHA256, now); ok {
+	if _, ok := sender.authorized(peerAuthorization(ticket, "src", "dest", file.SHA256, now.Unix()/60), file.SHA256, now); ok {
 		t.Fatal("revoked grant accepted")
 	}
 }
 
 func TestCorruptTransferAndCancellation(t *testing.T) {
-	t.Setenv("TEST_PEER_KEY", strings.Repeat("b", 32))
-	m := manager(t, "dest", resource.Resource{ID: "gpu", Enabled: true, Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_PEER_KEY"}})
+	m := manager(t, "dest", resource.Resource{ID: "gpu", Enabled: true, Sync: &resource.Sync{Root: t.TempDir()}})
 	m.inventory.Status = &bundle.Status{}
 	f := bundle.File{Path: "models/vae/test.safetensors", Size: 4, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("good")))}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

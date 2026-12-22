@@ -14,14 +14,12 @@ import (
 )
 
 func TestRejectInvalidDependencies(t *testing.T) {
-	t.Setenv("TEST_KEY", strings.Repeat("k", 32))
 	for _, tc := range []struct{ deps, want string }{
 		{"'missing'", "未定义"}, {"'base','base'", "重复"}, {"'root'", "root → root"}, {"'child'", "root → child → root"},
 	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "runtime.toml")
-		raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[runtime.comfyui.entries]]
+		raw := fmt.Sprintf(`[[runtime.comfyui.entries]]
 name='root'
 version='1'
 depends_on=[%s]
@@ -47,15 +45,13 @@ sha256='%s'
 }
 
 func TestDependencyClosure(t *testing.T) {
-	t.Setenv("TEST_KEY", strings.Repeat("k", 32))
 	dir := t.TempDir()
 	const content = "model bytes"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 	load := func(version string) *Catalog {
 		t.Helper()
 		path := filepath.Join(dir, "runtime.toml")
-		raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[runtime.comfyui.entries]]
+		raw := fmt.Sprintf(`[[runtime.comfyui.entries]]
 name='all'
 version='1'
 depends_on=['left','right']

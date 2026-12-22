@@ -27,10 +27,6 @@ func TestPluginAdmission(t *testing.T) {
 	req := bundle.Request{Target: "gpu"}
 	inv := &bundle.Inventory{}
 	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
-		t.Fatal("code without a trusted key")
-	}
-	inv.TrustedCode = true
-	if _, err := newDeployment(req, inv, []bundle.Manifest{m}); err == nil {
 		t.Fatal("wheel without Python")
 	}
 	inv.ExternalPython = true
@@ -41,12 +37,9 @@ func TestPluginAdmission(t *testing.T) {
 
 func TestOnlineClientDeploymentWithDependencies(t *testing.T) {
 	root := t.TempDir()
-	key := strings.Repeat("k", 32)
-	t.Setenv("TEST_KEY", key)
 	data := []byte("test-model")
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
-	config := fmt.Sprintf(`key_env='TEST_KEY'
-[[runtime.comfyui.entries]]
+	config := fmt.Sprintf(`[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 depends_on=['model']
@@ -91,7 +84,7 @@ path='models/vae/file.gguf'
 	h.Sync = &bundle.Inventory{Resource: c.Profile().ID, ProfileID: c.Profile().Digest(), Binding: strings.Repeat("d", 64), AcceptFrom: []string{"mirror"}}
 	beat := func(h model.ClientHeartbeat) *bundle.Control {
 		t.Helper()
-		h.Proof = bundle.ReportProof([]byte(key), h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
+		h.Proof = bundle.ReportProof(h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
 		body, _ := json.Marshal(h)
 		res := performRequest(app, "POST", bundle.HeartbeatPath, string(body), "worker")
 		assertStatus(t, res, 200)
@@ -147,7 +140,7 @@ path='models/vae/file.gguf'
 		app.ServeHTTP(w, r)
 		return w
 	}
-	proof := bundle.MAC([]byte(key), "server-blob-v1", p.Token, p.ID, h.ClientID, digest)
+	proof := bundle.ServerBlobProof(p.Token, p.ID, h.ClientID, digest)
 	assertStatus(t, get("admin", proof), 401)
 	assertStatus(t, get("worker", ""), 404)
 	actual := get("worker", proof)

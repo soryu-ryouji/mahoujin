@@ -15,8 +15,7 @@ type Start struct {
 // Sync is derived from the authenticated profile and local trust settings.
 type Sync struct {
 	Bootstrap     *bundle.Bootstrap
-	Root, KeyEnv  string
-	TrustedCode   bool
+	Root          string
 	ShareCache    bool
 	AcceptFrom    []string
 	RuntimeSHA256 string

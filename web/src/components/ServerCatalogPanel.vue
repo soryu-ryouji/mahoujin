@@ -30,7 +30,6 @@ const packages = computed(() => {
       <dl>
         <dt>运行环境</dt><dd>{{ catalog.profile.provider }} · 端口 {{ catalog.profile.port }}</dd>
         <dt>任务类型</dt><dd>{{ catalog.profile.kinds.join(' / ') }}</dd>
-        <dt>代码签名</dt><dd>{{ catalog.signsCode ? '已启用' : '未配置' }}</dd>
         <dt>文件上传</dt><dd>{{ catalog.profile.allowFileUpload ? '允许' : '禁止' }}</dd>
       </dl>
     </details>

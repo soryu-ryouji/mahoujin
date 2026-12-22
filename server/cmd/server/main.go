@@ -85,6 +85,9 @@ func run(logger *slog.Logger, options commandOptions) error {
 	if options.token == "" && !isLoopbackAddress(options.address) {
 		return fmt.Errorf("监听非回环地址时必须设置 --token、MAHOUJIN_API_TOKEN 或配置文件的 token")
 	}
+	if options.token != "" && options.token == options.clientToken {
+		return fmt.Errorf("管理 token 和 client_token 必须不同，不能将管理权限授予执行机")
+	}
 	absoluteDataDir, err := filepath.Abs(dataDir)
 	if err != nil {
 		return err
@@ -364,7 +367,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	host := flags.String("host", defaultHost, "HTTP 监听地址")
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
 	token := flags.String("token", defaultToken, "API Bearer token（默认使用配置文件或 MAHOUJIN_API_TOKEN）")
-	clientToken := flags.String("client-token", defaultClientToken, "client 心跳专用 token（默认使用配置文件或 MAHOUJIN_CLIENT_TOKEN）")
+	clientToken := flags.String("client-token", defaultClientToken, "Client 心跳、下载和执行接口的 token（默认使用配置文件或 MAHOUJIN_CLIENT_TOKEN）")
 	historyRetention := flags.Int("history-retention-days", historyRetentionDays, "终态任务与产物自动保留天数，0 关闭自动清理")
 	// Never print tokens from the configuration or environment in --help.
 	flags.Lookup("token").DefValue = ""

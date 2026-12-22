@@ -4,7 +4,6 @@ package config
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -26,32 +25,28 @@ import (
 const maxConfigFileBytes = 1 << 20
 
 type File struct {
-	UpdatePublicKey string  `toml:"update_public_key"`
-	LogLevel        string  `toml:"log_level"`
-	LogFormat       string  `toml:"log_format"`
-	ServerURL       string  `toml:"server_url"`
-	ClientID        string  `toml:"client_id"`
-	HostID          string  `toml:"host_id"`
-	Token           string  `toml:"token"`
-	Listen          string  `toml:"listen"`
-	AdvertiseURL    string  `toml:"advertise_url"`
-	NvidiaSMI       string  `toml:"nvidia_smi"`
-	Interval        string  `toml:"interval"`
-	Client          *Client `toml:"client"`
-	dir             string
+	LogLevel     string  `toml:"log_level"`
+	LogFormat    string  `toml:"log_format"`
+	ServerURL    string  `toml:"server_url"`
+	ClientID     string  `toml:"client_id"`
+	HostID       string  `toml:"host_id"`
+	Token        string  `toml:"token"`
+	Listen       string  `toml:"listen"`
+	AdvertiseURL string  `toml:"advertise_url"`
+	NvidiaSMI    string  `toml:"nvidia_smi"`
+	Interval     string  `toml:"interval"`
+	Client       *Client `toml:"client"`
+	dir          string
 }
 
 // There is deliberately no resources, pipeline_files, start_command, upstream
 // address, provider or bundle selection here. Trust is not workload policy.
 type Client struct {
-	Root            string            `toml:"root"`
-	ComfyUIDir      string            `toml:"comfyui_dir"`
-	KeyEnv          string            `toml:"key_env"`
-	ServerPublicKey string            `toml:"server_public_key"`
-	TrustedKey      ed25519.PublicKey `toml:"-"`
-	PluginPython    string            `toml:"plugin_python"`
-	ShareCache      bool              `toml:"share_cache"`
-	AcceptFrom      []string          `toml:"accept_from"`
+	Root         string   `toml:"root"`
+	ComfyUIDir   string   `toml:"comfyui_dir"`
+	PluginPython string   `toml:"plugin_python"`
+	ShareCache   bool     `toml:"share_cache"`
+	AcceptFrom   []string `toml:"accept_from"`
 }
 
 func Load(path string) (File, error) {
@@ -100,9 +95,6 @@ func (f File) Policy() (*Client, error) {
 	if f.Client != nil {
 		a = *f.Client
 	}
-	if a.KeyEnv == "" {
-		a.KeyEnv = "MAHOUJIN_SYNC_KEY"
-	}
 	resolve := func(p string) (string, error) {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(f.dir, p)
@@ -139,10 +131,10 @@ func (f File) Policy() (*Client, error) {
 
 func (a Client) Resource(b bundle.Bootstrap, client, nonce string) (resource.Resource, error) {
 	p := b.Profile
-	if !b.Verify(nil, client, nonce, nil) {
-		return resource.Resource{}, errors.New("Server 资源配置或签名无效，请核对同步密钥和目录公钥")
+	if !b.Verify(client, nonce) {
+		return resource.Resource{}, errors.New("Server 资源配置无效或与本次心跳不匹配")
 	}
-	s := &resource.Sync{Bootstrap: &b, Root: a.ComfyUIDir, KeyEnv: a.KeyEnv, TrustedCode: true, ShareCache: a.ShareCache, AcceptFrom: a.AcceptFrom}
+	s := &resource.Sync{Bootstrap: &b, Root: a.ComfyUIDir, ShareCache: a.ShareCache, AcceptFrom: a.AcceptFrom}
 	s.RuntimeSHA256, s.PluginPins = p.RuntimeSHA256, p.PluginPins
 	s.PluginPython = a.PluginPython
 	port := strconv.Itoa(p.Port)

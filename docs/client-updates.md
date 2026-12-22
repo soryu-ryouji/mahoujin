@@ -4,7 +4,7 @@
 
 1. 用仓库根目录的 `tools/build.ps1` 或 `tools/build.sh` 构建 Server、Web 和 Client。每台执行机部署同目录的 `mahoujin-client.exe` 与 `updater.exe`。Linux 和 macOS 使用无扩展名的程序。普通构建的初始版本为 `0.0.0`，可用 `mahoujin-client --version` 查看。每个运行实例独占自己的可写安装目录。
 2. 在 Client 配置中填写 `server_url` 和 Server 的 `client_token`，将 `updater` 放在 Client 主程序旁并正常启动。无需同步密钥、目录公钥或更新公钥。控制台“客户端”页会显示版本和平台。`--once` 不自动安装更新。
-3. Server 和 Client 之间使用可信网络或 HTTPS，下载和心跳都使用原来的 Client token。
+3. 下载和心跳都使用节点 token。Client 信任所配置的 Server 提供的更新清单，SHA-256 只校验下载内容与清单是否一致。请保护 Server 的发布目录，并使用可信网络或 HTTPS。
 
 ## 发布新版本
 
@@ -24,7 +24,7 @@ go run ./cmd/client-release -version 1.0.3 -platform windows-amd64 -out $out
     └── latest.json
 ```
 
-如使用暂存目录，将平台目录复制到 Server，先复制文件，再原子替换 `latest.json`。Server 和 Client 均无需手动重启。移走清单可以停止后续分发，已经进入安装阶段的机器会继续本次安装。Server 只提供当前清单指定的文件，过期的二进制可以自行归档。更新清单包含平台、版本、文件大小及 SHA-256，`signature` 留空。Client 不接受任意下载地址、远程命令、降级或超过 128 MiB 的包。
+如使用暂存目录，将平台目录复制到 Server，先复制文件，再原子替换 `latest.json`。Server 和 Client 均无需手动重启。移走清单可以停止后续分发，已经进入安装阶段的机器会继续本次安装。Server 只提供当前清单指定的文件，过期的二进制可以自行归档。更新清单只包含平台、版本、文件大小及 SHA-256。旧清单的空 `signature` 仍可读取；非空签名无法验证，不会作为普通更新安装。如使用过带签名的旧发布，请先归档旧清单并从可信源码重新发布更高版本。Client 不接受任意下载地址、远程命令、降级或超过 128 MiB 的包。
 
 ### 核对版本
 

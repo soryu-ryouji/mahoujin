@@ -14,11 +14,11 @@ import (
 	"mahoujin/contracts/bundle"
 )
 
-// A runtime is executable code, unlike model files. Only the Server-signed
+// A runtime is executable code, unlike model files. Only the Server-pinned
 // archive can be unpacked, into a fresh version directory, never over an
 // existing installation. Never execute a script or command from a manifest.
 func (m *Manager) extractRuntime(ctx context.Context, item bundle.File) error {
-	if !m.cfg.TrustedCode || !bundle.RuntimePath(item.Path) || item.SHA256 != m.cfg.RuntimeSHA256 {
+	if m.cfg.RuntimeSHA256 == "" || !bundle.RuntimePath(item.Path) || item.SHA256 != m.cfg.RuntimeSHA256 {
 		return problem("未授权的 ComfyUI 运行时")
 	}
 	// --base-directory uses the data root even on a pristine machine.

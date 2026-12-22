@@ -22,6 +22,9 @@ func TestHeartbeatContractExample(t *testing.T) {
 	if err := json.Unmarshal(data, &payload); err != nil {
 		t.Fatal(err)
 	}
+	if payload.Proof != bundle.ReportProof(payload.ClientID, payload.HostID, payload.WorkerURL, payload.Hello, payload.Sync) {
+		t.Fatal("example heartbeat proof does not match the v1 contract")
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)

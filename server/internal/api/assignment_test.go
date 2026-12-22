@@ -17,17 +17,14 @@ import (
 	"mahoujin/server/internal/store"
 )
 
-const testSyncKey = "0123456789abcdef0123456789abcdef"
-
 func testCatalog(t *testing.T, resource string, defs ...model.PipelineInput) *catalog.Catalog {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("TEST_CATALOG_KEY", testSyncKey)
 	assets := filepath.Join(dir, "assets", "comfyui")
 	if err := os.MkdirAll(assets, 0700); err != nil {
 		t.Fatal(err)
 	}
-	config := "key_env='TEST_CATALOG_KEY'\n[runtime.comfyui]\nid='" + resource + "'\n"
+	config := "[runtime.comfyui]\nid='" + resource + "'\n"
 	for _, def := range defs {
 		filename := def.Name + ".json"
 		data, err := json.Marshal(def)
@@ -56,7 +53,7 @@ func testReport(t *testing.T, h model.ClientHeartbeat) string {
 	var challenge [32]byte
 	rand.Read(challenge[:])
 	h.Hello = hex.EncodeToString(challenge[:])
-	h.Proof = bundle.ReportProof([]byte(testSyncKey), h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
+	h.Proof = bundle.ReportProof(h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
 	raw, err := json.Marshal(h)
 	if err != nil {
 		t.Fatal(err)

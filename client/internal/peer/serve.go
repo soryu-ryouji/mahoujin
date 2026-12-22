@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,9 +17,9 @@ type blob struct {
 }
 
 // A short-lived proof is valid only for the selected deployment, source,
-// destination and content digest. Neither shared key is sent to the peer.
-func (m *Manager) proof(ticket, source, target, digest string, minute int64) string {
-	return "Bearer " + m.mac("blob-v1", ticket, source, target, digest, strconv.FormatInt(minute, 10))
+// destination and content digest. Never send the client token to a peer.
+func peerAuthorization(ticket, source, target, digest string, minute int64) string {
+	return "Bearer " + bundle.PeerBlobProof(ticket, source, target, digest, minute)
 }
 
 func (m *Manager) authorized(auth, digest string, now time.Time) (blob, bool) {
@@ -31,7 +30,7 @@ func (m *Manager) authorized(auth, digest string, now time.Time) (blob, bool) {
 	}
 	for _, g := range m.grants {
 		for _, slot := range []int64{now.Unix() / 60, now.Unix()/60 - 1, now.Unix()/60 + 1} {
-			if !hmac.Equal([]byte(auth), []byte(m.proof(g.Token, m.id, g.Target, digest, slot))) {
+			if !hmac.Equal([]byte(auth), []byte(peerAuthorization(g.Token, m.id, g.Target, digest, slot))) {
 				continue
 			}
 			for _, pack := range m.active {

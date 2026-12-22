@@ -18,15 +18,12 @@ import (
 )
 
 func TestClientAuthority(t *testing.T) {
-	key := strings.Repeat("k", 32)
-	t.Setenv("TEST_CLIENT_KEY", key)
 	dir := t.TempDir()
 	assets := filepath.Join(dir, "assets", "comfyui")
 	if err := os.MkdirAll(assets, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := `key_env='TEST_CLIENT_KEY'
-[runtime.comfyui]
+	cfg := `[runtime.comfyui]
 id='server-gpu'
 port=8855
 allow_file_upload=false
@@ -75,7 +72,7 @@ kinds=['image']
 	}
 	beat := func(status int) response {
 		t.Helper()
-		h.Proof = bundle.ReportProof([]byte(key), h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
+		h.Proof = bundle.ReportProof(h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync)
 		raw, _ := json.Marshal(h)
 		res := performRequest(a, "POST", bundle.HeartbeatPath, string(raw), "worker")
 		assertStatus(t, res, status)
@@ -83,7 +80,7 @@ kinds=['image']
 		if err := json.Unmarshal(res.Body.Bytes(), &ack); err != nil {
 			t.Fatal(err)
 		}
-		if ack.Sync != nil && !ack.Sync.Verify([]byte(key), h.ClientID, h.Hello, nil) {
+		if ack.Sync != nil && !ack.Sync.Verify(h.ClientID, h.Hello) {
 			t.Fatal("invalid control proof")
 		}
 		return ack
@@ -96,13 +93,15 @@ kinds=['image']
 		assertStatus(t, performRequest(a, "POST", bundle.HeartbeatPath, body, "worker"), 400)
 	}
 	boot := beat(200).Bootstrap
-	if boot == nil || !boot.Verify([]byte(key), "A", h.Hello, nil) || boot.Profile.Port != 8855 || boot.Profile.AllowUpload || len(boot.Assigned) != 0 {
+	if boot == nil || !boot.Verify("A", h.Hello) || boot.Profile.Port != 8855 || boot.Profile.AllowUpload || len(boot.Assigned) != 0 {
 		t.Fatal(boot)
 	}
 	inv := &bundle.Inventory{ProfileID: boot.Profile.Digest(), Resource: boot.Profile.ID, Binding: strings.Repeat("b", 64), Ready: true}
 	h.Sync = inv
+	// The preceding bootstrap proof did not cover this inventory.
 	raw, _ := json.Marshal(h)
-	assertStatus(t, performRequest(a, "POST", bundle.HeartbeatPath, string(raw), "worker"), 200)
+	assertStatus(t, performRequest(a, "POST", bundle.HeartbeatPath, string(raw), "worker"), 400)
+	beat(200)
 	check := func(names ...string) {
 		t.Helper()
 		n, err := db.GetNode(t.Context(), store.NodeID("A", "server-gpu"))
@@ -238,5 +237,14 @@ kinds=['image']
 	}
 	if !beat(200).Sync.Reconfigure {
 		t.Fatal("profile change ignored")
+	}
+	// Removing the catalog must also let a running Client return to monitoring.
+	a.SetCatalog(nil)
+	if control := beat(200).Sync; control == nil || !control.Reconfigure {
+		t.Fatal("missing reconfiguration after catalog removal")
+	}
+	h.Sync = nil
+	if ack := beat(200); ack.Sync != nil || ack.Bootstrap != nil {
+		t.Fatal("monitor-only Server returned a deployment")
 	}
 }

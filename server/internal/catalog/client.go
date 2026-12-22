@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"crypto/hmac"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,23 +9,12 @@ import (
 	"mahoujin/contracts/model"
 )
 
-func (c *Catalog) SignsCode() bool { return true }
-
 func (c *Catalog) Profile() bundle.Profile { return c.cfg.Profile }
-
-func (c *Catalog) VerifyReport(client, host, worker, nonce string, inv *bundle.Inventory, proof string) bool {
-	return hmac.Equal([]byte(proof), []byte(bundle.ReportProof(c.key, client, host, worker, nonce, inv)))
-}
-
-func (c *Catalog) SignControl(ctl *bundle.Control, client, nonce string) {
-	ctl.Proof = ctl.Sign(c.key, client, nonce)
-	ctl.Signature = bundle.SignProof(c.signingKey, ctl.Proof)
-}
 
 func (c *Catalog) Bootstrap(client, nonce string, d bundle.Deployment) bundle.Bootstrap {
 	b := bundle.Bootstrap{Profile: c.Profile()}
 	if d.Target == client && d.Resource == b.Profile.ID && d.ProfileID == b.Profile.Digest() {
-		// Even a previously signed local runtime must not be launched on a
+		// Even a previously approved local runtime must not be launched on a
 		// fresh handshake if its lock is no longer in the current catalog.
 		if ids := d.AssignedIDs(); c.hasLock(ids) {
 			b.Assigned = ids
@@ -35,8 +23,7 @@ func (c *Catalog) Bootstrap(client, nonce string, d bundle.Deployment) bundle.Bo
 			b.Activating = d.Bundles
 		}
 	}
-	b.Proof = b.Sign(c.key, client, nonce)
-	b.Signature = bundle.SignProof(c.signingKey, b.Proof)
+	b.Proof = b.ExpectedProof(client, nonce)
 	return b
 }
 
@@ -71,7 +58,7 @@ func (c *Catalog) Merge(old map[string]string, add []bundle.Manifest) ([]bundle.
 
 // Only resolve a complete, exact lock. The bodies originate in the catalog,
 // never in a heartbeat. The canonical definitions are immutable after Load.
-func (c *Catalog) Publications(ids []string, _ bool) ([]model.Publication, error) {
+func (c *Catalog) Publications(ids []string) ([]model.Publication, error) {
 	packs, err := c.Select(ids)
 	if err != nil || len(packs) != len(ids) {
 		return nil, errors.New("已分配版本或其依赖尚未就绪")

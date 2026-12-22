@@ -6,43 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mahoujin/client"
 )
-
-const clientConfigTemplate = `# Mahoujin client 配置（TOML）
-# 由 mahoujin-client init-config 生成。相对路径按本文件所在目录解析。
-
-# 必填：Server HTTP(S) 根地址。
-server_url = "http://127.0.0.1:8080"
-
-# 必填：与 Server 的 client_token 一致。
-token = "替换为 server 的 client token"
-
-# 日志格式可选 console、json，级别可选 debug、info、warn、error。
-# log_format = "console"
-# log_level = "info"
-
-# 可选：默认使用主机名。
-# client_id = "gpu-pc-01"
-# host_id = "gpu-pc-01"
-# listen = "0.0.0.0:9100"
-# advertise_url = "http://192.168.1.11:9100"
-# nvidia_smi = "nvidia-smi"
-# interval = "5s"
-
-# 可选。填入构建端生成的 Ed25519 公钥即可启用自动更新，需同目录的 updater。
-# update_public_key = "..."
-
-# Server 下发资源策略和完整分配。本机不再声明资源、启动命令或管线。
-# 执行配置由 Server 通过 client_token 鉴权后下发，无需同步密钥。
-# 未设置密钥且无 [client] 时仅监控。默认在 <client.root>/assets/comfyui/ 安装。
-# [client]
-# root = '.'
-# comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'  # 可选：复用已有数据目录，直接指向 models/ 的上级
-# 安装运行时和插件前设置公钥，也可用 MAHOUJIN_SERVER_PUBLIC_KEY。
-# server_public_key = "中心目录签名公钥（Base64）"
-# share_cache = false
-# accept_from = ['gpu-a']
-`
 
 // runClientSubcommand handles commands that do not start the client.
 func runClientSubcommand(arguments []string) (bool, error) {
@@ -70,7 +36,7 @@ func runInitConfig(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeConfigFile(target, clientConfigTemplate, *force); err != nil {
+	if err := writeConfigFile(target, client.ConfigTemplate, *force); err != nil {
 		return err
 	}
 	fmt.Printf("已创建 %s\n", target)

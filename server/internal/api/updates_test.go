@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -34,11 +32,6 @@ func TestUpdateDistributionAndDrain(t *testing.T) {
 	const platform = "windows-amd64"
 	data := []byte("client")
 	m := release.Manifest{Platform: platform, Version: "1.10.0", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Sign(priv)
 	dir := filepath.Join(root, platform)
 	if err = os.Mkdir(dir, 0755); err != nil {
 		t.Fatal(err)

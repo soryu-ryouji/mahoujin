@@ -1,10 +1,9 @@
-// Package update keeps download work off the heartbeat loop. Only a signed
-// release for this machine can enter the drain and restart protocol.
+// Package update keeps downloads off the heartbeat loop. Only a verified
+// download from the configured Server can enter the drain and restart protocol.
 package update
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +30,6 @@ const trialEnv = "MAHOUJIN_UPDATE_TRIAL"
 type Client struct {
 	status                     release.Status
 	log                        *slog.Logger
-	key                        ed25519.PublicKey
 	root, stage, trial, failed string
 	manifest                   release.Manifest
 	retryAt                    time.Time
@@ -41,14 +39,10 @@ type Client struct {
 	handoff                    io.WriteCloser
 }
 
-func New(publicKey string, once bool, log *slog.Logger) (*Client, error) {
+func New(once bool, log *slog.Logger) (*Client, error) {
 	c := &Client{status: release.Status{Version: Version, Platform: platform, State: "disabled"}, log: log}
 	if once {
 		return c, nil
-	}
-	key, err := release.PublicKey(publicKey)
-	if err != nil {
-		return nil, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -57,7 +51,6 @@ func New(publicKey string, once bool, log *slog.Logger) (*Client, error) {
 	if filepath.Base(exe) != binary("mahoujin-client") {
 		return nil, errors.New("启用自动更新时请保留 mahoujin-client 程序原名")
 	}
-	c.key = key
 	c.root = filepath.Dir(exe)
 	c.status.State = "idle"
 	if trial := os.Getenv(trialEnv); trial != "" {
@@ -162,7 +155,7 @@ func (c *Client) Advance(ctx context.Context, server, token string, m *release.M
 	if *m != c.manifest {
 		c.reset()
 		c.status.Target = m.Version
-		if err := m.Verify(c.key, platform, Version); err != nil {
+		if err := m.Verify(platform, Version); err != nil {
 			c.fail(err)
 			return false, nil
 		}
@@ -288,7 +281,7 @@ func (c *Client) prepare(ctx context.Context) error {
 			input.Close()
 		}
 	}()
-	p := plan{Stage: filepath.Base(c.stage), Manifest: c.manifest, Key: c.key, Version: Version, Args: os.Args[1:]}
+	p := plan{Stage: filepath.Base(c.stage), Manifest: c.manifest, Version: Version, Args: os.Args[1:]}
 	if err = json.NewEncoder(input).Encode(p); err != nil {
 		return err
 	}

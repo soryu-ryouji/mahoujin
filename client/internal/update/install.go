@@ -2,7 +2,6 @@ package update
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 type plan struct {
 	Stage    string
 	Manifest release.Manifest
-	Key      ed25519.PublicKey
 	Version  string
 	Args     []string
 }
@@ -39,7 +37,7 @@ func RunHelper() error {
 	if !validStage(p.Stage) {
 		return errors.New("无效的更新目录")
 	}
-	if err = p.Manifest.Verify(p.Key, platform, p.Version); err != nil {
+	if err = p.Manifest.Verify(platform, p.Version); err != nil {
 		return err
 	}
 	stage := filepath.Join(root, "updates", p.Stage)

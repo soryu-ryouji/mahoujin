@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 )
 
 func TestParseClientConfig(t *testing.T) {
-	t.Setenv("MAHOUJIN_SYNC_KEY", "")
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "environment-secret")
 	config, err := parseClientConfig([]string{"--server", "http://127.0.0.1:9060", "--client-id", "client-a", "--host-id", "host-a", "--once"})
 	if err != nil {
@@ -33,7 +31,6 @@ func TestParseClientConfig(t *testing.T) {
 func TestParseClientConfigFile(t *testing.T) {
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
 	path := filepath.Join(t.TempDir(), "client.toml")
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("s", 32))
 	content := `server_url = "http://127.0.0.1:9060"
 client_id = "client-a"
 host_id = "host-a"
@@ -89,7 +86,6 @@ advertise_url = "http://127.0.0.1:9100/mahoujin"
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("s", 32))
 	tests := []struct {
 		name      string
 		arguments []string

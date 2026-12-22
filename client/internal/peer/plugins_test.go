@@ -48,7 +48,6 @@ func pluginFile(t *testing.T, s *resource.Sync, path string, entries map[string]
 }
 
 func TestPluginDeployment(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("m", 32))
 	var registered atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/object_info" {
@@ -61,7 +60,7 @@ func TestPluginDeployment(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	s := &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC", TrustedCode: true, AcceptFrom: []string{"other"}, PluginPins: bundle.PluginPins{}}
+	s := &resource.Sync{Root: t.TempDir(), AcceptFrom: []string{"other"}, PluginPins: bundle.PluginPins{}}
 	f := pluginFile(t, s, "plugins/Test/plugin.zip", map[string]string{"Test-abc/__init__.py": "# test", "Test-abc/install.py": "raise Exception()"})
 	r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: srv.URL, Sync: s, Start: &resource.Start{}}
 	m := manager(t, "target", r)
@@ -69,8 +68,7 @@ func TestPluginDeployment(t *testing.T) {
 		t.Fatal("started before bootstrap")
 	}
 	pack := bundle.Manifest{Name: "test", Version: "v1", RequiredNodes: []string{"TestLoader"}, Files: []bundle.File{f}}
-	pack.Revision = pack.ID()
-	pack.Signature = m.mac("manifest-v1", bundle.Server, pack.Revision)
+	pack = pack.WithRevision()
 	m.cfg.PluginPins[f.Path] = strings.Repeat("0", 64)
 	if m.trusted(pack) {
 		t.Fatal("wrong pin accepted")
@@ -79,7 +77,6 @@ func TestPluginDeployment(t *testing.T) {
 	other := pack
 	other.Pipelines = []bundle.File{{Path: "test", Size: 1, SHA256: f.SHA256}}
 	other.Revision = other.ID()
-	other.Signature = m.mac("manifest-v1", "other", other.Revision)
 	if m.trusted(other) {
 		t.Fatal("accepted independent peer plugin")
 	}
@@ -143,8 +140,7 @@ func TestPluginDeployment(t *testing.T) {
 }
 
 func TestModelOnlyDoesNotRequirePluginInterpreter(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("m", 32))
-	s := &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC", TrustedCode: true, PluginPins: bundle.PluginPins{"plugins/demo/plugin.zip": strings.Repeat("b", 64)}}
+	s := &resource.Sync{Root: t.TempDir(), PluginPins: bundle.PluginPins{"plugins/demo/plugin.zip": strings.Repeat("b", 64)}}
 	m := manager(t, "target", resource.Resource{ID: "gpu", Provider: "comfyui", BaseURL: "http://127.0.0.1:8188", Enabled: true, Sync: s, Start: &resource.Start{}})
 	m.ConfigureServer("http://127.0.0.1:1", func(context.Context) error { t.Error("unexpected launch"); return nil })
 	if err := m.ensureDir("models/vae"); err != nil {
@@ -159,8 +155,7 @@ func TestModelOnlyDoesNotRequirePluginInterpreter(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := bundle.Manifest{Name: "model", Version: "1", Files: []bundle.File{f}}
-	b.Revision = b.ID()
-	b.Signature = m.mac("manifest-v1", bundle.Server, b.Revision)
+	b = b.WithRevision()
 	m.Advance(t.Context(), &bundle.Control{Pull: &bundle.Pull{Resource: "gpu", ID: "plan", Token: "ticket", Manifests: []bundle.Manifest{b}}}, "host", "token")
 	m.wg.Wait()
 	if status := m.Status().Status; status.State != "draining" {
@@ -169,10 +164,9 @@ func TestModelOnlyDoesNotRequirePluginInterpreter(t *testing.T) {
 }
 
 func TestPluginSafety(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("m", 32))
 	for _, extra := range []string{"../escape.py", "prestartup_script.py", pluginMarker, pluginDeps + "/bad.py", "broken-wheel", "changed-zip"} {
 		t.Run(extra, func(t *testing.T) {
-			s := &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC", TrustedCode: true, PluginPins: bundle.PluginPins{}}
+			s := &resource.Sync{Root: t.TempDir(), PluginPins: bundle.PluginPins{}}
 			m := manager(t, "target", resource.Resource{ID: "gpu", Enabled: true, Sync: s})
 			f := pluginFile(t, s, "plugins/demo/plugin.zip", map[string]string{"__init__.py": "", extra: "bad"})
 			files := map[string]bundle.File{f.Path: f}
@@ -207,8 +201,7 @@ func TestOfflineWheel(t *testing.T) {
 	if err != nil || exec.Command(python, "-I", "-B", "-m", "pip", "--version").Run() != nil {
 		t.Skip("Python with pip not available")
 	}
-	t.Setenv("TEST_SYNC", strings.Repeat("m", 32))
-	s := &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC", TrustedCode: true, PluginPins: bundle.PluginPins{}, PluginPython: python}
+	s := &resource.Sync{Root: t.TempDir(), PluginPins: bundle.PluginPins{}, PluginPython: python}
 	f := pluginFile(t, s, "plugins/demo/plugin.zip", map[string]string{"__init__.py": "# example", "requirements.txt": "not-a-real-package"})
 	w := pluginFile(t, s, "plugins/demo/mjfixture-1.0-py3-none-any.whl", map[string]string{
 		"mjfixture/__init__.py":            "value = 123\n",

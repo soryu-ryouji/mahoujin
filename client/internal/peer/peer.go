@@ -1,9 +1,8 @@
-// Package peer installs signed ComfyUI Server assignments with optional LAN cache acceleration.
+// Package peer installs Server-assigned ComfyUI bundles with optional LAN cache acceleration.
 package peer
 
 import (
 	"context"
-	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +30,6 @@ type Manager struct {
 	base         []resource.Resource
 	index        int
 	cfg          *resource.Sync
-	key          []byte
 	serverURL    string
 	clientToken  string
 	startRuntime func(context.Context) error
@@ -59,7 +57,6 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 			return nil, errors.New("执行资源必须来自 Server 运行配置")
 		}
 		s := r.Sync
-		key := ""
 		if err := os.MkdirAll(s.Root, 0700); err != nil {
 			return nil, err
 		}
@@ -68,10 +65,10 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 			return nil, fmt.Errorf("打开 Client 的 ComfyUI 数据目录: %w", err)
 		}
 		m := &Manager{
-			id: id, base: resources, index: i, cfg: s, key: []byte(key), root: root, log: log, cache: map[string]fingerprint{},
+			id: id, base: resources, index: i, cfg: s, root: root, log: log, cache: map[string]fingerprint{},
 			inventory: bundle.Inventory{
 				Resource: r.ID, AcceptFrom: s.AcceptFrom, ShareCache: s.ShareCache,
-				ProfileID: s.Bootstrap.Profile.Digest(), TrustedCode: s.TrustedCode, ExternalPython: s.PluginPython != "",
+				ProfileID: s.Bootstrap.Profile.Digest(), TrustedCode: true, ExternalPython: s.PluginPython != "",
 			},
 			clientToken: token,
 		}
@@ -105,18 +102,16 @@ func (m *Manager) ConfigureServer(url string, start func(context.Context) error)
 	m.startRuntime = start
 }
 
-func (m *Manager) mac(fields ...string) string { return bundle.MAC(m.key, fields...) }
-
 func (m *Manager) trusted(b bundle.Manifest) bool {
-	if !m.cfg.PluginPins.Allows(b) || !m.cfg.TrustedCode && len(b.Plugins()) != 0 {
+	if !b.Valid() || !m.cfg.PluginPins.Allows(b) {
 		return false
 	}
 	for _, f := range b.Files {
-		if bundle.RuntimePath(f.Path) && (!m.cfg.TrustedCode || f.SHA256 != m.cfg.RuntimeSHA256 || f.Path != m.cfg.Bootstrap.Profile.Portable) {
+		if bundle.RuntimePath(f.Path) && (f.SHA256 != m.cfg.RuntimeSHA256 || f.Path != m.cfg.Bootstrap.Profile.Portable) {
 			return false
 		}
 	}
-	return b.Valid() && hmac.Equal([]byte(b.Signature), []byte(m.mac("manifest-v1", bundle.Server, b.Revision)))
+	return true
 }
 
 func (m *Manager) load(ctx context.Context) error {
@@ -212,7 +207,7 @@ func installedDefinitions(items []installed) []model.PipelineInput {
 	return defs
 }
 
-// A restart can change the ComfyUI environment independently of the signed
+// A restart can change the ComfyUI environment independently of the pinned
 // files. Check it asynchronously so cold start does not stop heartbeats.
 func (m *Manager) CheckRestored(ctx context.Context) {
 	if m == nil || !m.restoring {

@@ -8,6 +8,19 @@ AI / DSH / Web  →  Server（目录、分配、调度、快照）
                   Client A / Client B  →  各自的 ComfyUI
 ```
 
+## 访问凭据
+
+Mahoujin 只使用两种长期凭据。Server 的 `init-config` 自动生成两个不同的随机值：
+
+| Server `mahoujin.toml` | 使用方 | 用途 |
+|---|---|---|
+| `token` | Web、Agent、CLI | 访问管理 API、提交任务、管理分配 |
+| `client_token` | Server 和执行机 | Client 心跳、资源和更新下载、Server 调用 Worker |
+
+执行机只填写 `server_url` 和 `token`，其中 `token` 的值是 Server 的 **`client_token`**。运行时、插件和自动更新不需要额外配置密钥。所有执行机共享节点权限，请仅在可信网络部署，跨网络使用 HTTPS 或加密组网。文件摘要用于检查内容是否匹配，不能代替 Server 身份验证。
+
+升级旧配置时，移除 `runtime.toml` 顶层的 `key_env`、`key_file`、`signing_key_file`，以及 Client 配置顶层的 `update_public_key` 和 `[client]` 下的 `key_env`、`server_public_key`。这些旧字段现在会被报告为未知字段。无需重新初始化或更换已有的两个独立 token。
+
 ## 中心分配
 
 - Server 在 `mahoujin.toml` 用 `runtime_file` 指向 [runtime.toml](server/deploy/runtime.toml)。`[runtime.comfyui]` 管理 ComfyUI 策略，管线、安装入口和资源分别放在其 `pipelines`、`entries`、`assets` 下。见[中心部署](docs/server-catalog.md)和[同步协议](contracts/README.md)。
@@ -159,7 +172,7 @@ Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，�
 ./mahoujin-client init-config ./mahoujin-client.toml
 ```
 
-将 `server_url` 改为 Server 的实际地址，`token` 填 Server 的 `client_token` 即可。无需同步密钥或目录公钥。**不要把整个发布目录或管理 token 交给 Client**。见[接入说明](docs/server-catalog.md#2-client-配置)。
+将 `server_url` 改为 Server 的实际地址，`token` 填 Server 的 `client_token` 即可。**不要把整个发布目录或管理 token 交给 Client**。见[接入说明](docs/server-catalog.md#2-client-配置)。
 
 ```toml
 server_url = "http://192.168.0.10:8080"
@@ -222,7 +235,7 @@ go run ./cmd/server
 ### 3. 配置生成资源
 
 1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/assets/comfyui/README.md)。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
-2. 在 Client 设置与 Server 一致的 `MAHOUJIN_SYNC_KEY`，为安装可执行代码的机器配置 `MAHOUJIN_SERVER_PUBLIC_KEY`。启动 Client，确认其稳定的 `client_id` 和 `host_id`。
+2. 按[连接执行机](#连接执行机)填写 Server 地址和节点 token，启动 Client，确认其稳定的 `client_id` 和 `host_id`。
 3. 在“客户端”页选择在线 Client，分配管线；确认依赖、版本及安装状态后检查可用资源。
 4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看生成进度和执行结果。网格、列表和详情会在有任务运行时约每 2 秒刷新。ComfyUI 上报步数时显示当前工作流节点、步数与百分比，不代表整单完成度；旧版 Client 或不支持进度的节点只显示可确认的阶段。API 见 [任务查询](server/README.md#5-提交任务)。
 
@@ -235,7 +248,13 @@ go run ./cmd/server
 ## 验证
 
 ```powershell
-cd server
+cd contracts
+go test ./...
+
+cd ../logging
+go test ./...
+
+cd ../server
 go test ./...
 
 cd ../client

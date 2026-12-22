@@ -36,7 +36,7 @@ type pluginPlan struct {
 
 func (p pluginPlan) dest() string { return filepath.Join("custom_nodes", p.name) }
 
-// The whole plugin (including all wheels) is pinned in the signed profile.
+// The Server profile pins the whole plugin, including all wheels.
 // Detect conflicts before downloading potentially large models.
 func (m *Manager) planPlugins(files map[string]bundle.File) ([]pluginPlan, error) {
 	var plans []pluginPlan
@@ -58,8 +58,8 @@ func (m *Manager) planPlugins(files map[string]bundle.File) ([]pluginPlan, error
 				p.wheels = append(p.wheels, file)
 			}
 		}
-		if !m.cfg.TrustedCode || m.cfg.PluginPins[f.Path] != f.SHA256 {
-			return nil, problem("插件未获签名授权：" + name)
+		if m.cfg.PluginPins[f.Path] == "" || m.cfg.PluginPins[f.Path] != f.SHA256 {
+			return nil, problem("插件与 Server 配置的摘要不一致：" + name)
 		}
 		if _, err := m.hasPlugin(name); err != nil {
 			return nil, err

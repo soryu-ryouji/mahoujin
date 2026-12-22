@@ -21,8 +21,17 @@ func TestInitConfigCreatesLoadableFile(t *testing.T) {
 	if file.ServerURL != "http://127.0.0.1:8080" || !strings.Contains(file.Token, "替换") {
 		t.Fatalf("generated config = %#v", file)
 	}
-	if file.Client != nil || strings.Contains(clientConfigTemplate, "[[resources]]") {
-		t.Fatal("template must not publish local resources")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Client != nil {
+		t.Fatal("default template must not require a local policy")
+	}
+	for _, obsolete := range []string{"[[resources]]", "public_key", "key_env", "MAHOUJIN_SYNC_KEY"} {
+		if strings.Contains(string(data), obsolete) {
+			t.Fatalf("obsolete setting %q in template", obsolete)
+		}
 	}
 
 	if err := runInitConfig([]string{path}); err == nil {

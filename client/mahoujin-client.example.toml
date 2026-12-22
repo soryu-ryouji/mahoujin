@@ -1,6 +1,8 @@
-# Mahoujin Client。所有执行资源和管线由 Server 下发。
+# Mahoujin Client。只需填写 Server 地址和节点 token，不要填管理 token。
 server_url = "http://127.0.0.1:8080"
-token = "替换为 server 的 client token"
+token = "替换为 Server 的 client_token"
+
+# 以下均可省略。相对路径按本文件所在目录解析。
 # client_id = "gpu-pc-01"   # 默认主机名，需稳定且唯一
 # host_id = "gpu-pc-01"
 # listen = "0.0.0.0:9100"
@@ -10,8 +12,8 @@ token = "替换为 server 的 client token"
 # log_level = "info"
 # log_format = "console"
 
-# 执行配置和更新由 Server 下发，无需同步密钥或更新公钥。
-# 未配置密钥且未声明 [client] 时仅监控。默认在 <client.root>/assets/comfyui/ 安装。
+# Server 下发执行资源和管线；自动更新需要同目录的 updater。
+# 不配置 [client] 也能接收分配，默认安装到 <client.root>/assets/comfyui/。
 # [client]
 # root = '.'
 # comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'  # 可选：复用已有数据目录，直接指向 models/ 的上级

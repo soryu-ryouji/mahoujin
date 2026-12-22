@@ -70,12 +70,12 @@ func TestUpdateTrialSurvivesBootstrap(t *testing.T) {
 		}
 		if h.Sync == nil {
 			b := bundle.Bootstrap{Profile: bundle.DefaultProfile()}
-			b.Proof = b.Sign(nil, h.ClientID, h.Hello)
+			b.Proof = b.ExpectedProof(h.ClientID, h.Hello)
 			json.NewEncoder(w).Encode(transport.HeartbeatResult{Bootstrap: &b})
 			return
 		}
 		control := bundle.Control{}
-		control.Proof = control.Sign(nil, h.ClientID, h.Hello)
+		control.Proof = control.ExpectedProof(h.ClientID, h.Hello)
 		json.NewEncoder(w).Encode(transport.HeartbeatResult{Sync: &control, RestartReady: true})
 	}))
 	defer server.Close()

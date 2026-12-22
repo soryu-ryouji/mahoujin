@@ -18,16 +18,25 @@ import (
 )
 
 const Prefix = "/worker/v1/blobs/"
-const Server = "@server" // Domain for the catalog manifest MAC.
 const ServerPrefix = "/api/v1/client/blobs/"
 
-func MAC(_ []byte, fields ...string) string {
+// fieldDigest preserves the v1 framing. It is a checksum, not authentication;
+// the HTTP endpoints require a client token or a short-lived deployment grant.
+func fieldDigest(fields ...string) string {
 	h := sha256.New()
 	for _, v := range fields {
 		h.Write([]byte(v))
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func ServerBlobProof(ticket, deployment, target, digest string) string {
+	return fieldDigest("server-blob-v1", ticket, deployment, target, digest)
+}
+
+func PeerBlobProof(ticket, source, target, digest string, minute int64) string {
+	return fieldDigest("blob-v1", ticket, source, target, digest, strconv.FormatInt(minute, 10))
 }
 
 // Only an authorized catalog archive may be extracted.
@@ -66,16 +75,26 @@ type Manifest struct {
 	Version       string   `json:"version"`
 	Pipelines     []File   `json:"pipelines"`
 	Files         []File   `json:"files"`
-	Signature     string   `json:"signature"`
+	Checksum      string   `json:"signature"` // v1 name and position are part of the persisted ID format.
 	RequiredNodes []string `json:"requiredNodes,omitempty"`
 	// The Server resolves catalog names to immutable direct dependency IDs.
 	DependsOn []string `json:"dependsOn,omitempty"`
 }
 
 func (m Manifest) ID() string {
-	m.Signature, m.Revision = "", ""
+	m.Checksum, m.Revision = "", ""
 	b, _ := json.Marshal(m)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (m Manifest) WithRevision() Manifest {
+	m.Revision = m.ID()
+	m.Checksum = manifestChecksum(m.Revision)
+	return m
+}
+
+func manifestChecksum(revision string) string {
+	return fieldDigest("manifest-v1", "@server", revision)
 }
 
 func ValidPath(p string) bool {
@@ -123,7 +142,7 @@ func qwenTTSPath(rel string) bool {
 }
 
 func (m Manifest) Valid() bool {
-	if m.Revision != m.ID() || !Name.MatchString(m.Name) || !Name.MatchString(m.Version) || !Digest.MatchString(m.Signature) || len(m.Pipelines)+len(m.Files)+len(m.DependsOn) == 0 || len(m.Pipelines) > 64 || len(m.Files) > 256 || len(m.DependsOn) > 31 {
+	if m.Revision != m.ID() || !Name.MatchString(m.Name) || !Name.MatchString(m.Version) || m.Checksum != manifestChecksum(m.Revision) || len(m.Pipelines)+len(m.Files)+len(m.DependsOn) == 0 || len(m.Pipelines) > 64 || len(m.Files) > 256 || len(m.DependsOn) > 31 {
 		return false
 	}
 	for i, id := range m.DependsOn {
@@ -190,7 +209,7 @@ type Inventory struct {
 	Resource   string   `json:"resource"`
 	AcceptFrom []string `json:"acceptFrom,omitempty"`
 
-	TrustedCode    bool     `json:"trustedCode,omitempty"`
+	TrustedCode    bool     `json:"trustedCode,omitempty"` // v1 compatibility, not an authorization decision.
 	ExternalPython bool     `json:"externalPython,omitempty"`
 	ShareCache     bool     `json:"shareCache,omitempty"`
 	Installed      []string `json:"installed,omitempty"`
@@ -266,7 +285,6 @@ type Pull struct {
 }
 
 type Control struct {
-	Signature   string  `json:"signature,omitempty"`
 	Reconfigure bool    `json:"reconfigure,omitempty"`
 	Proof       string  `json:"proof,omitempty"`
 	Grants      []Grant `json:"grants,omitempty"`

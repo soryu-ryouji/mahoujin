@@ -1,11 +1,10 @@
 // Package catalog materializes the operator's local TOML into immutable,
-// signed manifests. Remote URLs and credentials are never sent to Clients.
+// content-addressed manifests. Remote URLs and credentials never reach Clients.
 package catalog
 
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
@@ -58,7 +57,7 @@ type assetPack struct {
 }
 
 // pack is the internal, compiled form shared by all three authoring groups.
-// Pipelines and files are still content of one signed bundle manifest.
+// Pipelines and files are still content of one bundle manifest.
 type pack struct {
 	Name          string
 	Version       string
@@ -69,10 +68,7 @@ type pack struct {
 }
 
 type runtimeFile struct {
-	SigningKeyFile string `toml:"signing_key_file"`
-	KeyEnv         string `toml:"key_env"`
-	KeyFile        string `toml:"key_file"`
-	Runtime        struct {
+	Runtime struct {
 		ComfyUI comfyUIConfig `toml:"comfyui"`
 	} `toml:"runtime"`
 }
@@ -113,7 +109,6 @@ func (c *comfyUIConfig) flatten() error {
 }
 
 type State struct {
-	SignsCode            bool              `json:"signsCode"`
 	Profile              *bundle.Profile   `json:"profile,omitempty"`
 	Offers               []bundle.Manifest `json:"offers"`
 	Pending              []string          `json:"pending,omitempty"`
@@ -127,10 +122,8 @@ type pipeline struct {
 }
 
 type Catalog struct {
-	signingKey ed25519.PrivateKey
 	dir        string
 	paths      map[string][]string // SHA-256 -> declared paths, fixed at load time
-	key        []byte
 	cfg        comfyUIConfig
 	pipelines  map[string]pipeline
 	templates  []bundle.Manifest
@@ -140,22 +133,6 @@ type Catalog struct {
 	mismatched map[string]os.FileInfo // failed SHA-256 checks, never served
 	ready      map[string]bundle.Manifest
 	pending    map[string]string
-}
-
-func readKeyFile(file, path string, limit int64) ([]byte, error) {
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(filepath.Dir(file), path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("密钥文件超过 %d 字节", limit)
-	}
-	return b, err
 }
 
 func Load(file string, credentials ...string) (*Catalog, error) {
@@ -261,7 +238,7 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 			}
 			m.Files = append(m.Files, bundle.File{Path: s.Path, SHA256: s.SHA256, Size: 1})
 		}
-		c.sign(&m)
+		m = m.WithRevision()
 		if !m.Valid() {
 			return nil, fmt.Errorf("资源包 %q 名称、版本、安装路径、SHA-256 或插件声明无效（插件须指定 required_nodes）", b.Name)
 		}
@@ -294,11 +271,6 @@ func readPipeline(p string) ([]byte, error) {
 		return nil, errors.New("超过 8 MiB")
 	}
 	return data, err
-}
-
-func (c *Catalog) sign(m *bundle.Manifest) {
-	m.Revision = m.ID()
-	m.Signature = bundle.MAC(c.key, "manifest-v1", bundle.Server, m.Revision)
 }
 
 func (c *Catalog) report(name, msg string) {
@@ -348,7 +320,7 @@ func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
 			if err != nil {
 				continue
 			}
-			c.sign(&m)
+			m = m.WithRevision()
 			c.mu.Lock()
 			c.ready[b.Name] = m
 			delete(c.pending, b.Name)
@@ -373,7 +345,6 @@ func (c *Catalog) Snapshot() State {
 	}
 	profile := c.Profile()
 	out.Profile = &profile
-	out.SignsCode = c.SignsCode()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	for _, b := range c.cfg.bundles {
@@ -396,7 +367,7 @@ func (c *Catalog) Snapshot() State {
 // A Client token alone is insufficient: require a live deployment grant
 // for this exact target and digest. Serve only content from the ready set.
 func (c *Catalog) Serve(w http.ResponseWriter, r *http.Request, d bundle.Deployment, ticket, digest string) {
-	proof := bundle.MAC(c.key, "server-blob-v1", ticket, d.ID, d.Target, digest)
+	proof := bundle.ServerBlobProof(ticket, d.ID, d.Target, digest)
 	if ticket == "" || !hmac.Equal([]byte(proof), []byte(r.Header.Get("X-Mahoujin-Proof"))) {
 		http.NotFound(w, r)
 		return

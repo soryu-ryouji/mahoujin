@@ -75,7 +75,6 @@ version = '1.0.0'
 url = 'https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/3b4fe6ab1442ee7c2325de799d52608b74d287cd/t5-base.safetensors'
 path = 'models/text_encoders/t5-base.safetensors'
 sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
-# token_env = 'HF_TOKEN'
 ```
 
 目录按角色分三组，三组的 `name` 共用同一名称空间，`depends_on` 可按 `name` 引用任意一组：
@@ -93,7 +92,7 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 - `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。Python wheel 只接受 PyPI 的 `https://files.pythonhosted.org/packages/.../<原文件名>.whl` 直链，不接受 `token_env`、查询参数或重定向。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
 - `sha256` 必填，64 位小写十六进制。GitHub Release API 可查看 `assets[].digest`；HF LFS 文件可查 `https://huggingface.co/api/models/<组织>/<仓库>?blobs=true` 中的 `siblings[].lfs.sha256`。普通 Git `blobId` 不是文件 SHA-256。也可用 `Get-FileHash -Algorithm SHA256` 核对可信本地副本。
 - `path` 使用 `/`，同时相对于 Server 的 `assets/comfyui/` 和目标 Client 的 ComfyUI 数据目录（默认 `<client.root>/assets/comfyui/`）。同一路径不能声明不同摘要，也不能靠大小写区分两个文件。支持[允许的模型和输入目录](lan-deployment.md#2-可共享内容)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
-- 上游鉴权只在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
+- 内置目录没有额外凭据要求。仅当自选的第三方下载源要求鉴权时，才在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。禁止将 Mahoujin 的两个 token 用于上游。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
 
 ### 资源包依赖
 
@@ -189,6 +188,6 @@ comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'
 - 在目标卡片的「部署管理」勾选已就绪的资源包并确认部署。关闭窗口不会取消已提交的部署；可重新打开查看进度或失败原因。Server 在 `assets/comfyui/` 下按 `path` 缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
 - 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[client]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。节点间只允许[同版本缓存加速](lan-deployment.md)。
 - 目标验证 SHA-256、节点和常用加载器；启用前暂停接单并等待旧任务结束。缺失节点时保留旧管线和校验过的文件，补好插件后重试。纯文件包完成不代表已验证推理能力。取消、手动回退与挂载限制见[部署和回退](lan-deployment.md#3-部署验证与回退)。
-- `GET /api/v1/catalog` 返回 `offers`、`pending`、`signsCode` 和可选的 `pipelineDescriptions`。管线说明以就绪管线的 SHA-256 为键，省略工作流定义。
+- `GET /api/v1/catalog` 返回 `offers` 和可选的 `profile`、`pending`、`pipelineDescriptions`、`pipelineAliases`。管线说明以就绪管线的 SHA-256 为键，省略工作流定义。
 - `POST /api/v1/deployments` 接收 `{"target":"gpu-a","bundles":["<所选包的 id>"]}`。Server 默认和上次确认的 `assigned` 合并，再展开依赖。指定 `replace: true` 时仅保留本次选择及其依赖。只有显式传入 `{"target":"gpu-a","replace":true,"bundles":[]}` 才会清空。清空会等在途任务结束，保留文件和已运行的服务。
 - `GET /api/v1/clients` 查看进度。激活前可用 `POST /api/v1/deployments/{id}/cancel` 取消。失败或取消不会成为新分配。丢失本地激活记录时，Server 尝试重新下发上次确认的版本，失败后等待管理员处理。

@@ -46,7 +46,7 @@ func TestInitConfigCreatesLoadableFile(t *testing.T) {
 }
 
 func TestInitComfyUIDeployment(t *testing.T) {
-	for _, key := range []string{"MAHOUJIN_ADDR", "MAHOUJIN_API_TOKEN", "MAHOUJIN_CLIENT_TOKEN", "MAHOUJIN_SYNC_KEY", "MAHOUJIN_DATA_DIR", "MAHOUJIN_DATABASE"} {
+	for _, key := range []string{"MAHOUJIN_ADDR", "MAHOUJIN_API_TOKEN", "MAHOUJIN_CLIENT_TOKEN", "MAHOUJIN_DATA_DIR", "MAHOUJIN_DATABASE"} {
 		t.Setenv(key, "")
 	}
 	dir := t.TempDir()
@@ -70,6 +70,21 @@ func TestInitComfyUIDeployment(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "secrets")); !os.IsNotExist(err) {
 		t.Fatal("init must not create synchronization secrets")
+	}
+}
+
+func TestCheckConfigRejectsSharedTokenAfterOverrides(t *testing.T) {
+	dir := t.TempDir()
+	if err := runInitConfig([]string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MAHOUJIN_API_TOKEN", "same-secret")
+	opts, err := parseCommandOptions([]string{"--config", filepath.Join(dir, defaultConfigName), "--check-config", "--client-token", " same-secret "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(slog.Default(), opts); err == nil || !strings.Contains(err.Error(), "client_token") || strings.Contains(err.Error(), "same-secret") {
+		t.Fatalf("expected rejection without exposing the token, got %v", err)
 	}
 }
 

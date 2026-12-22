@@ -5,7 +5,7 @@ import { clientsApi } from '../api'
 import type { ClientInfo, Deployment } from '../types'
 
 describe('Server assignments', () => {
-  it('deploys from Server without any peers and disables untrusted code', async () => {
+  it('deploys models and runtimes without peers or extra credentials', async () => {
     const client = { clientId: 'dest', online: true, sync: { resource: 'gpu' } } as ClientInfo
     const catalog = { offers: ['models/vae/test.gguf', 'runtimes/test.7z'].map((path, i) => ({
       id: `file-${i}`, name: path, version: '1', pipelines: [], files: [{ path, sha256: 'test', size: 123 }],
@@ -13,28 +13,30 @@ describe('Server assignments', () => {
     const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
     const el = document.createElement('div')
     const app = createApp(ClientBundles, { client, catalog })
+    document.body.append(el)
     app.mount(el)
     try {
       const [model, runtime] = el.querySelectorAll('input')
-      expect(runtime.disabled).toBe(true)
-      model.checked = true
-      model.dispatchEvent(new Event('change'))
+      expect(runtime.disabled).toBe(false)
+      model.click()
+      runtime.click()
       await nextTick()
       el.querySelector('button')!.click()
-      expect(deploy).toHaveBeenCalledWith('dest', ['file-0'], false)
+      expect(deploy).toHaveBeenCalledWith('dest', ['file-0', 'file-1'], false)
     } finally {
       app.unmount()
+      el.remove()
       deploy.mockRestore()
     }
   })
 
-  it('previews a shared transitive dependency once, submits only roots and propagates authorization', async () => {
+  it('previews a shared transitive dependency once and blocks missing dependencies', async () => {
     const client = { clientId: 'A', online: true, sync: { resource: 'gpu', installed: ['base'] } } as ClientInfo
     const pack = (id: string, dependsOn: string[], path?: string) => ({
       id, name: id, version: '1', pipelines: [], dependsOn, files: path ? [{ path, size: 42, sha256: 'hash' }] : null,
     })
     const catalog = { offers: [pack('base', [], 'models/vae/demo.gguf'), pack('plugin', ['base']),
-      pack('B', ['plugin', 'base']), pack('runtime', [], 'runtimes/gpu.7z'), pack('blocked', ['runtime'])] }
+      pack('B', ['plugin', 'base']), pack('runtime', ['missing'], 'runtimes/gpu.7z'), pack('blocked', ['runtime'])] }
     const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
     const el = document.createElement('div')
     const app = createApp(ClientBundles, { client, catalog })
@@ -43,7 +45,7 @@ describe('Server assignments', () => {
     try {
       const [base, plugin, root, , blocked] = el.querySelectorAll('input')
       expect(blocked.disabled).toBe(true)
-      expect(blocked.closest('label')!.textContent).toContain('server_public_key')
+      expect(blocked.closest('label')!.textContent).toContain('等待依赖缓存就绪')
       root.click()
       await nextTick()
       expect(base.checked && plugin.checked && base.disabled && plugin.disabled).toBe(true)
@@ -84,12 +86,13 @@ describe('Server assignments', () => {
     const box = (id: string) => el.querySelector<HTMLInputElement>(`input[value="${id}"]`)!
     try {
       const starter = box('starter')
-      expect(starter.disabled).toBe(true)
+      expect(starter.disabled).toBe(false)
       expect(starter.closest('label')!.textContent).toContain('游戏模型')
       expect(starter.closest('label')!.textContent).toContain('管线已装')
       expect(box('detail').closest('label')!.textContent).not.toContain('管线已装')
       expect(starter.closest('details')!.querySelector('summary')!.textContent).toContain('含运行时')
-      expect(box('game').closest('details')!.open).toBe(true)
+      expect(starter.closest('details')!.open).toBe(true)
+      expect(box('game').closest('details')!.open).toBe(false)
       expect(box('combo').closest('details')!.querySelector('summary')!.textContent).toContain('多管线')
       expect(box('models').closest('details')!.open).toBe(false)
       box('game').click()
@@ -113,9 +116,9 @@ describe('Server assignments', () => {
     }
   })
 
-  it('uses the Server code trust setting and requires Python for wheels', async () => {
-    const client = { clientId: 'dest', online: true, sync: { resource: 'gpu', trustedCode: true } } as ClientInfo
-    const catalog = { signsCode: true, offers: [
+  it('allows plugins without extra credentials but still requires Python for wheels', async () => {
+    const client = { clientId: 'dest', online: true, sync: { resource: 'gpu' } } as ClientInfo
+    const catalog = { offers: [
       { id: 'gguf', name: 'gguf', files: [{ path: 'plugins/GGUF/plugin.zip', size: 20 },
         { path: 'plugins/GGUF/demo-1-py3-none-any.whl', size: 10 }], pipelines: [] },
       { id: 'runtime', name: 'portable', files: [{ path: 'runtimes/env.7z', size: 15 }], pipelines: [] },

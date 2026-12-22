@@ -17,7 +17,7 @@ import (
 	"mahoujin/server/internal/store"
 )
 
-func TestSignedBootstrapRetiresResourceButMonitorProbeCannot(t *testing.T) {
+func TestBootstrapRetiresResourceButMonitorProbeCannot(t *testing.T) {
 	storage, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)

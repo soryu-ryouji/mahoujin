@@ -25,12 +25,6 @@ func startResources(ctx context.Context, logger *slog.Logger, options clientConf
 	if options.Once {
 		return nil
 	}
-	var keyEnv string
-	for _, r := range options.Resources {
-		if r.Sync != nil {
-			keyEnv = r.Sync.KeyEnv
-		}
-	}
 	pending := pendingStarts{}
 	for _, r := range options.Resources {
 		if !r.Enabled || r.Start == nil {
@@ -50,7 +44,7 @@ func startResources(ctx context.Context, logger *slog.Logger, options clientConf
 		pending[r.ID] = done
 		go func() {
 			defer close(done)
-			startResource(ctx, logger.With("resource_id", r.ID), r, w, keyEnv)
+			startResource(ctx, logger.With("resource_id", r.ID), r, w)
 		}()
 	}
 	return pending
@@ -75,7 +69,7 @@ func (p pendingStarts) snapshot(resources []model.ClientResource) []model.Client
 	return out
 }
 
-func startResource(ctx context.Context, log *slog.Logger, r resource.Resource, w *worker.Worker, keyEnv string) {
+func startResource(ctx context.Context, log *slog.Logger, r resource.Resource, w *worker.Worker) {
 	grace := 2 * time.Minute
 	if r.Sync != nil && len(r.Sync.PluginPins) > 0 {
 		// A fresh portable install can take nearly two minutes just to
@@ -96,7 +90,7 @@ func startResource(ctx context.Context, log *slog.Logger, r resource.Resource, w
 	// listening. Only a refused connection is grounds to start a new one.
 	const wsaConnRefused = syscall.Errno(10061)
 	if errors.Is(err, syscall.ECONNREFUSED) || (runtime.GOOS == "windows" && errors.Is(err, wsaConnRefused)) {
-		if err := launch(ctx, log, r.Start, keyEnv); err != nil {
+		if err := launch(ctx, log, r.Start); err != nil {
 			log.Warn("便携版启动失败，请检查运行时目录及 Python 入口", "error", err)
 			return
 		}
@@ -119,14 +113,14 @@ func startResource(ctx context.Context, log *slog.Logger, r resource.Resource, w
 	}
 }
 
-func launch(ctx context.Context, log *slog.Logger, start *resource.Start, keyEnv string) error {
+func launch(ctx context.Context, log *slog.Logger, start *resource.Start) error {
 	// The service can outlive a Client update. Reap it on exit, but never
 	// kill it on Client shutdown or forward its output into Client logs.
 	cmd := exec.Command(start.Command[0], start.Command[1:]...)
 	cmd.Dir = start.Dir
 	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.HasPrefix(strings.ToUpper(key), "MAHOUJIN_") || (keyEnv != "" && strings.EqualFold(key, keyEnv))
+		return strings.HasPrefix(strings.ToUpper(key), "MAHOUJIN_")
 	})
 	if err := cmd.Start(); err != nil {
 		return err

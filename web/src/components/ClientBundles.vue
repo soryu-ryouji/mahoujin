@@ -9,13 +9,6 @@ const props = defineProps<{ client: ClientInfo; catalog: ServerCatalog }>()
 const emit = defineEmits<{ refresh: [] }>()
 const mode = ref<'add' | 'replace'>('add')
 const confirmed = ref(false)
-function blockedBy(m: ResourceBundle) {
-  const code = m.files?.some(f => f.path.startsWith('runtimes/') || f.path.startsWith('plugins/'))
-  if (!code || props.client.sync?.trustedCode) return ''
-  return props.catalog.signsCode === false
-    ? '请在 Server 资源目录设置 signing_key_file'
-    : '请在执行机配置中心签名公钥 server_public_key'
-}
 function pipelineLabel(p: ResourceBundle['pipelines'][number]) {
   return props.catalog.pipelineAliases?.[p.sha256] || p.path
 }
@@ -47,8 +40,6 @@ const choices = computed(() => {
       const pack = byId.get(id)
       if (!pack) { reason = '等待依赖缓存就绪'; return }
       packs.set(id, pack)
-      const key = blockedBy(pack)
-      if (key && !reason) reason = `${pack.name}：${key}`
       pack.dependsOn?.forEach(include)
     }
     include(m.id)
@@ -104,8 +95,7 @@ const preview = computed(() => {
   const paths = [...files.keys()]
   const needsPython = paths.some(path => path.endsWith('.whl'))
     && !paths.some(path => path.startsWith('runtimes/')) && !props.client.sync?.externalPython
-  const issue = packs.map(blockedBy).find(Boolean)
-    || (needsPython ? '安装 wheel 需要同时分配便携运行时或配置本机 plugin_python。' : '')
+  const issue = needsPython ? '安装 wheel 需要同时分配便携运行时或配置本机 plugin_python。' : ''
   return { total, reusable, dependencies, kept, removed, missing, issue }
 })
 watch([() => props.client.clientId, () => plan.value?.id], () => {

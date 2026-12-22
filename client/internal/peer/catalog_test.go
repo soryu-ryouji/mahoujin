@@ -45,17 +45,15 @@ func pinnedZip(t *testing.T, name string) ([]byte, bundle.File) {
 	return data.Bytes(), bundle.File{Path: "runtimes/test.zip", SHA256: fmt.Sprintf("%x", sha256.Sum256(data.Bytes())), Size: int64(data.Len())}
 }
 func TestFirstInstallAndCacheFallback(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("k", 32))
 	data, file := pinnedZip(t, "ComfyUI_windows_portable/ComfyUI/main.py")
 	makeClient := func(id string) *Manager {
-		return manager(t, id, resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Start: &resource.Start{}, Sync: &resource.Sync{Root: filepath.Join(t.TempDir(), "empty"), KeyEnv: "TEST_SYNC", TrustedCode: true, ShareCache: true, AcceptFrom: []string{"first"}, RuntimeSHA256: file.SHA256, Bootstrap: &bundle.Bootstrap{Profile: bundle.Profile{ID: "gpu", Portable: file.Path}}}})
+		return manager(t, id, resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Start: &resource.Start{}, Sync: &resource.Sync{Root: filepath.Join(t.TempDir(), "empty"), ShareCache: true, AcceptFrom: []string{"first"}, RuntimeSHA256: file.SHA256, Bootstrap: &bundle.Bootstrap{Profile: bundle.Profile{ID: "gpu", Portable: file.Path}}}})
 	}
 	first := makeClient("first")
 	pack := bundle.Manifest{Name: "runtime", Version: "v1", Files: []bundle.File{file}}
-	pack.Revision = pack.ID()
-	pack.Signature = first.mac("manifest-v1", bundle.Server, pack.Revision)
+	pack = pack.WithRevision()
 	peerPack := pack
-	peerPack.Signature = first.mac("manifest-v1", "first", peerPack.Revision)
+	peerPack.Checksum = strings.Repeat("0", 64)
 	if first.trusted(peerPack) {
 		t.Fatal("accepted executable from peer catalog")
 	}
@@ -125,11 +123,10 @@ func TestFirstInstallAndCacheFallback(t *testing.T) {
 	}
 }
 func TestRejectUnpinnedOrUnsafeRuntime(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("k", 32))
 	for _, name := range []string{"../outside", "C:/bad", "/absolute", "safe/bin"} {
 		data, f := pinnedZip(t, name)
 		root := t.TempDir()
-		m := manager(t, "new", resource.Resource{ID: "gpu", Enabled: true, Sync: &resource.Sync{Root: root, KeyEnv: "TEST_SYNC", TrustedCode: true, RuntimeSHA256: f.SHA256}})
+		m := manager(t, "new", resource.Resource{ID: "gpu", Enabled: true, Sync: &resource.Sync{Root: root, RuntimeSHA256: f.SHA256, Bootstrap: &bundle.Bootstrap{Profile: bundle.Profile{ID: "gpu", Portable: f.Path}}}})
 		if err := m.ensureDir("runtimes"); err != nil {
 			t.Fatal(err)
 		}

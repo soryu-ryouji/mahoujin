@@ -23,8 +23,7 @@ func TestPluginLocks(t *testing.T) {
 			t.Fatal(bad)
 		}
 	}
-	m := Manifest{Name: "demo", Version: "v1", Signature: a, Files: []File{{zip, 1, a}, {wheel, 2, b}}, RequiredNodes: []string{"Test"}}
-	m.Revision = m.ID()
+	m := Manifest{Name: "demo", Version: "v1", Files: []File{{zip, 1, a}, {wheel, 2, b}}, RequiredNodes: []string{"Test"}}.WithRevision()
 	if !m.Valid() || !pins.Allows(m) || (PluginPins{zip: a}).Allows(m) || (PluginPins{zip: a, wheel: a}).Allows(m) {
 		t.Fatal("lock mismatch")
 	}
@@ -32,17 +31,17 @@ func TestPluginLocks(t *testing.T) {
 		t.Fatal("duplicate inventory entry")
 	}
 	m.Files = m.Files[:1]
-	m.Revision = m.ID()
+	m = m.WithRevision()
 	if !m.Valid() || pins.Allows(m) {
 		t.Fatal("omitted pinned wheel")
 	}
 	m.RequiredNodes = []string{"Other"}
 	if m.Valid() {
-		t.Fatal("unsigned node names")
+		t.Fatal("node names changed without updating the revision")
 	}
 	for _, nodes := range [][]string{nil, {" "}, {"Demo", "Demo"}, {"bad\nnode"}} {
 		m.RequiredNodes = nodes
-		m.Revision = m.ID()
+		m = m.WithRevision()
 		if m.Valid() {
 			t.Fatal("invalid plugin nodes", nodes)
 		}

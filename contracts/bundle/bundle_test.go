@@ -5,10 +5,13 @@ import (
 	"testing"
 )
 
-func TestSignedBundleDependencies(t *testing.T) {
+func TestBundleDependencies(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	m := Manifest{Name: "group", Version: "1", Signature: digest, DependsOn: []string{digest}}
-	m.Revision = m.ID()
+	m := Manifest{Name: "group", Version: "1", DependsOn: []string{digest}}.WithRevision()
+	// Existing SQLite assignments and active.json caches reference these v1 values.
+	if m.Revision != "11bf735331a602806f7f8198db505e2cc6f5856271c8d416e34acd21c1f3cc21" || m.Checksum != "b3dbcf20c84188698dcb42410c8a0a16926481f3739ec4eba63edfe5c6aebe8e" {
+		t.Fatal("v1 manifest format changed")
+	}
 	if !m.Valid() {
 		t.Fatal("dependency-only group rejected")
 	}
@@ -18,14 +21,14 @@ func TestSignedBundleDependencies(t *testing.T) {
 	}
 	for _, deps := range [][]string{nil, {"name"}, {digest, digest}} {
 		m.DependsOn = deps
-		m.Revision = m.ID()
+		m = m.WithRevision()
 		if m.Valid() {
 			t.Fatal("invalid dependency list", deps)
 		}
 	}
 	m.DependsOn = []string{digest}
 	m.Pipelines = []File{{Path: "image", Size: 1, SHA256: digest}}
-	m.Revision = m.ID()
+	m = m.WithRevision()
 	if !m.Valid() {
 		t.Fatal("pipeline bundle with dependencies rejected")
 	}

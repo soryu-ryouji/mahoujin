@@ -1,15 +1,12 @@
-// Package release defines the Client update wire format. The signing key
-// belongs to the build machine. The Server only distributes immutable bytes.
+// Package release defines the manifest distributed by the configured Server
+// and verifies the platform, version, size and digest of Client updates.
 package release
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -62,50 +59,22 @@ func (s Status) Valid() bool {
 func (s Status) Paused() bool { return s.State == "draining" || s.State == "verifying" }
 
 type Manifest struct {
-	Version   string `json:"version"`
-	Platform  string `json:"platform"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"`
-	Signature string `json:"signature"`
+	Version  string `json:"version"`
+	Platform string `json:"platform"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+	// Old manifests included an empty field. Never silently accept a signed
+	// release when there is no configured authority to verify it.
+	LegacySignature string `json:"signature,omitempty"`
 }
 
 func (m Manifest) Valid() bool {
-	if m.Signature == "" {
-		return ValidVersion(m.Version) && ValidPlatform(m.Platform) && m.Size > 0 && m.Size <= MaxSize && hashRE.MatchString(m.SHA256)
-	}
-	sig, err := base64.StdEncoding.DecodeString(m.Signature)
-	return ValidVersion(m.Version) && ValidPlatform(m.Platform) && m.Size > 0 && m.Size <= MaxSize && hashRE.MatchString(m.SHA256) && err == nil && len(sig) == ed25519.SignatureSize
+	return m.LegacySignature == "" && ValidVersion(m.Version) && ValidPlatform(m.Platform) && m.Size > 0 && m.Size <= MaxSize && hashRE.MatchString(m.SHA256)
 }
 
-func (m Manifest) signingBytes() []byte {
-	return []byte(fmt.Sprintf("mahoujin-client-v1\n%s\n%s\n%d\n%s\n", m.Version, m.Platform, m.Size, m.SHA256))
-}
-
-func (m *Manifest) Sign(key ed25519.PrivateKey) {
-	m.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, m.signingBytes()))
-}
-
-func PublicKey(s string) (ed25519.PublicKey, error) {
-	if strings.TrimSpace(s) == "" {
-		return nil, nil
-	}
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil || len(b) != ed25519.PublicKeySize {
-		return nil, errors.New("update_public_key 必须是 Base64 编码的 Ed25519 公钥")
-	}
-	return ed25519.PublicKey(b), nil
-}
-
-func (m Manifest) Verify(key ed25519.PublicKey, platform, current string) error {
+func (m Manifest) Verify(platform, current string) error {
 	if !m.Valid() || m.Platform != platform || !Newer(m.Version, current) {
 		return errors.New("更新清单的平台、版本或文件信息不符合要求")
-	}
-	sig, _ := base64.StdEncoding.DecodeString(m.Signature)
-	if m.Signature == "" {
-		return nil
-	}
-	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, m.signingBytes(), sig) {
-		return errors.New("更新清单签名验证失败")
 	}
 	return nil
 }

@@ -40,7 +40,6 @@ const (
 )
 
 type clientConfig struct {
-	UpdateKey    string
 	logs         logging.Options
 	ServerURL    string
 	ClientID     string
@@ -185,7 +184,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 		}
 	}
 	return clientConfig{
-		logs: *logs, UpdateKey: "",
+		logs:      *logs,
 		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
 		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
 		Interval: *interval, Once: *once, Policy: policy,
@@ -299,7 +298,7 @@ var errReconfigure = errors.New("Server 已更新资源配置")
 func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
 	// The trial handoff belongs to the process, not the resource session.
 	// Bootstrap restarts the session before it can acknowledge the update.
-	updater, err := update.New(options.UpdateKey, options.Once, logger)
+	updater, err := update.New(options.Once, logger)
 	if err != nil {
 		return err
 	}
@@ -386,7 +385,7 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig,
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				startResource(ctx, logger.With("resource_id", r.ID), r, handler, r.Sync.KeyEnv)
+				startResource(ctx, logger.With("resource_id", r.ID), r, handler)
 				return handler.Check(ctx, r.ID)
 			})
 		}
@@ -418,7 +417,6 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig,
 	lastGPUError := ""
 	lastSystemError := ""
 	lastHeartbeatError := ""
-	var key []byte
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
 	for {
@@ -474,7 +472,7 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig,
 				payload.Sync.Binding = slot.Binding
 				payload.Sync.Ready = slot.Enabled
 			}
-			payload.Proof = bundle.ReportProof(key, payload.ClientID, payload.HostID, payload.WorkerURL, payload.Hello, payload.Sync)
+			payload.Proof = bundle.ReportProof(payload.ClientID, payload.HostID, payload.WorkerURL, payload.Hello, payload.Sync)
 		}
 		result, heartbeatErr := transport.PostHeartbeat(ctx, httpClient, options.ServerURL, options.Token, payload)
 		if heartbeatErr == nil && payload.Hello != "" {
@@ -487,8 +485,8 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig,
 				}
 				options.Resources = []resource.Resource{res}
 				return errReconfigure
-			case syncer != nil && (result.Sync == nil || !result.Sync.Verify(key, options.ClientID, payload.Hello, options.Policy.TrustedKey)):
-				heartbeatErr = errors.New("Server 目录未配置或控制响应签名无效")
+			case syncer != nil && (result.Sync == nil || !result.Sync.Verify(options.ClientID, payload.Hello)):
+				heartbeatErr = errors.New("Server 目录未配置或控制响应与本次心跳不匹配")
 			case syncer != nil && result.Sync.Reconfigure:
 				options.Resources = nil
 				return errReconfigure

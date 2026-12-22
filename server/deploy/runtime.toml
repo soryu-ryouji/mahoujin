@@ -171,8 +171,6 @@ version = '1.0.0'
 url = 'https://huggingface.co/Comfy-Org/stable-audio-open-1.0/resolve/3eb100708b423cf59fc5bf2a152f5cc1e7718062/stable-audio-open-1.0.safetensors'
 path = 'models/checkpoints/stable-audio-open-1.0.safetensors'
 sha256 = '7b20458a071231aaf32613b6fbc7945f28f34dbba4f295bb49bad56f5f66b57e'
-# 如需鉴权，仅在 Server 环境设置，逐文件启用：
-# token_env = 'HF_TOKEN'
 [[runtime.comfyui.assets.files]]
 url = 'https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/3b4fe6ab1442ee7c2325de799d52608b74d287cd/t5-base.safetensors'
 path = 'models/text_encoders/t5-base.safetensors'

@@ -2,8 +2,6 @@ package update
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -21,13 +19,8 @@ import (
 )
 
 func TestDownloadAndWaitForRestartPermission(t *testing.T) {
-	key, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	data := []byte("test")
 	m := release.Manifest{Version: "3.2.1", Platform: platform, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
-	m.Sign(priv)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -37,9 +30,9 @@ func TestDownloadAndWaitForRestartPermission(t *testing.T) {
 		w.Write(data)
 	}))
 	defer server.Close()
-	c := &Client{key: key, root: t.TempDir(), status: release.Status{Version: Version, Platform: platform, State: "idle"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	c := &Client{root: t.TempDir(), status: release.Status{Version: Version, Platform: platform, State: "idle"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	defer c.Close()
-	if err = os.WriteFile(filepath.Join(c.root, binary("updater")), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(c.root, binary("updater")), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	advance := func(target *release.Manifest, ready bool) {
@@ -50,10 +43,11 @@ func TestDownloadAndWaitForRestartPermission(t *testing.T) {
 		}
 	}
 	bad := m
-	bad.Version = "3.2.2"
+	bad.Version = "3.2.0" // A failed release is backed off until a new version is offered.
+	bad.Platform = "invalid"
 	advance(&bad, true)
 	if c.Status().State != "failed" || calls.Load() != 0 {
-		t.Fatal("accepted tampered manifest")
+		t.Fatal("downloaded an invalid manifest")
 	}
 	advance(&m, true)
 	deadline := time.Now().Add(3 * time.Second)
@@ -70,15 +64,13 @@ func TestDownloadAndWaitForRestartPermission(t *testing.T) {
 	}
 	dir := c.stage
 	advance(nil, true) // operator withdraws the release
-	if _, err = os.Stat(dir); !os.IsNotExist(err) || c.Status().State != "idle" {
+	if _, err := os.Stat(dir); !os.IsNotExist(err) || c.Status().State != "idle" {
 		t.Fatal("did not cancel staged update")
 	}
 }
 
 func TestDownloadRejectsRedirectAndTamperedFile(t *testing.T) {
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	m := release.Manifest{Version: "1.0.0", Platform: platform, Size: 3, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("abc")))}
-	m.Sign(key)
 	for _, redirect := range []bool{true, false} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/another" {
@@ -101,7 +93,7 @@ func TestDownloadRejectsRedirectAndTamperedFile(t *testing.T) {
 
 func TestTrialRejectsUnexpectedVersion(t *testing.T) {
 	// Re-execute the test binary as the candidate. It can start and signal
-	// readiness, but its embedded version does not match the signed release.
+	// readiness, but its embedded version does not match the release manifest.
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

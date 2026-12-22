@@ -20,7 +20,6 @@ import (
 )
 
 func TestSplitPipelineDeployment(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("k", 32))
 	blobs := map[string][]byte{}
 	add := func(path string, data []byte) bundle.File {
 		f := bundle.File{Path: path, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
@@ -28,12 +27,7 @@ func TestSplitPipelineDeployment(t *testing.T) {
 		return f
 	}
 	weight := add("models/vae/shared.gguf", []byte("shared model"))
-	sign := func(b bundle.Manifest) bundle.Manifest {
-		b.Revision = b.ID()
-		b.Signature = bundle.MAC([]byte(os.Getenv("TEST_SYNC")), "manifest-v1", bundle.Server, b.Revision)
-		return b
-	}
-	models := sign(bundle.Manifest{Name: "models", Version: "1", Files: []bundle.File{weight}})
+	models := bundle.Manifest{Name: "models", Version: "1", Files: []bundle.File{weight}}.WithRevision()
 	pipeline := func(name string) bundle.Manifest {
 		d := model.PipelineInput{Name: name, Kind: "3d", Provider: "comfyui", Description: name, Config: json.RawMessage(`{"workflow":{"1":{"class_type":"VAELoader","inputs":{"vae_name":"shared.gguf"}}}}`)}
 		pub, err := d.Publication()
@@ -41,11 +35,11 @@ func TestSplitPipelineDeployment(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ := json.Marshal(pub.Definition)
-		return sign(bundle.Manifest{Name: name, Version: "1", DependsOn: []string{models.Revision}, Pipelines: []bundle.File{add(name, body)}})
+		return bundle.Manifest{Name: name, Version: "1", DependsOn: []string{models.Revision}, Pipelines: []bundle.File{add(name, body)}}.WithRevision()
 	}
 	game, detail := pipeline("game"), pipeline("detail")
-	old := sign(bundle.Manifest{Name: "both", Version: "1", Files: models.Files, Pipelines: []bundle.File{game.Pipelines[0], detail.Pipelines[0]}})
-	both := sign(bundle.Manifest{Name: "both", Version: "2", DependsOn: []string{game.Revision, detail.Revision}})
+	old := bundle.Manifest{Name: "both", Version: "1", Files: models.Files, Pipelines: []bundle.File{game.Pipelines[0], detail.Pipelines[0]}}.WithRevision()
+	both := bundle.Manifest{Name: "both", Version: "2", DependsOn: []string{game.Revision, detail.Revision}}.WithRevision()
 	var downloads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/object_info" {
@@ -59,7 +53,7 @@ func TestSplitPipelineDeployment(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			downloads.Store(0)
-			r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: server.URL, Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC"}}
+			r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: server.URL, Sync: &resource.Sync{Root: t.TempDir()}}
 			m := manager(t, "A", r)
 			m.ConfigureServer(server.URL, nil)
 			prepare := func(id string, packs ...bundle.Manifest) *bundle.Control {
@@ -104,18 +98,12 @@ func TestSplitPipelineDeployment(t *testing.T) {
 }
 
 func TestDependencyResumeAfterDisconnect(t *testing.T) {
-	t.Setenv("TEST_SYNC", strings.Repeat("k", 32))
-	r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Sync: &resource.Sync{Root: t.TempDir(), KeyEnv: "TEST_SYNC"}}
+	r := resource.Resource{ID: "gpu", Provider: "comfyui", Enabled: true, BaseURL: "http://127.0.0.1:8188", Sync: &resource.Sync{Root: t.TempDir()}}
 	m := manager(t, "A", r)
-	sign := func(b bundle.Manifest) bundle.Manifest {
-		b.Revision = b.ID()
-		b.Signature = m.mac("manifest-v1", bundle.Server, b.Revision)
-		return b
-	}
 	data := []byte("a shared model")
 	file := bundle.File{Path: "models/vae/test.gguf", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
-	dep := sign(bundle.Manifest{Name: "base", Version: "v1", Files: []bundle.File{file}})
-	root := sign(bundle.Manifest{Name: "B", Version: "v1", DependsOn: []string{dep.Revision}})
+	dep := bundle.Manifest{Name: "base", Version: "v1", Files: []bundle.File{file}}.WithRevision()
+	root := bundle.Manifest{Name: "B", Version: "v1", DependsOn: []string{dep.Revision}}.WithRevision()
 	var hits atomic.Int32
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +168,7 @@ func TestDependencyResumeAfterDisconnect(t *testing.T) {
 	dep.Version = "v2"
 	c.Activate = ""
 	c.Pull.ID = "upgrade"
-	c.Pull.Manifests = []bundle.Manifest{sign(dep), root}
+	c.Pull.Manifests = []bundle.Manifest{dep.WithRevision(), root}
 	advance()
 	m.wg.Wait()
 	if st := m.Status().Status; st.State != "failed" || !strings.Contains(st.Message, "依赖") || hits.Load() != 2 {

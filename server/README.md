@@ -29,7 +29,7 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 | `MAHOUJIN_CONFIG` | 当前目录或程序目录的 `mahoujin.toml` | TOML 配置文件路径 |
 | `MAHOUJIN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址；非回环地址必须配置 token |
 | `MAHOUJIN_API_TOKEN` | 空 | 管理 API Bearer token；空值仅允许回环监听 |
-| `MAHOUJIN_CLIENT_TOKEN` | 空 | client 心跳与执行接口访问专用 token；空值关闭心跳接口，调度器不会获得资源 |
+| `MAHOUJIN_CLIENT_TOKEN` | 空 | Client 心跳、下载和执行接口专用 token；空值关闭 Client 接口，调度器不会获得资源 |
 | `MAHOUJIN_DATA_DIR` | `./data` | SQLite、生成产物和主机锁数据目录 |
 | `MAHOUJIN_DATABASE` | `<data>/mahoujin.db` | 可选的独立 SQLite 路径 |
 | `MAHOUJIN_WEB_DIR` | 程序旁的 `web/` | 可选的 Vue `dist` 目录；未设置时自动加载包含 `index.html` 的程序旁 `web/`，没有则不托管前端 |
@@ -51,7 +51,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 开发构建时 `web/dist` 在 `server/` 的上一级，所以用环境变量指一下；发布产物里 `web/` 在程序旁边，会自动加载。命令行中的 token 可能留在终端历史或被进程查看工具看到，共享机器上建议改用 `MAHOUJIN_API_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
 
-`client token` 同时用于心跳和 server 调用 Client 执行接口，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
+`client_token` 必须与管理 `token` 不同，否则启动和 `--check-config` 都会报错。它同时用于心跳、资源与更新下载、Server 调用 Client 执行接口，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
 
 ## 局域网部署
 
@@ -142,7 +142,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 
 ## HTTP API
 
-除 `GET /api/v1/health` 外，均需 `Authorization: Bearer <token>`，也支持 `X-API-Key`。client 心跳与 执行接口使用独立的 `client-token`。
+`GET /api/v1/health` 公开。`/api/v1/client/` 下的心跳、资源和更新接口只接受 `Authorization: Bearer <client_token>`。其他 API 使用管理 `Authorization: Bearer <token>`，也支持 `X-API-Key`；仅回环监听可省略管理 token。
 
 | 方法与路径 | 用途 |
 |---|---|
@@ -226,4 +226,4 @@ go test -race ./...
 
 Windows 下 `-race` 需要启用 CGO 并安装 C 编译器（例如 GCC/MinGW）；纯 Go SQLite 驱动本身不需要 CGO，正常构建和测试不受影响。
 
-测试包含同机串行、多机并行、重复恢复、提交不确定隔离、取消失败隔离、ComfyUI 协议、历史错误、模板大整数、API 幂等、签名心跳、Client 失联清理、中心分配和恢复，以及经 Client 执行接口的任务全链路（含鉴权与产物回传）。
+测试包含同机串行、多机并行、重复恢复、提交不确定隔离、取消失败隔离、ComfyUI 协议、历史错误、模板大整数、API 幂等、心跳鉴权与摘要校验、Client 失联清理、中心分配和恢复，以及经 Client 执行接口的任务全链路（含鉴权与产物回传）。

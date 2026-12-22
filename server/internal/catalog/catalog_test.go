@@ -24,7 +24,6 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 func loadDeployment(t *testing.T) (*Catalog, string) {
 	t.Helper()
-	t.Setenv("MAHOUJIN_SYNC_KEY", "")
 	dir := t.TempDir()
 	if err := deploy.Init(filepath.Join(dir, "mahoujin.toml"), true, false); err != nil {
 		t.Fatal(err)
@@ -40,7 +39,7 @@ func TestDeploymentWithoutKeys(t *testing.T) {
 	c, dir := loadDeployment(t)
 	nonce := strings.Repeat("f", 64)
 	boot := c.Bootstrap("target", nonce, bundle.Deployment{})
-	if !boot.Verify(nil, "target", nonce, nil) || len(c.key) != 0 {
+	if !boot.Verify("target", nonce) {
 		t.Fatal("keyless Client bootstrap did not verify")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "secrets")); !os.IsNotExist(err) {
@@ -118,7 +117,7 @@ func TestDeploymentPipelineSelections(t *testing.T) {
 	if len(c.Snapshot().PipelineDescriptions) != 0 {
 		t.Fatal("pending pipeline exposed")
 	}
-	// The signed templates already pin the full graph with placeholder file
+	// The templates already pin the full graph with placeholder file
 	// sizes. Exercise the real selection path without downloading weights.
 	for _, m := range c.templates {
 		c.ready[m.Name] = m
@@ -241,13 +240,11 @@ func TestWheelOrigin(t *testing.T) {
 
 func TestCacheResumeAndAuthorization(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("TEST_KEY", strings.Repeat("s", 32))
 	t.Setenv("HF_TOKEN", "private-upstream-value")
 	const body = "model from HF"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 	file := filepath.Join(root, "runtime.toml")
-	raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[runtime.comfyui.assets]]
+	raw := fmt.Sprintf(`[[runtime.comfyui.assets]]
 name='demo'
 version='v1'
 [[runtime.comfyui.assets.files]]
@@ -325,7 +322,7 @@ sha256='%s'
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Header.Set("Range", "bytes=1-3")
 		if valid {
-			r.Header.Set("X-Mahoujin-Proof", bundle.MAC(c.key, "server-blob-v1", "ticket", "plan", "worker", digest))
+			r.Header.Set("X-Mahoujin-Proof", bundle.ServerBlobProof("ticket", "plan", "worker", digest))
 		}
 		w := httptest.NewRecorder()
 		c.Serve(w, r, d, "ticket", digest)
@@ -336,7 +333,7 @@ sha256='%s'
 	if _, err = c.cache(ctx, c.cfg.bundles[0].Files[0]); err != nil || hits != 2 {
 		t.Fatal("cache not reused", err)
 	}
-	// A different file of the same length must not be served under a signed digest.
+	// A different file of the same length must not be served under a pinned digest.
 	if err := os.Remove(a); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +341,7 @@ sha256='%s'
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest("GET", "/", nil)
-	r.Header.Set("X-Mahoujin-Proof", bundle.MAC(c.key, "server-blob-v1", "ticket", "plan", "worker", digest))
+	r.Header.Set("X-Mahoujin-Proof", bundle.ServerBlobProof("ticket", "plan", "worker", digest))
 	w := httptest.NewRecorder()
 	c.Serve(w, r, d, "ticket", digest)
 	if w.Code != http.StatusConflict {
@@ -373,12 +370,9 @@ func TestBadDownloadsNeverBecomeReady(t *testing.T) {
 	}
 }
 
-func TestCatalogSigningAndProfileValidation(t *testing.T) {
+func TestCatalogProfileValidation(t *testing.T) {
 	dir := t.TempDir()
-	key := strings.Repeat("k", 32)
-	t.Setenv("TEST_CATALOG_KEY", key)
-	cfg := `key_env='TEST_CATALOG_KEY'
-[runtime.comfyui]
+	cfg := `[runtime.comfyui]
 portable='runtimes/test.zip'
 [[runtime.comfyui.assets]]
 name='runtime'
@@ -401,13 +395,18 @@ sha256='` + strings.Repeat("a", 64) + `'
 	}
 	nonce := strings.Repeat("f", 64)
 	boot := c.Bootstrap("target", nonce, bundle.Deployment{})
-	if !c.Snapshot().SignsCode || !boot.Verify(nil, "target", nonce, nil) || boot.Profile.RuntimeSHA256 != strings.Repeat("a", 64) {
-		t.Fatal("bad signed profile")
+	if !boot.Verify("target", nonce) || boot.Profile.RuntimeSHA256 != strings.Repeat("a", 64) {
+		t.Fatal("bad runtime profile")
 	}
 	m := c.templates[0]
 	c.ready[m.Name] = m
-	if _, err := c.Publications([]string{m.Revision}, false); err != nil {
+	if _, err := c.Publications([]string{m.Revision}); err != nil {
 		t.Fatal(err)
+	}
+	for _, field := range []string{"key_env", "key_file", "signing_key_file"} {
+		if _, err := load(field + "='old'\n" + cfg); err == nil || !strings.Contains(err.Error(), field) {
+			t.Fatalf("obsolete catalog field %s should be reported: %v", field, err)
+		}
 	}
 	if _, err := load(strings.Replace(cfg, "test.zip", "other.zip", 1)); err == nil {
 		t.Fatal("mismatched runtime path")
@@ -415,8 +414,6 @@ sha256='` + strings.Repeat("a", 64) + `'
 }
 
 func TestCatalogGroups(t *testing.T) {
-	key := strings.Repeat("k", 32)
-	t.Setenv("TEST_KEY", key)
 	digest := strings.Repeat("a", 64)
 	dir := t.TempDir()
 	pipelineJSON := `{"name":"demo","description":"demo","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"test","inputs":{}}}}}`
@@ -435,8 +432,7 @@ func TestCatalogGroups(t *testing.T) {
 		}
 		return Load(path)
 	}
-	c, err := load(`key_env='TEST_KEY'
-[runtime.comfyui]
+	c, err := load(`[runtime.comfyui]
 portable='runtimes/runtime.zip'
 
 [[runtime.comfyui.pipelines]]
@@ -493,8 +489,7 @@ sha256='` + digest + `'
 	}
 
 	for _, tc := range []struct{ name, raw, want string }{
-		{"legacy bundles", `key_env='TEST_KEY'
-[[bundles]]
+		{"legacy bundles", `[[bundles]]
 name='old'
 version='1'
 [[bundles.files]]
@@ -502,33 +497,27 @@ url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
 path='models/vae/model.gguf'
 sha256='` + digest + `'
 `, "未知字段"},
-		{"legacy pipeline_files", `key_env='TEST_KEY'
-[[runtime.comfyui.pipelines]]
+		{"legacy pipeline_files", `[[runtime.comfyui.pipelines]]
 name='demo'
 version='1'
 pipeline_files=['demo.json']
 `, "未知字段"},
-		{"legacy resource table", `key_env='TEST_KEY'
-[resource]
+		{"legacy resource table", `[resource]
 id='old'
 `, "未知字段"},
-		{"pipeline without file", `key_env='TEST_KEY'
-[[runtime.comfyui.pipelines]]
+		{"pipeline without file", `[[runtime.comfyui.pipelines]]
 name='demo'
 version='1'
 `, "需要 file"},
-		{"entry without dependencies", `key_env='TEST_KEY'
-[[runtime.comfyui.entries]]
+		{"entry without dependencies", `[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 `, "depends_on"},
-		{"asset without files", `key_env='TEST_KEY'
-[[runtime.comfyui.assets]]
+		{"asset without files", `[[runtime.comfyui.assets]]
 name='model'
 version='1'
 `, "assets.files"},
-		{"entry with files", `key_env='TEST_KEY'
-[[runtime.comfyui.entries]]
+		{"entry with files", `[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 depends_on=['model']
@@ -544,8 +533,7 @@ url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
 path='models/vae/model.gguf'
 sha256='` + digest + `'
 `, "未知字段"},
-		{"duplicate name across groups", `key_env='TEST_KEY'
-[[runtime.comfyui.entries]]
+		{"duplicate name across groups", `[[runtime.comfyui.entries]]
 name='same'
 version='1'
 depends_on=['model']

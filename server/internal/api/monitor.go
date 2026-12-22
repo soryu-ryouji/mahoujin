@@ -248,11 +248,11 @@ func (a *API) applyHeartbeat(writer http.ResponseWriter, request *http.Request, 
 		a.handleError(writer, err)
 		return
 	}
-	if reconfigure && a.catalog != nil {
+	if reconfigure {
 		control = &bundle.Control{Reconfigure: ready && !paused}
 	}
-	if control != nil && a.catalog != nil && heartbeat.Hello != "" {
-		a.catalog.SignControl(control, heartbeat.ClientID, heartbeat.Hello)
+	if control != nil && heartbeat.Hello != "" {
+		control.Proof = control.ExpectedProof(heartbeat.ClientID, heartbeat.Hello)
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"bootstrap": bootstrap,

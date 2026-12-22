@@ -77,9 +77,9 @@ func (t transfer) request(ctx context.Context, f bundle.File, offset, n int64, d
 	}
 	if central {
 		req.Header.Set("Authorization", "Bearer "+t.clientToken)
-		req.Header.Set("X-Mahoujin-Proof", t.mac("server-blob-v1", p.Token, p.ID, t.id, f.SHA256))
+		req.Header.Set("X-Mahoujin-Proof", bundle.ServerBlobProof(p.Token, p.ID, t.id, f.SHA256))
 	} else {
-		req.Header.Set("Authorization", t.proof(p.Token, p.Mirror, t.id, f.SHA256, time.Now().Unix()/60))
+		req.Header.Set("Authorization", peerAuthorization(p.Token, p.Mirror, t.id, f.SHA256, time.Now().Unix()/60))
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+n-1))
 	res, err := t.http.Do(req)
@@ -113,7 +113,7 @@ func (t transfer) retry(ctx context.Context, fn func() error) error {
 }
 
 func (t transfer) pipeline(ctx context.Context, f bundle.File) (model.PipelineInput, error) {
-	// The active set has already passed signature and publication checks.
+	// The active set has already passed manifest and publication checks.
 	for _, item := range t.active {
 		if i := slices.Index(item.Manifest.Pipelines, f); i >= 0 {
 			return item.Definitions[i], nil
@@ -242,7 +242,7 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 	var count int
 	for _, b := range p.Manifests {
 		if !m.trusted(b) {
-			return nil, problem("资源包签名或清单无效，请检查同步密钥")
+			return nil, problem("资源包清单无效或与 Server 下发的资源配置不一致")
 		}
 		if names[b.Name] {
 			return nil, problem("分配中存在同名资源包：" + b.Name)
