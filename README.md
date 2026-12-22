@@ -130,7 +130,7 @@ release/
 
 ## Client 自动更新
 
-首次部署时将 `updater` 与 Client 放在同一目录。以后向 Server 的 `data_dir/client-updates/` 发布版本即可。Client 通过心跳发现新版，空闲后重启，启动失败会回滚。控制台的“客户端”页显示当前版本、最新版本及进度。见[构建和发布说明](docs/client-updates.md)。
+首次部署时将 `updater` 与 Client 放在同一目录。**Client 发版只修改 [client/version.toml](client/version.toml)**，不要在脚本或命令里另写版本号。在 `client/` 运行 `go run ./cmd/client-release -out <Server 的 data_dir/client-updates 目录>` 即可发布。Client 通过心跳发现新版，空闲后重启，启动失败会回滚。控制台的“客户端”页显示当前版本、最新版本及进度。见[构建和发布说明](docs/client-updates.md)。
 
 ## 运行日志
 

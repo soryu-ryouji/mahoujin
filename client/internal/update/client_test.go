@@ -19,6 +19,10 @@ import (
 )
 
 func TestDownloadAndWaitForRestartPermission(t *testing.T) {
+	// The simulated upgrade must not depend on the repository release number.
+	original := Version
+	Version = "3.1.0"
+	t.Cleanup(func() { Version = original })
 	data := []byte("test")
 	m := release.Manifest{Version: "3.2.1", Platform: platform, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
 	var calls atomic.Int32
@@ -109,7 +113,7 @@ func TestTrialRejectsUnexpectedVersion(t *testing.T) {
 	if err = copyFile(exe, candidate, nil); err != nil {
 		t.Fatal(err)
 	}
-	p := plan{Stage: "attempt-test", Manifest: release.Manifest{Version: "2.0.0"}, Args: []string{"-test.run=^TestTrialRejectsUnexpectedVersion$"}}
+	p := plan{Stage: "attempt-test", Manifest: release.Manifest{Version: "0.0.0"}, Args: []string{"-test.run=^TestTrialRejectsUnexpectedVersion$"}}
 	if err = os.MkdirAll(filepath.Join(root, "updates", p.Stage), 0700); err != nil {
 		t.Fatal(err)
 	}

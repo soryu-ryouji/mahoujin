@@ -18,11 +18,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"mahoujin/client"
 	"mahoujin/contracts/release"
 )
 
-// Overridden by client-release at build time.
-var Version = "0.0.0"
+var Version = client.BuildVersion()
 
 const platform = runtime.GOOS + "-" + runtime.GOARCH
 const trialEnv = "MAHOUJIN_UPDATE_TRIAL"

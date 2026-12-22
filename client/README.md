@@ -4,6 +4,8 @@ Server 通过心跳下发执行配置、管线和完整依赖。Client 按分配
 
 ## 构建与启动
 
+Client、updater 和发布清单的唯一版本来源是 [version.toml](version.toml)。新发版只递增该文件中的 `version`，在 `client/` 执行 `go run ./cmd/client-release -out <更新目录>`，无需修改脚本或传版本参数。详见[发版说明](../docs/client-updates.md)。
+
 ```bash
 go test ./...
 go build -o mahoujin-client ./cmd/mahoujin-client

@@ -15,11 +15,12 @@ import (
 	"runtime"
 	"strings"
 
+	"mahoujin/client"
 	"mahoujin/contracts/release"
 )
 
 func main() {
-	version := flag.String("version", "", "发布版本，例如 1.0.1")
+	expected := flag.String("version", "", "兼容旧命令：仅核对版本，不能覆盖 client/version.toml")
 	platform := flag.String("platform", runtime.GOOS+"-"+runtime.GOARCH, "目标平台")
 	out := flag.String("out", "", "Server 的 client-updates 目录或本地暂存目录")
 	flag.Parse()
@@ -27,15 +28,32 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := publish(*version, *platform, *out); err != nil {
+	if err := publish(*expected, *platform, *out); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func publish(version, platform, out string) error {
-	if out == "" || !release.ValidPlatform(platform) || !release.Newer(version, "0.0.0") {
-		return errors.New("请指定 -out、有效的 -platform 和递增的 -version x.y.z")
+// Read the source tree that go build will consume, even when the publishing
+// tool itself was compiled before the version bump.
+func sourceVersion() (string, error) {
+	data, err := os.ReadFile("version.toml")
+	if err != nil {
+		return "", fmt.Errorf("请在 client 目录中发布：%w", err)
+	}
+	return client.ParseVersion(data)
+}
+
+func publish(expected, platform, out string) error {
+	if out == "" || !release.ValidPlatform(platform) {
+		return errors.New("请指定 -out 和有效的 -platform")
+	}
+	version, err := sourceVersion()
+	if err != nil {
+		return err
+	}
+	if expected != "" && expected != version {
+		return fmt.Errorf("-version 与 client/version.toml 中的 %s 不一致，请移除该参数", version)
 	}
 	dir := filepath.Join(out, platform)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -52,7 +70,7 @@ func publish(version, platform, out string) error {
 		}
 		previous = old
 		if !release.Newer(version, old.Version) {
-			return fmt.Errorf("发布版本必须高于 %s", old.Version)
+			return fmt.Errorf("请递增 client/version.toml 中的版本，发布版本必须高于 %s", old.Version)
 		}
 	} else if !os.IsNotExist(e) {
 		return e
@@ -69,11 +87,14 @@ func publish(version, platform, out string) error {
 	defer os.RemoveAll(temp)
 	exe := filepath.Join(temp, "client.bin")
 	target, arch, _ := strings.Cut(platform, "-")
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X mahoujin/client/internal/update.Version="+version, "-o", exe, "./cmd/mahoujin-client")
+	cmd := exec.Command("go", "build", "-trimpath", "-o", exe, "./cmd/mahoujin-client")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+target, "GOARCH="+arch)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err = cmd.Run(); err != nil {
 		return err
+	}
+	if current, e := sourceVersion(); e != nil || current != version {
+		return errors.New("构建期间 client/version.toml 发生变化，请重新发布")
 	}
 	f, err := os.Open(exe)
 	if err != nil {

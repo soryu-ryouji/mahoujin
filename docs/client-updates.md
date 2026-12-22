@@ -2,20 +2,22 @@
 
 ## 首次部署
 
-1. 用仓库根目录的 `tools/build.ps1` 或 `tools/build.sh` 构建 Server、Web 和 Client。每台执行机部署同目录的 `mahoujin-client.exe` 与 `updater.exe`。Linux 和 macOS 使用无扩展名的程序。普通构建的初始版本为 `0.0.0`，可用 `mahoujin-client --version` 查看。每个运行实例独占自己的可写安装目录。
+1. 用仓库根目录的 `tools/build.ps1` 或 `tools/build.sh` 构建 Server、Web 和 Client。每台执行机部署同目录的 `mahoujin-client.exe` 与 `updater.exe`。Linux 和 macOS 使用无扩展名的程序。普通构建和正式发布均内嵌 [client/version.toml](../client/version.toml) 的版本，可用 `mahoujin-client --version` 查看；不需要向执行机复制版本配置。每个运行实例独占自己的可写安装目录。
 2. 在 Client 配置中填写 `server_url` 和 Server 的 `client_token`，将 `updater` 放在 Client 主程序旁并正常启动。无需同步密钥、目录公钥或更新公钥。控制台“客户端”页会显示版本和平台。`--once` 不自动安装更新。
 3. 下载和心跳都使用节点 token。Client 信任所配置的 Server 提供的更新清单，SHA-256 只校验下载内容与清单是否一致。请保护 Server 的发布目录，并使用可信网络或 HTTPS。
 
 ## 发布新版本
 
+每次发布新版本只修改一次 [client/version.toml](../client/version.toml) 中的 `version`。不要修改构建脚本、运行配置或发布命令来指定版本。所有平台使用同一版本，重试和发布其他平台不会自动递增。
+
 在构建机的 `client` 目录执行。`$out` 指向 Server 实际 `data_dir` 下的 `client-updates`，也可以先用本机暂存目录。下面示例适用于 Server 的配置文件和数据目录位于仓库的 `release` 下。
 
 ```powershell
 $out = '..\release\data\client-updates'
-go run ./cmd/client-release -version 1.0.3 -platform windows-amd64 -out $out
+go run ./cmd/client-release -platform windows-amd64 -out $out
 ```
 
-命令构建指定平台的 Client，将版本号写入程序，先写二进制，最后替换清单。发布版本使用三个递增比较的整数字段，如 `1.0.4`、`1.1.0`。同一平台的发布目录只接受更高版本。发布其他平台时更换 `-platform`，例如 `linux-amd64` 或 `darwin-arm64`。省略该参数时采用构建机平台。
+命令构建指定平台的 Client，将版本号写入程序，先写二进制，最后替换清单。发布版本使用三个递增比较的整数字段，如 `1.0.4`、`1.1.0`。同一平台的发布目录只接受更高版本。旧命令的 `-version` 只能核对配置，一旦不一致即拒绝发布。发布其他平台时更换 `-platform`，例如 `linux-amd64` 或 `darwin-arm64`。省略该参数时采用构建机平台。
 
 ```text
 <data_dir>/client-updates/
@@ -28,7 +30,7 @@ go run ./cmd/client-release -version 1.0.3 -platform windows-amd64 -out $out
 
 ### 核对版本
 
-`mahoujin.exe`、`mahoujin-client.exe` 和 `updater.exe` 均支持 `--version`。普通构建默认 `0.0.0`；正式发布 Client 使用上面的 `client-release`，不要再用普通构建覆盖。若整套应用一起发版，Server 在 `server/` 下构建时指定 `-ldflags "-X main.version=<版本>"`，updater 在 `client/` 下构建时指定 `-ldflags "-X mahoujin/client/internal/update.Version=<版本>"`。Web 版本取自 `web/package.json`，更新时同步 `package-lock.json`，构建后可将鼠标悬停在控制台左上角的 Mahoujin 标志上查看。
+`mahoujin.exe`、`mahoujin-client.exe` 和 `updater.exe` 均支持 `--version`。Client 主程序、同批构建的 updater 和更新清单共用 `client/version.toml`；已部署的 updater 不会随主程序自动升级。正式分发使用上面的 `client-release`。Server 版本独立，在 `server/` 下构建时指定 `-ldflags "-X main.version=<版本>"`。Web 版本取自 `web/package.json`，更新时同步 `package-lock.json`，构建后可将鼠标悬停在控制台左上角的 Mahoujin 标志上查看。
 
 验证升级时，等到 Client 从 `verifying` 转为 `idle`，再确认版本、在线资源及管线路由。首次领取资源配置会重建执行会话，但不会重置此次更新验证。
 
