@@ -6,7 +6,7 @@ Web 和调用方通过管理 token 访问 Server 的 `/api/v1`。执行机使用
 
 1. Client 首次同步发送 `clientId`、`hostId`、随机的 32 字节十六进制 `hello`、`proof` 和监控信息，不发送 `resources` 或工作流。省略 `hello`、`proof` 和 `sync` 时仅上报监控，不能替换在线执行节点。认证握手返回 `bootstrap.profile`（资源 ID、类型、端口、上传策略、可选便携包名）、`assigned`、可选 `activating` 和 `proof`。只有 Server 曾确认的版本、或中断在激活确认阶段的完整锁可在重启后恢复。
 2. 执行机报告 `workerUrl`、`sync.resource/profileId/binding/ready`、`externalPython`、`installed` 和 `status`，见[心跳示例](client-heartbeat.v1.example.json)。`ready` 只表示本机通过复查；`trustedCode` 仅为 v1 兼容字段，不决定部署权限。每次请求用新的 `hello`，Server 核对 `proof` 与身份、主机、Worker 路由、随机挑战和状态是否匹配。引导和控制响应分别绑定 Client 身份和本轮挑战。详见 [client.go](bundle/client.go)。
-3. 目录按 `depends_on` 递归锁定清单摘要。管理员提交根包 ID；Server 默认与上次成功分配合并，`replace: true` 以新集合为准，显式空数组表示清空。最新计划与上次确认的 `assigned` 名称→摘要映射持久化在同一行。首次上线不自动分配。已完成的分配在缓存丢失时可重建；失败或取消不被自动重试。
+3. 目录按 `depends_on` 递归锁定清单摘要。管理员提交根包 ID；尚未缓存时用 `cache:` 前缀的模板 ID 锁定选择及依赖，保存在部署计划的 `cacheRefs`，完成后转入 `assignedRefs`。模板不用于执行、回执或下载授权。Server 默认与上次成功分配合并，`replace: true` 以新集合为准，显式空数组表示清空。最新计划与上次确认的 `assigned` 名称→摘要映射持久化在同一行。首次上线不自动分配。已完成的分配在缓存丢失时可重建；失败或取消不被自动重试。
 4. 响应 `sync.pull` 下发完整清单而非差量补丁，`clear` 仅用于显式清空。客户端按文件摘要复用数据，完成节点和模型检查后报告 `draining`，Server 暂停派单并检查在途任务、槽位和主机锁。`sync.activate` 必须匹配当前计划才允许切换。安装回执必须与中心锁完全相同，启用的管线与执行契约由 Server 自己从目录构造。配置变化先排空，收到 `sync.reconfigure` 后重新握手。不会把本地文件或目录扫描结果变成构建输入。
 
 ## 资源与程序分发

@@ -114,6 +114,7 @@ export interface ResourceBundle {
 export interface ServerCatalog {
   profile?: { id: string; name: string; provider: string; port: number; kinds: string[]; allowFileUpload: boolean; portable?: string }
   offers: ResourceBundle[]
+  uncached?: ResourceBundle[]
   pipelineDescriptions?: Record<string, string>
   pipelineAliases?: Record<string, string>
   pending?: string[]

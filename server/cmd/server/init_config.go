@@ -21,7 +21,7 @@ func runServerSubcommand(arguments []string) (bool, error) {
 
 func runInitConfig(arguments []string) error {
 	flags := flag.NewFlagSet("mahoujin init-config", flag.ContinueOnError)
-	comfyUI := flags.Bool("comfyui", false, "初始化局域网配置、ComfyUI 管线和密钥（启动后将缓存约 33.8 GiB）")
+	comfyUI := flags.Bool("comfyui", false, "初始化局域网配置、ComfyUI 管线和双 token（按需缓存）")
 	force := flags.Bool("force", false, "覆盖基础配置并重新生成 token，不可与 --comfyui 同用")
 	if err := flags.Parse(arguments); err != nil {
 		return err
@@ -38,8 +38,8 @@ func runInitConfig(arguments []string) error {
 	}
 	fmt.Printf("已创建 %s，管理与节点 token 已随机生成。\n", target)
 	if *comfyUI {
-		fmt.Println("已创建 runtime.toml 和 assets/comfyui/。启动后监听 0.0.0.0:8080，完整缓存约 33.8 GiB。")
-		fmt.Println("Client 只需配置 client_token；请勿分发管理 token。")
+		fmt.Println("已创建 runtime.toml 和 assets/comfyui/。启动后监听 0.0.0.0:8080，按需缓存，全部资源约 33.8 GiB。")
+		fmt.Println("Client 设置 server_url，并将 Server 的 client_token 填入 token；请勿分发管理 token。")
 	}
 	return nil
 }

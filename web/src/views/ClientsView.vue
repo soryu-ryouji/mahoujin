@@ -320,7 +320,7 @@ useResourcePolling(clients.load)
     <AppModal :open="dialog !== null" :title="target ? `部署管理 · ${target.clientId}` : '服务器资源'"
       :description="target ? `${clientAddress(target)} · ${target.online ? '在线' : '离线'}` : '查看中心缓存与执行配置。分配资源请在目标客户端打开部署管理。'"
       @close="dialog = null">
-      <ServerCatalogPanel v-if="dialog?.kind === 'catalog'" :catalog="clients.catalog" />
+      <ServerCatalogPanel v-if="dialog?.kind === 'catalog'" :catalog="clients.catalog" @refresh="clients.load(true)" />
       <ClientBundles v-else-if="target" :key="target.clientId" :client="target" :catalog="clients.catalog" @refresh="clients.load(true)" />
     </AppModal>
 

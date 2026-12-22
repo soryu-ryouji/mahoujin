@@ -200,7 +200,7 @@ func TestCorruptTransferAndCancellation(t *testing.T) {
 	defer srv.Close()
 	m.ConfigureServer(srv.URL, nil)
 	tr := transfer{m, &bundle.Pull{}, srv.Client()}
-	if err := tr.stage(t.Context(), f); err == nil {
+	if _, err := tr.stage(t.Context(), f); err == nil {
 		t.Fatal("accepted bad digest")
 	}
 	if _, err := m.root.Stat(filepath.Join(m.dir, f.SHA256+".part")); !os.IsNotExist(err) {
@@ -208,7 +208,7 @@ func TestCorruptTransferAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := tr.stage(ctx, f); err == nil {
+	if _, err := tr.stage(ctx, f); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	if _, err := m.root.Stat(f.Path); !os.IsNotExist(err) {

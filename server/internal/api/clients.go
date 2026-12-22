@@ -248,7 +248,9 @@ func (a *API) handleDeleteClient(writer http.ResponseWriter, request *http.Reque
 	}
 	if client.Deployment != nil {
 		delete(a.deployments.tickets, client.Deployment.ID)
+		a.catalog.Release(client.Deployment.ID)
 	}
+	a.catalog.Release("assigned:" + clientID)
 	a.monitor.remove(clientID)
 	a.logger.Info("离线 Client 已删除", "client_id", clientID)
 	writer.WriteHeader(http.StatusNoContent)

@@ -1,9 +1,15 @@
 package peer
 
 import (
+	"os"
 	"syscall"
 	"unsafe"
 )
+
+func singleLink(f *os.File, _ os.FileInfo) bool {
+	var data syscall.ByHandleFileInformation
+	return syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &data) == nil && data.NumberOfLinks == 1
+}
 
 func freeBytes(dir string) (uint64, error) {
 	path, err := syscall.UTF16PtrFromString(dir)

@@ -48,6 +48,11 @@ func RunHelper() error {
 	if err = copyFile(filepath.Join(stage, "candidate"), next, &p.Manifest); err != nil {
 		return err
 	}
+	// The verified copy is now durable. Release the download before taking
+	// the rollback copy, rather than holding three staged binaries at once.
+	if err = os.Remove(filepath.Join(stage, "candidate")); err != nil {
+		fmt.Fprintln(os.Stderr, "更新下载副本暂未释放，将随暂存目录清理", err)
+	}
 	if err = copyFile(live, backup, nil); err != nil {
 		return err
 	}

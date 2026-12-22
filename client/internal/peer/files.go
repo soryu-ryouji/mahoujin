@@ -139,6 +139,7 @@ func (m *Manager) fileInfo(ctx context.Context, path string) (bundle.File, error
 	item := bundle.File{Path: path, Size: fi.Size(), SHA256: digest}
 	m.cacheMu.Lock()
 	m.cache[path] = fingerprint{item, fi.ModTime().UnixNano()}
+	m.cacheDirty = true
 	m.cacheMu.Unlock()
 	return item, nil
 }
@@ -162,7 +163,12 @@ func (m *Manager) unchanged(f bundle.File) bool {
 func (m *Manager) saveIndex() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
+	if !m.cacheDirty {
+		return
+	}
 	if err := m.writePrivate("index.json", m.cache); err != nil {
 		m.log.Warn("保存文件索引失败", "error", err)
+		return
 	}
+	m.cacheDirty = false
 }

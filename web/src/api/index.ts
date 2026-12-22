@@ -22,6 +22,7 @@ export const summaryApi = {
 }
 
 export const clientsApi = {
+  cache: (bundles: string[]) => request<ServerCatalog>('/catalog/cache', { method: 'POST', body: JSON.stringify({ bundles }) }),
   deploy: (target: string, bundles: string[], replace = false) =>
     request<Deployment>('/deployments', { method: 'POST', body: JSON.stringify({ target, bundles, replace }) }),
   cancelDeployment: (id: string) =>

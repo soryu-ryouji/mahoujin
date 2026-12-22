@@ -136,11 +136,7 @@ func (m *Manager) installPlugins(ctx context.Context, plans []pluginPlan) error 
 	if err := m.ensureDir("custom_nodes"); err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp(filepath.Join(m.cfg.Root, m.dir), "plugins-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
+	var tmp string
 	// Keep every staging directory outside ComfyUI's module search path.
 	// A failed wheel installation must not expose a half-installed plugin.
 	staged := make(map[string]string)
@@ -149,6 +145,14 @@ func (m *Manager) installPlugins(ctx context.Context, plans []pluginPlan) error 
 			return err
 		} else if ok {
 			continue
+		}
+		if tmp == "" {
+			var err error
+			tmp, err = os.MkdirTemp(filepath.Join(m.cfg.Root, m.dir), "plugins-*")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmp)
 		}
 		work := filepath.Join(tmp, p.name)
 		src := filepath.Join(work, "source")

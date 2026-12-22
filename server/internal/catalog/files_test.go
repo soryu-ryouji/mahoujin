@@ -179,6 +179,34 @@ func TestDownloadDoesNotReplaceConcurrentImport(t *testing.T) {
 	}
 }
 
+func TestRecoverLinkedPartWithoutDeletingIndependentFiles(t *testing.T) {
+	const data = "model"
+	s := modelSource("recovered.gguf", data)
+	c := testFileCatalog(t, s)
+	path := filepath.Join(c.dir, s.Path)
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, path+".part"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.localSize(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".part"); !os.IsNotExist(err) {
+		t.Fatal("redundant link left behind", err)
+	}
+	if err := os.WriteFile(path+".part", []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.localSize(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path + ".part"); err != nil || string(got) != "other" {
+		t.Fatal("removed unrelated file", err)
+	}
+}
+
 func TestMatchingConcurrentImportWins(t *testing.T) {
 	const body = "valid model"
 	s := modelSource("weight.gguf", body)

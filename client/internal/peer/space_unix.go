@@ -2,7 +2,15 @@
 
 package peer
 
-import "syscall"
+import (
+	"os"
+	"syscall"
+)
+
+func singleLink(_ *os.File, info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 1
+}
 
 func freeBytes(dir string) (uint64, error) {
 	var stat syscall.Statfs_t

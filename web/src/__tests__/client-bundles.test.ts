@@ -1,10 +1,46 @@
 import { createApp, nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import ClientBundles from '../components/ClientBundles.vue'
+import ServerCatalogPanel from '../components/ServerCatalogPanel.vue'
 import { clientsApi } from '../api'
 import type { ClientInfo, Deployment } from '../types'
 
 describe('Server assignments', () => {
+  it('queues an uncached root or prefetches it separately without claiming an estimated size', async () => {
+    const client = { clientId: 'dest', online: true, sync: { resource: 'gpu' } } as ClientInfo
+    const catalog = { offers: [], uncached: [
+      { id: 'cache:base', name: 'base', version: '1', pipelines: [], files: [{ path: 'models/vae/a.gguf', size: 0, sha256: 'hash' }] },
+      { id: 'cache:root', name: 'root', version: '1', pipelines: [], files: null, dependsOn: ['cache:base'] },
+    ] }
+    const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
+    const cache = vi.spyOn(clientsApi, 'cache').mockResolvedValue(catalog)
+    const el = document.createElement('div')
+    const app = createApp(ClientBundles, { client, catalog })
+    const panel = createApp(ServerCatalogPanel, { catalog })
+    const info = document.createElement('div')
+    document.body.append(el, info)
+    app.mount(el)
+    panel.mount(info)
+    try {
+      el.querySelector<HTMLInputElement>('input[value="cache:root"]')!.click()
+      await nextTick()
+      expect(el.textContent).toContain('总大小待缓存后确定')
+      expect(el.textContent).toContain('自动包含：base')
+      el.querySelector('button')!.click()
+      expect(deploy).toHaveBeenCalledWith('dest', ['cache:root'], false)
+      expect(cache).not.toHaveBeenCalled()
+      info.querySelectorAll('button')[1].click()
+      expect(cache).toHaveBeenCalledWith(['cache:root'])
+    } finally {
+      app.unmount()
+      panel.unmount()
+      el.remove()
+      info.remove()
+      cache.mockRestore()
+      deploy.mockRestore()
+    }
+  })
+
   it('deploys models and runtimes without peers or extra credentials', async () => {
     const client = { clientId: 'dest', online: true, sync: { resource: 'gpu' } } as ClientInfo
     const catalog = { offers: ['models/vae/test.gguf', 'runtimes/test.7z'].map((path, i) => ({

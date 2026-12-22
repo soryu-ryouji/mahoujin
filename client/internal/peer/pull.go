@@ -140,28 +140,41 @@ func (t transfer) pipeline(ctx context.Context, f bundle.File) (model.PipelineIn
 	return d, nil
 }
 
-func (t transfer) stage(ctx context.Context, f bundle.File) error {
+func (t transfer) stage(ctx context.Context, f bundle.File) (localSource, error) {
+	if err := ctx.Err(); err != nil {
+		return localSource{}, err
+	}
 	name := filepath.Join(t.dir, f.SHA256+".part")
 	if err := t.ensureDir(t.dir); err != nil {
-		return err
+		return localSource{}, err
 	}
-	if fi, err := t.root.Lstat(name); err == nil && !fi.Mode().IsRegular() {
-		return errors.New("无效的暂存文件")
+	previous, err := t.root.Lstat(name)
+	flags := os.O_RDWR
+	switch {
+	case os.IsNotExist(err):
+		flags |= os.O_CREATE | os.O_EXCL
+	case err != nil:
+		return localSource{}, err
+	case !previous.Mode().IsRegular() || previous.Size() > f.Size:
+		return localSource{}, problem("暂存文件类型或大小异常，请核对分片")
 	}
-	out, err := t.root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
+	out, err := t.root.OpenFile(name, flags, 0600)
 	if err != nil {
-		return err
+		return localSource{}, err
 	}
 	defer out.Close()
-	offset, err := out.Seek(0, io.SeekEnd)
+	info, err := out.Stat()
+	if err != nil || !sameSource(t.root, name, info) || previous != nil && !os.SameFile(previous, info) {
+		return localSource{}, problem("暂存文件已改变")
+	}
+	// A crash after installing a hard link can leave a complete part. It is
+	// safe to verify that link, but never append to a shared file.
+	offset := info.Size()
+	if offset > f.Size || previous != nil && offset < f.Size && !singleLink(out, info) {
+		return localSource{}, problem("暂存文件已改变或存在硬链接，拒绝续写")
+	}
 	resumed := offset
 	usingMirror := t.pull.Mirror != ""
-	if err != nil {
-		return err
-	}
-	if offset > f.Size {
-		return problem("暂存文件大小异常")
-	}
 	t.progress("downloading", offset, offset)
 	for offset < f.Size {
 		n := min(bundle.ChunkSize, f.Size-offset)
@@ -172,59 +185,65 @@ func (t transfer) stage(ctx context.Context, f bundle.File) error {
 			return t.fetch(ctx, f, offset, n, out)
 		})
 		if err != nil {
-			return err
+			return localSource{}, err
 		}
 		offset += n
 		t.progress("downloading", n, 0)
 	}
 	t.progress("verifying", 0, 0)
 	if err := out.Sync(); err != nil {
-		return err
+		return localSource{}, err
 	}
 	if _, err = out.Seek(0, io.SeekStart); err != nil {
-		return err
+		return localSource{}, err
+	}
+	info, err = out.Stat()
+	if err != nil || info.Size() != f.Size {
+		return localSource{}, problem("暂存文件大小发生变化")
 	}
 	digest, err := hash(ctx, out)
 	if err != nil {
-		return err
+		return localSource{}, err
 	}
 	if err = out.Close(); err != nil {
-		return err
+		return localSource{}, err
+	}
+	if !sameSource(t.root, name, info) {
+		return localSource{}, problem("校验期间暂存文件发生变化")
 	}
 	if digest != f.SHA256 {
 		if err := t.root.Remove(name); err != nil {
-			return err
+			return localSource{}, err
 		}
 		if usingMirror || resumed > 0 {
 			t.progress("downloading", -f.Size, -resumed)
 			t.pull.Mirror = ""
 			return t.stage(ctx, f)
 		}
-		return problem("文件摘要不一致，已丢弃损坏的分片")
+		return localSource{}, problem("文件摘要不一致，已丢弃损坏的分片")
 	}
-	return nil
+	return localSource{name, info}, nil
 }
 
-// Hard-link only a fully verified, closed staging file on the same volume.
-// Unlike Rename this cannot replace a new file created by a concurrent user.
-func (t transfer) install(f bundle.File) error {
+// Hard-link only verified content. Unlike Rename this cannot replace a
+// new file created by a concurrent manual import.
+func (t transfer) install(f bundle.File, source localSource) error {
 	name := filepath.FromSlash(f.Path)
 	if err := t.ensureDir(filepath.Dir(name)); err != nil {
 		return err
 	}
-	part := filepath.Join(t.dir, f.SHA256+".part")
-	if err := t.checkPath(part, false); err != nil {
+	if err := t.checkPath(source.path, false); err != nil || !sameSource(t.root, source.path, source.info) {
+		return problem("安装前文件发生变化：" + f.Path)
+	}
+	if err := t.link(source.path, name); err != nil {
 		return err
 	}
-	if err := os.Link(filepath.Join(t.cfg.Root, part), filepath.Join(t.cfg.Root, name)); err != nil {
-		return err
-	}
-	fi, err := t.root.Lstat(name)
-	if err != nil {
-		return err
+	if !sameSource(t.root, name, source.info) {
+		return problem("安装时文件发生变化：" + f.Path)
 	}
 	t.cacheMu.Lock()
-	t.cache[f.Path] = fingerprint{f, fi.ModTime().UnixNano()}
+	t.cache[f.Path] = fingerprint{f, source.info.ModTime().UnixNano()}
+	t.cacheDirty = true
 	t.cacheMu.Unlock()
 	return nil
 }
@@ -298,26 +317,36 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 		}
 	}
 	var missing []bundle.File
-	var needed int64
-	staged := map[string]bool{}
+	keep := make(map[string]bool)
 	for _, f := range files {
+		keep[f.SHA256] = true
 		current, err := m.fileInfo(ctx, f.Path)
 		switch {
 		case os.IsNotExist(err):
 			missing = append(missing, f)
-			if !staged[f.SHA256] {
-				staged[f.SHA256] = true
-				needed += f.Size
-				if fi, err := m.root.Lstat(filepath.Join(m.dir, f.SHA256+".part")); err == nil && fi.Mode().IsRegular() {
-					needed -= min(fi.Size(), f.Size)
-				}
-			}
 		case err != nil:
 			return nil, err
 		case current != f:
 			return nil, problem("存在同名不同内容的文件，已拒绝覆盖：" + f.Path)
 		default:
 			t.progress("checking", f.Size, f.Size)
+		}
+	}
+	m.cleanupScratch(time.Now(), keep)
+	sources, err := m.reusableModels(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	var needed int64
+	staged := map[string]bool{}
+	for _, f := range missing {
+		if _, ok := sources[f.SHA256]; ok || staged[f.SHA256] {
+			continue
+		}
+		staged[f.SHA256] = true
+		needed += f.Size
+		if fi, err := m.root.Lstat(filepath.Join(m.dir, f.SHA256+".part")); err == nil && fi.Mode().IsRegular() {
+			needed -= min(fi.Size(), f.Size)
 		}
 	}
 	if needed > 0 {
@@ -329,27 +358,37 @@ func (m *Manager) prepare(ctx context.Context, p *bundle.Pull) ([]installed, err
 			return nil, problem("可用空间不足，未开始下载")
 		}
 	}
-	clear(staged)
 	for _, f := range missing {
-		if staged[f.SHA256] {
+		if _, ok := sources[f.SHA256]; ok {
 			t.progress("downloading", f.Size, f.Size)
 			continue
 		}
-		if err := t.stage(ctx, f); err != nil {
+		source, err := t.stage(ctx, f)
+		if err != nil {
 			return nil, err
 		}
-		staged[f.SHA256] = true
+		sources[f.SHA256] = source
 	}
 	for _, f := range missing {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := t.install(f); err != nil {
+		if err := t.install(f, sources[f.SHA256]); err != nil {
 			return nil, err
 		}
 	}
-	for digest := range staged {
-		_ = m.root.Remove(filepath.Join(m.dir, digest+".part"))
+	// A previous attempt may have linked files but crashed before unlinking
+	// the part. A verified local model can also supersede a partial download.
+	if err := m.checkPath(m.dir, false); err != nil {
+		return nil, err
+	}
+	for digest := range keep {
+		part := filepath.Join(m.dir, digest+".part")
+		if fi, err := m.root.Lstat(part); err == nil && fi.Mode().IsRegular() {
+			if err := m.root.Remove(part); err != nil {
+				m.log.Warn("移除已安装的分片失败", "error", err)
+			}
+		}
 	}
 	m.saveIndex()
 	t.progress("verifying", 0, 0)

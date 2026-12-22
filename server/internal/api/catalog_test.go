@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mahoujin/contracts/bundle"
 	"mahoujin/server/internal/catalog"
@@ -55,8 +57,11 @@ path='models/vae/file.gguf'
 	if err := os.WriteFile(file, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := catalog.Load(file)
+	c, err := catalog.Open(file)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(root, "assets/comfyui/models/vae"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(root, "assets/comfyui/models/vae/file.gguf"), data, 0600); err != nil {
@@ -97,14 +102,62 @@ path='models/vae/file.gguf'
 	if beat(h).Pull != nil {
 		t.Fatal("offered uncached files")
 	}
-	c.Run(t.Context(), slog.New(slog.DiscardHandler))
-	if beat(h).Pull != nil {
-		t.Fatal("registration triggered a deployment")
+	cold := c.Snapshot().Uncached
+	if len(cold) != 2 || len(c.Snapshot().Pending) != 0 {
+		t.Fatal("registration triggered a download")
+	}
+	body, _ := json.Marshal(bundle.Request{Target: h.ClientID, Bundles: []string{cold[1].Revision}})
+	res := performRequest(app, "POST", "/api/v1/deployments", string(body), "admin")
+	assertStatus(t, res, 202)
+	var queued bundle.Deployment
+	if err := json.Unmarshal(res.Body.Bytes(), &queued); err != nil || len(queued.CacheRefs) != 2 || len(queued.Bundles) != 0 || queued.Total != 0 || beat(h).Pull != nil {
+		t.Fatal("premature grant for uncached plan", queued, err)
+	}
+	assertStatus(t, performRequest(app, "POST", "/api/v1/deployments/"+queued.ID+"/cancel", "", "admin"), 200)
+	if len(c.Snapshot().Pending) != 0 {
+		t.Fatal("cancelled download still queued")
+	}
+	res = performRequest(app, "POST", "/api/v1/deployments", string(body), "admin")
+	assertStatus(t, res, 202)
+	if err := json.Unmarshal(res.Body.Bytes(), &queued); err != nil {
+		t.Fatal(err)
+	}
+	// Restart while there are no executable revisions yet.
+	c, err = catalog.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := db.Deployments(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Restore(plans)
+	app.SetCatalog(c)
+	if len(c.Snapshot().Pending) != 2 {
+		t.Fatal("cache request was lost on restart")
+	}
+	cacheBody := fmt.Sprintf(`{"bundles":[%q]}`, cold[1].Revision)
+	assertStatus(t, performRequest(app, "POST", "/api/v1/catalog/cache", cacheBody, "worker"), 401)
+	assertStatus(t, performRequest(app, "POST", "/api/v1/catalog/cache", cacheBody, "admin"), 202)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run(ctx, slog.New(slog.DiscardHandler)) }()
+	defer func() { stop(); <-done }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(c.Snapshot().Offers) != 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 	offers := c.Snapshot().Offers
 	if len(offers) != 2 || offers[1].Name != "starter" {
 		t.Fatal(offers)
 	}
+	if pull := beat(h).Pull; pull == nil || pull.ID != queued.ID || len(pull.Manifests) != 2 || !pull.Manifests[1].Valid() {
+		t.Fatal("cached deployment did not resume", pull)
+	}
+	if saved, err := db.Deployment(t.Context(), h.ClientID); err != nil || saved.Total != int64(len(data)) || len(saved.Bundles) != 2 {
+		t.Fatal("did not persist exact lock", saved, err)
+	}
+	assertStatus(t, performRequest(app, "POST", "/api/v1/deployments/"+queued.ID+"/cancel", "", "admin"), 200)
 	deploy := func(target string, status int) bundle.Deployment {
 		t.Helper()
 		body, _ := json.Marshal(bundle.Request{Target: target, Bundles: []string{offers[1].Revision}})

@@ -49,6 +49,7 @@ type Manager struct {
 	session      string
 	cacheMu      sync.Mutex
 	cache        map[string]fingerprint
+	cacheDirty   bool
 }
 
 func New(ctx context.Context, id, token string, resources []resource.Resource, log *slog.Logger) (*Manager, error) {
@@ -87,6 +88,7 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 			m.inventory.Installed = nil
 			m.restoring = false
 		}
+		m.cleanupScratch(time.Now(), nil)
 		return m, nil
 	}
 	return nil, nil

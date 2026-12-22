@@ -1,6 +1,6 @@
 # Mahoujin Server · 运行时配置。资源按运行时放在 assets/<运行时名>/。
 # 每个运行时下的 pipelines、entries、assets 共用名称空间，depends_on 按 name 引用。
-# 启用后会后台下载所有列出的文件（按摘要去重约 33.8 GiB）；只保留需要且允许分发的包。
+# 按分配或手动预缓存下载所选包及依赖（全部去重约 33.8 GiB）；只保留允许分发的包。
 # Client 通过 client_token 鉴权后取得 Server 下发的资源策略。
 # Server 从 assets/comfyui/ 读取管线，按各文件的 path 保存到 runtimes/、plugins/、models/ 等目录。
 # 可手动放入同名文件，启动后通过 SHA-256 校验即复用；内容不符时不覆盖。

@@ -108,7 +108,7 @@ release/
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080` 且会下载全部资源（按摘要去重约 33.8 GiB）**，只在可信网络开放，按需先裁剪 `release/runtime.toml`。初始化和检查均不下载。
+重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080`**，只在可信网络开放。Server 按分配或手动预缓存下载所选包及依赖，不会在首次启动时下载全部资源（全部去重约 33.8 GiB）。`--check-config` 只读，不创建目录、数据库或下载文件。
 
 ```powershell
 .\release\mahoujin.exe init-config --comfyui .\release
@@ -158,7 +158,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 
 ## 局域网部署资源包
 
-在 Server 的 `runtime.toml` 中指定上游下载链接、SHA-256 和相对安装路径。Server 和 Client 都按清单的 `path` 将文件放在各自的 `assets/comfyui/` 下，按 `runtimes/`、`plugins/`、`models/` 分类。工作流 `pipelines/` 只在 Server 配置。可在启动前[手动放入已有文件](docs/server-catalog.md#手动导入与下载目录)，校验通过后直接复用。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/assets/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
+在 Server 的 `runtime.toml` 中指定上游下载链接、SHA-256 和相对安装路径。Server 和 Client 都按清单的 `path` 将文件放在各自的 `assets/comfyui/` 下，按 `runtimes/`、`plugins/`、`models/` 分类。工作流 `pipelines/` 只在 Server 配置。可在启动前[手动放入已有文件](docs/server-catalog.md#手动导入与下载目录)，校验通过后直接复用。目录用 `depends_on` 声明包依赖，不预设机器。在 Web 给在线 Client 选包后，Server 按需缓存并校验，Client 再主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/assets/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
 
 ## 连接执行机
 
@@ -234,7 +234,7 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/assets/comfyui/README.md)。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
+1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/assets/comfyui/README.md)。可先在 Web「服务器资源」预缓存需要的包，或在分配时自动缓存。
 2. 按[连接执行机](#连接执行机)填写 Server 地址和节点 token，启动 Client，确认其稳定的 `client_id` 和 `host_id`。
 3. 在“客户端”页选择在线 Client，分配管线；确认依赖、版本及安装状态后检查可用资源。
 4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看生成进度和执行结果。网格、列表和详情会在有任务运行时约每 2 秒刷新。ComfyUI 上报步数时显示当前工作流节点、步数与百分比，不代表整单完成度；旧版 Client 或不支持进度的节点只显示可确认的阶段。API 见 [任务查询](server/README.md#5-提交任务)。

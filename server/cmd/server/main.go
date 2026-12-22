@@ -92,12 +92,9 @@ func run(logger *slog.Logger, options commandOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(absoluteDataDir, 0o750); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
-	}
 	var resources *catalog.Catalog
 	if options.runtimeFile != "" {
-		resources, err = catalog.Load(options.runtimeFile, options.token, options.clientToken)
+		resources, err = catalog.Open(options.runtimeFile, options.token, options.clientToken)
 		if err != nil {
 			return fmt.Errorf("加载资源目录: %w", err)
 		}
@@ -106,8 +103,16 @@ func run(logger *slog.Logger, options commandOptions) error {
 		logger.Warn("未配置 client token", "hint", "未启用 Client 心跳，无法接收执行能力")
 	}
 	if options.checkConfig {
-		logger.Info("配置检查通过，未启动服务或下载资源", "catalog_enabled", resources != nil, "bundles", len(resources.Snapshot().Pending))
+		if info, err := os.Stat(absoluteDataDir); err == nil && !info.IsDir() {
+			return fmt.Errorf("data_dir 不是目录：%s", absoluteDataDir)
+		} else if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		logger.Info("配置检查通过，未写入文件或下载资源", "catalog_enabled", resources != nil, "bundles", len(resources.Snapshot().Uncached))
 		return nil
+	}
+	if err := os.MkdirAll(absoluteDataDir, 0o750); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
 	}
 	databasePath := strings.TrimSpace(options.database)
 	if databasePath == "" {
@@ -146,6 +151,11 @@ func run(logger *slog.Logger, options commandOptions) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if resources != nil {
+		plans, err := database.Deployments(ctx)
+		if err != nil {
+			return fmt.Errorf("读取已分配资源: %w", err)
+		}
+		resources.Restore(plans)
 		done := make(chan struct{})
 		go func() { defer close(done); resources.Run(ctx, logger) }()
 		defer func() { stop(); <-done }()

@@ -2,12 +2,29 @@
 import { computed, ref } from 'vue'
 import { Search } from 'lucide-vue-next'
 import type { ServerCatalog } from '../types'
-import { formatBytes } from '../utils/format'
+import { errorMessage, formatBytes } from '../utils/format'
+import { clientsApi } from '../api'
 
 const props = defineProps<{ catalog: ServerCatalog }>()
+const emit = defineEmits<{ refresh: [] }>()
 const query = ref('')
+const caching = ref(false)
+const error = ref('')
+async function cache(id: string) {
+  caching.value = true
+  error.value = ''
+  try {
+    await clientsApi.cache([id])
+    emit('refresh')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    caching.value = false
+  }
+}
 const packages = computed(() => {
-  const { offers, pipelineAliases } = props.catalog
+  const { pipelineAliases, uncached = [] } = props.catalog
+  const offers = [...props.catalog.offers, ...uncached]
   const names = new Map(offers.map(pack => [pack.id, pack.name]))
   const keyword = query.value.trim().toLowerCase()
   return offers.map(pack => {
@@ -16,7 +33,7 @@ const packages = computed(() => {
     const files = pack.files ?? []
     const size = files.reduce((sum, f) => sum + f.size, 0)
     const label = pipelines.length ? '管线' : files.length ? '资源' : '组合'
-    return { pack, dependencies, pipelines, files, size, label }
+    return { pack, dependencies, pipelines, files, size, label, cold: uncached.includes(pack) }
   }).filter(({ pack, dependencies, pipelines, files }) =>
     [pack.name, pack.version, ...dependencies, ...pipelines, ...pack.pipelines.map(p => p.path), ...files.map(f => f.path)]
       .some(value => value.toLowerCase().includes(keyword)))
@@ -38,22 +55,25 @@ const packages = computed(() => {
       <p v-for="info in catalog.pending" :key="info">{{ info }}</p>
     </details>
     <div class="catalog-tools">
-      <strong>已就绪 · {{ catalog.offers.length }}</strong>
+      <strong>已就绪 · {{ catalog.offers.length }}<template v-if="catalog.uncached?.length"> · 按需缓存 {{ catalog.uncached.length }}</template></strong>
       <div class="search-input">
         <Search :size="15" />
         <input v-model="query" type="search" aria-label="搜索服务器资源" placeholder="搜索资源包、管线或文件" />
       </div>
     </div>
+    <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="!packages.length" class="empty">{{ query.trim() ? '没有匹配的资源' : '暂无可部署的资源包' }}</p>
-    <details v-for="{ pack, dependencies, pipelines, files, size, label } in packages" :key="pack.id" class="catalog-pack">
+    <details v-for="{ pack, dependencies, pipelines, files, size, label, cold } in packages" :key="pack.id" class="catalog-pack">
       <summary>
         <span class="tag tag--accent">{{ label }}</span>
         <span class="name">{{ pack.name }} <small>v{{ pack.version }}</small></span>
-        <small v-if="size">{{ formatBytes(size) }}</small>
+        <small v-if="cold">按需缓存</small>
+        <small v-else-if="size">{{ formatBytes(size) }}</small>
       </summary>
+      <button v-if="cold" class="button button--secondary button--small" :disabled="caching" @click="cache(pack.id)">预缓存此包及依赖</button>
       <p v-if="pipelines.length">{{ pipelines.join('、') }}</p>
       <p v-if="dependencies.length">依赖：{{ dependencies.join('、') }}</p>
-      <p v-for="file in files" :key="file.path" class="file"><span>{{ file.path }}</span><small>{{ formatBytes(file.size) }}</small></p>
+      <p v-for="file in files" :key="file.path" class="file"><span>{{ file.path }}</span><small v-if="file.size">{{ formatBytes(file.size) }}</small></p>
     </details>
   </div>
 </template>

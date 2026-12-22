@@ -62,8 +62,10 @@ func TestInitComfyUIDeployment(t *testing.T) {
 	if err := run(slog.Default(), opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "data", "mahoujin.db")); !os.IsNotExist(err) {
-		t.Fatal("check-config must not open a database")
+	for _, name := range []string{"data", "assets/comfyui/models", "assets/comfyui/runtimes", "assets/comfyui/plugins"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatal("check-config wrote to disk", name)
+		}
 	}
 	if err := runInitConfig([]string{"--comfyui", "--force", dir}); err == nil {
 		t.Fatal("force should not overwrite a deployment")

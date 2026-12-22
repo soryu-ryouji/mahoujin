@@ -66,6 +66,9 @@ func New(once bool, log *slog.Logger) (*Client, error) {
 		c.status.Target = c.failed
 		c.status.Message = "新版本未通过启动验证，已恢复原程序"
 	}
+	if c.trial == "" {
+		cleanupAttempts(c.root, time.Now(), log)
+	}
 	return c, nil
 }
 
@@ -97,7 +100,9 @@ func (c *Client) reset() {
 		c.downloaded = nil
 	}
 	if c.stage != "" {
-		os.RemoveAll(c.stage)
+		if err := os.RemoveAll(c.stage); err != nil {
+			c.log.Warn("清理更新暂存目录失败", "error", err)
+		}
 		c.stage = ""
 	}
 	c.manifest = release.Manifest{}
@@ -131,6 +136,7 @@ func (c *Client) Advance(ctx context.Context, server, token string, m *release.M
 			return false, err
 		}
 		c.trial = ""
+		cleanupAttempts(c.root, time.Now(), c.log)
 		c.status.State = "idle"
 		c.log.Info("Client 更新验证成功", "version", Version)
 		return false, nil
@@ -203,6 +209,9 @@ func (c *Client) startDownload(ctx context.Context, server, token string, m rele
 	dir := filepath.Join(c.root, "updates")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("更新目录无效或为链接")
 	}
 	stage, err := os.MkdirTemp(dir, "attempt-")
 	if err != nil {

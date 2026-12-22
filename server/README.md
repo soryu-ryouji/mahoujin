@@ -4,11 +4,11 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 
 ## 运行配置
 
-在新的发布目录中运行一次初始化。程序内置[正式部署配置](deploy/)，无需复制示例或手填 token。使用 `--comfyui` 生成的配置启动服务时监听 `0.0.0.0:8080`，请限制在可信网络；**启动后将缓存全部资源，按摘要去重约 33.8 GiB**。只需本机监控时省略 `--comfyui`，默认监听 `127.0.0.1:8080`。
+在新的发布目录中运行一次初始化。程序内置[正式部署配置](deploy/)，无需复制示例或手填 token。使用 `--comfyui` 生成的配置启动服务时监听 `0.0.0.0:8080`，请限制在可信网络；资源按分配或预缓存请求下载，全部缓存按摘要去重约 33.8 GiB。只需本机监控时省略 `--comfyui`，默认监听 `127.0.0.1:8080`。
 
 ```powershell
 ./mahoujin.exe init-config --comfyui .
-# 按需裁剪 runtime.toml，再离线检查；检查不启动服务、不开数据库、不下载。
+# 按需裁剪 runtime.toml，再只读检查；不创建目录、不启动服务、不开数据库、不下载。
 ./mahoujin.exe --check-config
 ./mahoujin.exe
 ```
@@ -55,7 +55,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-`init-config --comfyui` 已配置 `runtime_file`、上游链接和校验值。将 Server 的 `client_token` 填入 Client 的 `token` 即可，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `runtime.toml` 旁的 `assets/comfyui/<path>`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
+`init-config --comfyui` 已配置 `runtime_file`、上游链接和校验值。将 Server 的 `client_token` 填入 Client 的 `token` 即可，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 复查已有缓存。管理员在 Web 选择在线 Client 并分配资源包，Server 只下载缺少的包及其依赖，校验后保存在 `runtime.toml` 旁的 `assets/comfyui/<path>`。也可在「服务器资源」提前缓存，无需 Client 上线。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
 
 ## Client 版本
 
@@ -153,7 +153,8 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/nodes/{id}/check` | 立即通过 Client 执行接口 健康检查并返回最新资源 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `GET /api/v1/client/updates/{platform}/{sha256}` | 下载对应平台当前发布的 Client，仅接受 Client token |
-| `GET /api/v1/catalog` | 获取 Server 缓存的资源包、按管线摘要索引的用途说明 `pipelineDescriptions`、显示别名 `pipelineAliases` 及未就绪原因 |
+| `GET /api/v1/catalog` | 获取已就绪的 `offers`、按需缓存的 `uncached`、管线用途 `pipelineDescriptions`、别名 `pipelineAliases` 和待就绪原因 |
+| `POST /api/v1/catalog/cache` | 管理员预缓存所选资源及依赖，传 `{"bundles":["<包 id>"]}`，不改变分配 |
 | `POST /api/v1/deployments` | 向在线 Client 追加或替换中心分配。`replace: true` 配合 `bundles: []` 清空分配 |
 | `POST /api/v1/deployments/{id}/cancel` | 取消尚未开始激活的资源包部署 |
 | `POST /api/v1/client/heartbeat` | Client 握手、回报实际状态、领取执行配置及分配计划 |

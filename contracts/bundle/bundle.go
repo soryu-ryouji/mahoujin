@@ -243,9 +243,13 @@ type Request struct {
 
 type Deployment struct {
 	// The previous confirmed lock survives failed, cancelled and pending changes.
-	Assigned  map[string]string `json:"assigned,omitempty"`
-	Repair    bool              `json:"repair,omitempty"`
-	ProfileID string            `json:"profileId,omitempty"`
+	Assigned map[string]string `json:"assigned,omitempty"`
+	Repair   bool              `json:"repair,omitempty"`
+	// Server-only template locks survive missing cache files and restarts.
+	// These are not executable revisions and never appear in a Pull.
+	CacheRefs    []string `json:"cacheRefs,omitempty"`
+	AssignedRefs []string `json:"assignedRefs,omitempty"`
+	ProfileID    string   `json:"profileId,omitempty"`
 	Request
 	Status
 	Resource  string   `json:"resource"`

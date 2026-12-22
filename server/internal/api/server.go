@@ -61,6 +61,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("DELETE /api/v1/clients/{id}", a.handleDeleteClient)
 	mux.HandleFunc("GET /api/v1/catalog", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.catalog.Snapshot()) })
 	mux.HandleFunc("GET "+bundle.ServerPrefix+"{id}/{digest}", a.handleCatalogBlob)
+	mux.HandleFunc("POST /api/v1/catalog/cache", a.handleCache)
 	mux.HandleFunc("POST /api/v1/deployments", a.handleDeploy)
 	mux.HandleFunc("POST /api/v1/deployments/{id}/cancel", a.handleCancelDeployment)
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)

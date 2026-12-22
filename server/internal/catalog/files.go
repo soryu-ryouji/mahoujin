@@ -15,6 +15,10 @@ import (
 // Only validated manifest paths reach here. Reserve the final name and its
 // partial download before creating directories, including on Windows.
 func (c *Catalog) prepareFiles() error {
+	return c.layout(true)
+}
+
+func (c *Catalog) layout(create bool) error {
 	c.paths = make(map[string][]string)
 	reserved := make(map[string]string) // case-insensitive name -> original spelling
 	for _, b := range c.cfg.bundles {
@@ -54,16 +58,21 @@ func (c *Catalog) prepareFiles() error {
 			}
 		}
 	}
-	if err := os.MkdirAll(c.dir, 0700); err != nil {
-		return err
+	if create {
+		if err := os.MkdirAll(c.dir, 0700); err != nil {
+			return err
+		}
 	}
 	root, err := os.OpenRoot(c.dir)
+	if !create && os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	for name := range files {
-		if err := assetParents(root, name, true); err != nil {
+		if err := assetParents(root, name, create); err != nil && (create || !os.IsNotExist(err)) {
 			return fmt.Errorf("准备资源目录 %s: %w", name, err)
 		}
 	}
@@ -85,6 +94,9 @@ func assetParents(root *os.Root, name string, create bool) error {
 				return err
 			}
 			info, err = root.Lstat(dir)
+		}
+		if !create && os.IsNotExist(err) {
+			return err
 		}
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("资源目录不可用或包含链接")

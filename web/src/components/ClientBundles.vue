@@ -21,7 +21,8 @@ const labels: Record<Deployment['state'], string> = {
 }
 const plan = computed(() => props.client.deployment)
 const active = computed(() => plan.value && !['complete', 'cancelled', 'failed'].includes(plan.value.state))
-const offers = computed(() => props.catalog.offers)
+const offers = computed(() => [...props.catalog.offers, ...(props.catalog.uncached ?? [])])
+const cold = computed(() => new Set(props.catalog.uncached?.map(m => m.id)))
 const assigned = computed(() => Object.entries(plan.value?.assigned ?? {}))
 const installedOffers = computed(() => {
   const ids = new Set(props.client.sync?.installed)
@@ -96,15 +97,18 @@ const preview = computed(() => {
   const needsPython = paths.some(path => path.endsWith('.whl'))
     && !paths.some(path => path.startsWith('runtimes/')) && !props.client.sync?.externalPython
   const issue = needsPython ? '安装 wheel 需要同时分配便携运行时或配置本机 plugin_python。' : ''
-  return { total, reusable, dependencies, kept, removed, missing, issue }
+  return { total, reusable, dependencies, kept, removed, missing, issue, needsCache: packs.some(p => cold.value.has(p.id)) }
 })
 watch([() => props.client.clientId, () => plan.value?.id], () => {
   mode.value = 'add'
   selected.value = []
 })
 watch([mode, selected, () => picked.value.map(c => c.m.id).join(','), () => preview.value.removed.join(',')], () => { confirmed.value = false; error.value = '' })
+// A background prefetch changes a provisional ID into a real revision. Do not
+// silently submit fewer roots or turn a replacement into an empty assignment.
+const outdated = computed(() => selected.value.length !== picked.value.length)
 async function submit(cancelId?: string) {
-  if (!cancelId && (preview.value.issue || preview.value.missing.length
+  if (!cancelId && (outdated.value || preview.value.issue || preview.value.missing.length
     || (preview.value.removed.length && !confirmed.value) || (!picked.value.length && mode.value !== 'replace'))) return
   busy.value = true
   error.value = ''
@@ -154,7 +158,8 @@ async function submit(cancelId?: string) {
             <input type="checkbox" :value="m.id" :checked="selected.includes(m.id) || included.has(m.id)"
               :disabled="busy || !!reason || included.has(m.id)" @change="toggle(m.id)" />
             <span>{{ m.name }} · {{ m.version }}
-              <b v-if="client.sync.installed?.includes(m.id)">已安装</b>
+              <b v-if="cold.has(m.id)">按需缓存</b>
+              <b v-else-if="client.sync.installed?.includes(m.id)">已安装</b>
               <b v-else-if="pipelines.length === 1 && installedPipelines.has(pipelines[0].sha256)">管线已装</b>
               <small v-if="included.has(m.id)">随所选资源包自动部署</small>
               <small v-if="description" :title="description">{{ selected.includes(m.id) ? description : description.split('。')[0] }}</small>
@@ -165,14 +170,16 @@ async function submit(cancelId?: string) {
             </span>
           </label>
         </details>
-        <section v-if="picked.length || mode === 'replace'" class="selection" aria-label="部署预览">
+        <p v-if="outdated" role="alert" class="blocked">所选资源的缓存状态或版本已变化。<button class="button button--secondary button--small" @click="selected = []">重新选择</button></p>
+        <section v-else-if="picked.length || mode === 'replace'" class="selection" aria-label="部署预览">
           <p>已选：{{ picked.map(c => c.m.name).join('、') || '无，清空分配' }}</p>
           <p v-if="preview.kept.length">保留：{{ preview.kept.join('、') }}</p>
           <p v-if="preview.missing.length" class="blocked">旧版本未就绪，请一并升级或替换：{{ preview.missing.join('、') }}</p>
           <label v-if="preview.removed.length" class="blocked"><input v-model="confirmed" type="checkbox" />确认撤下 {{ preview.removed.join('、') }}，不删除本机文件或终止服务。</label>
           <p v-if="preview.issue" class="blocked" role="alert">{{ preview.issue }}</p>
           <p v-if="preview.dependencies.length">自动包含：{{ preview.dependencies.join('、') }}</p>
-          <p v-if="preview.total">文件合计 {{ formatBytes(preview.total) }}<template v-if="preview.reusable">，预计复用 {{ formatBytes(preview.reusable) }}</template>（不含管线 JSON）。</p>
+          <p v-if="preview.needsCache">Server 将先下载并校验缺少的资源及依赖，完成后自动部署。总大小待缓存后确定。</p>
+          <p v-else-if="preview.total">文件合计 {{ formatBytes(preview.total) }}<template v-if="preview.reusable">，预计复用 {{ formatBytes(preview.reusable) }}</template>（不含管线 JSON）。</p>
           <p>激活前会暂停派单，等待在途任务结束。</p>
           <button class="button" :class="picked.length ? 'button--primary' : 'button--danger'" :disabled="busy || !!preview.issue || !!preview.missing.length || (!!preview.removed.length && !confirmed)" @click="submit()">{{ picked.length ? '部署到' : '清空分配' }} {{ client.clientId }}</button>
         </section>

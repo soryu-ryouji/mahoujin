@@ -51,7 +51,7 @@ func dependencyOrder(packs []pack) ([]pack, error) {
 	return ordered, nil
 }
 
-// Sign resolved revisions, not names. Updating a dependency changes the
+// Pin resolved revisions, not names. Updating a dependency changes the
 // revision of every parent, even if its own files and version are unchanged.
 func (p pack) dependencyIDs(available map[string]bundle.Manifest) ([]string, string) {
 	var ids []string
@@ -77,6 +77,10 @@ func (c *Catalog) Select(ids []string) ([]bundle.Manifest, error) {
 		}
 		c.mu.RUnlock()
 	}
+	return expand(ids, byID)
+}
+
+func expand(ids []string, byID map[string]bundle.Manifest) ([]bundle.Manifest, error) {
 	var out []bundle.Manifest
 	seen := map[string]bool{}
 	var add func(string) bool

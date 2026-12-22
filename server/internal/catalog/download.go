@@ -101,6 +101,9 @@ func downloadClient() *http.Client {
 }
 
 func (c *Catalog) cache(ctx context.Context, s source) (int64, error) {
+	if err := os.MkdirAll(c.dir, 0700); err != nil {
+		return 0, err
+	}
 	root, err := os.OpenRoot(c.dir)
 	if err != nil {
 		return 0, errors.New("无法打开资源根目录")
@@ -129,14 +132,23 @@ func (c *Catalog) cache(ctx context.Context, s source) (int64, error) {
 	} else if err != nil {
 		return 0, localConflict(err)
 	}
+	return c.remember(root, s.Path, info), nil
+}
+
+func (c *Catalog) remember(root *os.Root, path string, info os.FileInfo) int64 {
+	// Recover a crash between linking a verified file and removing its part.
+	// A different (possibly resumable) sibling is not ours to delete here.
+	if part, err := root.Lstat(path + ".part"); err == nil && sameFile(info, part) {
+		_ = removePart(root, path+".part", info)
+	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.verified == nil {
 		c.verified = make(map[string]os.FileInfo)
 	}
-	c.verified[s.Path] = info
-	delete(c.mismatched, s.Path)
-	c.mu.Unlock()
-	return info.Size(), nil
+	c.verified[path] = info
+	delete(c.mismatched, path)
+	return info.Size()
 }
 
 func localConflict(err error) error {

@@ -22,6 +22,27 @@ type deploymentQueue struct {
 	tickets map[string]string
 }
 
+func (a *API) handleCache(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Bundles []string `json:"bundles"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		a.handleError(w, err)
+		return
+	}
+	if a.catalog == nil || len(req.Bundles) == 0 || len(req.Bundles) > 32 {
+		a.handleError(w, invalid("请选择 1–32 个目录资源包"))
+		return
+	}
+	packs, err := a.catalog.Plan(req.Bundles)
+	if err != nil {
+		a.handleError(w, invalid("%s", err))
+		return
+	}
+	a.catalog.Request("", packs)
+	writeJSON(w, http.StatusAccepted, a.catalog.Snapshot())
+}
+
 func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	var req bundle.Request
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -42,7 +63,7 @@ func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		a.handleError(w, invalid("目标未上线或尚未完成 Server 配置同步"))
 		return
 	}
-	selected, err := a.catalog.Select(req.Bundles)
+	selected, err := a.catalog.Plan(req.Bundles)
 	if err != nil {
 		a.handleError(w, invalid("%s", err))
 		return
@@ -59,7 +80,7 @@ func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if old.ProfileID == "" || old.Resource != t.Sync.Resource {
-		old.Assigned = nil
+		old.Assigned, old.AssignedRefs = nil, nil
 	}
 	if !req.Replace && len(old.Assigned) > 0 {
 		selected, err = a.catalog.Merge(old.Assigned, selected)
@@ -73,12 +94,19 @@ func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		a.handleError(w, err)
 		return
 	}
-	d.Assigned = old.Assigned
-	delete(a.deployments.tickets, old.ID)
+	d.Assigned, d.AssignedRefs = old.Assigned, old.AssignedRefs
+	d.CacheRefs = a.catalog.CacheRefs(selected)
+	if catalog.NeedsCache(selected) {
+		d.Bundles, d.Total = nil, 0
+		d.Message = "等待 Server 缓存所选资源和依赖"
+	}
 	if err := a.store.SaveDeployment(r.Context(), d); err != nil {
 		a.handleError(w, err)
 		return
 	}
+	delete(a.deployments.tickets, old.ID)
+	a.catalog.Request(d.ID, selected)
+	a.catalog.Release(old.ID)
 	writeJSON(w, http.StatusAccepted, d)
 }
 
@@ -112,7 +140,7 @@ func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.
 			}
 			key := strings.ToLower(f.Path)
 			if old, ok := paths[key]; ok {
-				if old != f {
+				if old.Path != f.Path || old.SHA256 != f.SHA256 || old.Size != 0 && f.Size != 0 && old.Size != f.Size {
 					return d, invalid("资源包内存在同路径不同版本的文件")
 				}
 				continue
@@ -206,10 +234,38 @@ func (a *API) handleCancelDeployment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(a.deployments.tickets, d.ID)
+		a.catalog.Release(d.ID)
 		writeJSON(w, 200, d)
 		return
 	}
 	writeError(w, 404, "not_found", "部署任务不存在")
+}
+
+// A cache request is not a grant. Only the target may advance the persisted
+// plan to real file sizes and executable revisions; keep its original ID.
+func (a *API) resolveCached(ctx context.Context, d *bundle.Deployment, inv *bundle.Inventory) (bool, error) {
+	packs, err := a.catalog.Plan(d.CacheRefs)
+	if err == nil && catalog.NeedsCache(packs) {
+		return false, nil
+	}
+	var resolved bundle.Deployment
+	if err == nil {
+		resolved, err = newDeployment(d.Request, inv, packs)
+	}
+	if err != nil {
+		d.State, d.Message = "failed", "缓存期间资源版本或部署条件已改变，请重新分配"
+	} else {
+		resolved.ID, resolved.Assigned = d.ID, d.Assigned
+		resolved.AssignedRefs, resolved.CacheRefs = d.AssignedRefs, d.CacheRefs
+		*d = resolved
+	}
+	if err := a.store.SaveDeployment(ctx, *d); err != nil {
+		return false, err
+	}
+	if !d.Active() {
+		a.catalog.Release(d.ID)
+	}
+	return d.Active(), nil
 }
 
 func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, ready, updating bool) (*bundle.Control, error) {
@@ -247,6 +303,7 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 			return nil, err
 		}
 		delete(q.tickets, d.ID)
+		a.catalog.Release(d.ID)
 		plans[mon.ClientID] = d
 	}
 	if d.ProfileID != "" && d.Resource == mon.Sync.Resource && len(d.Assigned) > 0 &&
@@ -256,6 +313,7 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 		if packs, e := a.catalog.Select(req.Bundles); e == nil && len(packs) == len(req.Bundles) {
 			if repair, e := newDeployment(req, mon.Sync, packs); e == nil {
 				repair.Assigned, repair.Repair = d.Assigned, true
+				repair.AssignedRefs, repair.CacheRefs = d.AssignedRefs, a.catalog.CacheRefs(packs)
 				if err := a.store.SaveDeployment(ctx, repair); err != nil {
 					return nil, err
 				}
@@ -267,6 +325,18 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 	for _, d := range plans {
 		if !d.Active() || d.ProfileID != mon.Sync.ProfileID {
 			continue
+		}
+		if len(d.CacheRefs) != 0 && len(d.Bundles) == 0 {
+			if d.Target != mon.ClientID {
+				continue
+			}
+			resolved, err := a.resolveCached(ctx, &d, mon.Sync)
+			if err != nil {
+				return nil, err
+			}
+			if !resolved {
+				continue
+			}
 		}
 		mirror := a.catalogMirror(d)
 		if mon.ClientID != d.Target && (mirror == nil || mirror.ClientID != mon.ClientID) {
@@ -344,6 +414,7 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 			}
 		}
 		if d.State == "complete" {
+			d.AssignedRefs, d.CacheRefs = d.CacheRefs, nil
 			d.Assigned = make(map[string]string, len(selected))
 			for _, m := range selected {
 				d.Assigned[m.Name] = m.Revision
@@ -355,6 +426,10 @@ func (a *API) deploymentControl(ctx context.Context, mon model.ClientMonitor, re
 			}
 		}
 		if !d.Active() {
+			a.catalog.Release(d.ID)
+			if d.State == "complete" {
+				a.catalog.Release("assigned:" + d.Target)
+			}
 			delete(q.tickets, d.ID)
 		}
 	}

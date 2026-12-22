@@ -111,6 +111,7 @@ func (c *comfyUIConfig) flatten() error {
 type State struct {
 	Profile              *bundle.Profile   `json:"profile,omitempty"`
 	Offers               []bundle.Manifest `json:"offers"`
+	Uncached             []bundle.Manifest `json:"uncached,omitempty"`
 	Pending              []string          `json:"pending,omitempty"`
 	PipelineDescriptions map[string]string `json:"pipelineDescriptions,omitempty"`
 	PipelineAliases      map[string]string `json:"pipelineAliases,omitempty"`
@@ -133,9 +134,23 @@ type Catalog struct {
 	mismatched map[string]os.FileInfo // failed SHA-256 checks, never served
 	ready      map[string]bundle.Manifest
 	pending    map[string]string
+	wanted     map[string]map[string]bool // package -> owners waiting on it
+	wake       chan struct{}
+	fetching   string
+	cancel     context.CancelFunc
 }
 
+// Open validates the catalog without creating directories or starting downloads.
+func Open(file string, credentials ...string) (*Catalog, error) {
+	return load(file, true, credentials...)
+}
+
+// Load prepares an eager one-shot catalog for offline preloading.
 func Load(file string, credentials ...string) (*Catalog, error) {
+	return load(file, false, credentials...)
+}
+
+func load(file string, onDemand bool, credentials ...string) (*Catalog, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
@@ -254,7 +269,12 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 			return nil, fmt.Errorf("资源包 %s 缺少同一插件的完整依赖", m.Name)
 		}
 	}
-	if err = c.prepareFiles(); err != nil {
+	if onDemand {
+		c.wanted = make(map[string]map[string]bool)
+		c.wake = make(chan struct{}, 1)
+		clear(c.pending)
+	}
+	if err = c.layout(!onDemand); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -275,24 +295,39 @@ func readPipeline(p string) ([]byte, error) {
 
 func (c *Catalog) report(name, msg string) {
 	c.mu.Lock()
-	c.pending[name] = msg
+	if c.wake == nil || len(c.wanted[name]) > 0 {
+		c.pending[name] = msg
+	}
 	c.mu.Unlock()
 }
 
 // One sequential producer bounds network and disk load; only verified files
 // are published. A broken upstream must not prevent other packs from loading.
 func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
+	first := true
 	for {
+		// Requests already queued will be seen in this pass. Only wake again
+		// for requests arriving during or after the pass.
+		select {
+		case <-c.wake:
+		default:
+		}
 		retry := false
 		for i, b := range c.cfg.bundles {
 			if ctx.Err() != nil {
 				return
 			}
-			c.mu.RLock()
+			c.mu.Lock()
 			_, done := c.ready[b.Name]
+			wanted := c.wake == nil || len(c.wanted[b.Name]) > 0
 			deps, missing := b.dependencyIDs(c.ready)
-			c.mu.RUnlock()
-			if done {
+			job := ctx
+			if !done && wanted && missing == "" {
+				job, c.cancel = context.WithCancel(ctx)
+				c.fetching = b.Name
+			}
+			c.mu.Unlock()
+			if done || (!wanted && (!first || missing != "")) {
 				continue
 			}
 			if missing != "" {
@@ -305,11 +340,20 @@ func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
 			m.Files = slices.Clone(m.Files)
 			var err error
 			for j, s := range b.Files {
+				if !wanted {
+					// On startup rediscover complete local caches without fetching
+					// or creating anything for unassigned packages.
+					m.Files[j].Size, err = c.localSize(ctx, s)
+					if err != nil {
+						break
+					}
+					continue
+				}
 				c.report(b.Name, "检查或下载 "+s.Path)
-				m.Files[j].Size, err = c.cache(ctx, s)
+				m.Files[j].Size, err = c.cache(job, s)
 				if err != nil {
-					if ctx.Err() != nil {
-						return
+					if job.Err() != nil {
+						break
 					}
 					retry = true
 					c.report(b.Name, s.Path+"："+err.Error()+"，稍后重试")
@@ -317,23 +361,34 @@ func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
 					break
 				}
 			}
+			c.mu.Lock()
+			if wanted {
+				c.cancel()
+				c.fetching, c.cancel = "", nil
+			}
 			if err != nil {
+				c.mu.Unlock()
 				continue
 			}
 			m = m.WithRevision()
-			c.mu.Lock()
 			c.ready[b.Name] = m
 			delete(c.pending, b.Name)
+			delete(c.wanted, b.Name)
 			c.mu.Unlock()
 			log.Info("Server 资源包已就绪", "bundle", b.Name, "version", b.Version)
 		}
-		if !retry {
+		first = false
+		var next <-chan time.Time
+		if retry {
+			next = time.After(2 * time.Minute)
+		} else if c.wake == nil {
 			return
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Minute):
+		case <-c.wake:
+		case <-next:
 		}
 	}
 }
@@ -347,18 +402,22 @@ func (c *Catalog) Snapshot() State {
 	out.Profile = &profile
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	for _, b := range c.cfg.bundles {
-		if m, ok := c.ready[b.Name]; ok {
+	for _, m := range c.choicesLocked() {
+		if msg := c.pending[m.Name]; msg != "" {
+			out.Pending = append(out.Pending, m.Name+"："+msg)
+		}
+		if _, ready := c.ready[m.Name]; ready {
 			out.Offers = append(out.Offers, m)
-			// The picker needs the intended use, not the workflow or local paths.
-			for _, p := range m.Pipelines {
-				out.PipelineDescriptions[p.SHA256] = c.pipelines[p.SHA256].definition.Description
-				if alias := c.pipelines[p.SHA256].definition.Alias; alias != "" {
-					out.PipelineAliases[p.SHA256] = alias
-				}
-			}
+		} else if c.wake != nil {
+			out.Uncached = append(out.Uncached, m)
 		} else {
-			out.Pending = append(out.Pending, b.Name+"："+c.pending[b.Name])
+			continue
+		}
+		for _, p := range m.Pipelines {
+			out.PipelineDescriptions[p.SHA256] = c.pipelines[p.SHA256].definition.Description
+			if alias := c.pipelines[p.SHA256].definition.Alias; alias != "" {
+				out.PipelineAliases[p.SHA256] = alias
+			}
 		}
 	}
 	return out

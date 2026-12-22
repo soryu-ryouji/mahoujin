@@ -39,6 +39,8 @@ root = '.'
 - 默认每 5 秒同步，允许 2–10 秒。`client_id` 绑定分配，必须稳定且唯一。`host_id` 绑定物理机 GPU 互斥，两者默认主机名。不能用多个 Client 重复声明同一身份。
 - `server_url` 是本机访问中心的根地址。Worker 监听 `listen`（默认 `0.0.0.0:9100`），`advertise_url` 默认自动推断，必须能从 Server 访问。仅在可信网络放行此端口。`nvidia_smi` 默认 `nvidia-smi`，采集失败不影响连接。
 - CLI 参数优先于 `MAHOUJIN_SERVER_URL`、`MAHOUJIN_CLIENT_TOKEN`、`MAHOUJIN_CLIENT_ID`、`MAHOUJIN_CLIENT_HOST_ID`、`MAHOUJIN_CLIENT_LISTEN`、`MAHOUJIN_CLIENT_ADVERTISE_URL`、`MAHOUJIN_NVIDIA_SMI`，之后才是 TOML。可用 `MAHOUJIN_CLIENT_CONFIG` 指定路径。
+- 同批或跨批次安装同摘要的模型时，Client 会根据 `index.json` 查找本地副本，重新校验后用硬链接复用，不另建模型缓存。请使用支持硬链接的文件系统，替换文件时先移走旧文件，不要原地改写。不会自动覆盖同名不同内容的文件。
+- 仅清理 `.mahoujin/<clientId>/<resourceId>/` 下本机的过期暂存：超过 7 天的解压、插件、临时 JSON，以及收到新计划时超过 30 天且不在该计划中的下载分片。当前计划可继续断点续传。清空分配不删除已有模型、插件、安装包或运行时。
 - 通过 client token 鉴权后领取 Server 资源策略，只恢复与中心确认清单一致的缓存。若缓存丢失，中心可重建最后成功的分配。失败、取消的变更不会取代上一次分配。不要手改 `active.json`；回退应由 Server 重新分配。
 - 任务执行仍经带鉴权的 Worker，按已激活管线版本限制调用。每个 Client 管理一个回环地址上的 ComfyUI。
 

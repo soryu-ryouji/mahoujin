@@ -49,7 +49,7 @@ func (c *Catalog) Merge(old map[string]string, add []bundle.Manifest) ([]bundle.
 		}
 	}
 	slices.Sort(keep)
-	out, err := c.Select(append(ids, keep...))
+	out, err := c.Plan(append(ids, keep...))
 	if err != nil {
 		return nil, errors.New("旧分配中有版本未就绪，请同批选择受影响的上层包，或明确替换整个分配")
 	}

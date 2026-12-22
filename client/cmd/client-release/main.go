@@ -41,13 +41,26 @@ func publish(version, platform, out string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("更新发布目录无效或为链接")
+	}
 	manifestPath := filepath.Join(dir, "latest.json")
+	var previous release.Manifest
 	if old, e := release.ReadManifest(manifestPath); e == nil {
+		if old.Platform != platform {
+			return errors.New("现有清单与发布平台不匹配")
+		}
+		previous = old
 		if !release.Newer(version, old.Version) {
 			return fmt.Errorf("发布版本必须高于 %s", old.Version)
 		}
 	} else if !os.IsNotExist(e) {
 		return e
+	}
+	// Never consider files that appeared while this build was running.
+	before, err := os.ReadDir(dir)
+	if err != nil {
+		return err
 	}
 	temp, err := os.MkdirTemp(dir, ".publish-")
 	if err != nil {
@@ -84,11 +97,19 @@ func publish(version, platform, out string) error {
 	if err = os.WriteFile(meta, b, 0644); err != nil {
 		return err
 	}
+	if latest, e := release.ReadManifest(manifestPath); (e != nil && !os.IsNotExist(e)) || latest != previous {
+		return errors.New("构建期间发布清单发生变化，请检查后重试")
+	}
 	if err = os.Rename(exe, filepath.Join(dir, m.SHA256+".bin")); err != nil {
 		return err
 	}
 	if err = os.Rename(meta, manifestPath); err != nil {
 		return err
+	}
+	if previous.SHA256 != "" {
+		if err := pruneReleases(dir, before, m, previous.SHA256); err != nil {
+			fmt.Fprintln(os.Stderr, "发布已完成，清理历史版本失败：", err)
+		}
 	}
 	fmt.Println("已发布", platform, version, dir)
 	return nil
