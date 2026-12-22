@@ -1,0 +1,120 @@
+package catalog
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func modelSource(name, data string) source {
+	return source{
+		URL:    "https://huggingface.co/org/repo/resolve/main/weight.gguf",
+		Path:   "models/vae/" + name,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(data))),
+	}
+}
+
+func testFileCatalog(t *testing.T, files ...source) *Catalog {
+	t.Helper()
+	c := &Catalog{dir: t.TempDir(), http: downloadClient()}
+	for _, s := range files {
+		c.cfg.bundles = append(c.cfg.bundles, pack{Files: []source{s}})
+	}
+	if err := c.prepareFiles(); err != nil {
+		t.Fatal(err)
+	}
+	c.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unexpected upstream request")
+		return nil, nil
+	})
+	return c
+}
+
+func TestManualImportAndAliases(t *testing.T) {
+	const data = "existing model"
+	a, b := modelSource("first.gguf", data), modelSource("second.gguf", data)
+	c := testFileCatalog(t, a, b, a)
+	first, second := filepath.Join(c.dir, a.Path), filepath.Join(c.dir, b.Path)
+	if err := os.WriteFile(second, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []source{a, b} {
+		if n, err := c.cache(t.Context(), s); err != nil || n != int64(len(data)) {
+			t.Fatal(n, err)
+		}
+	}
+	one, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := os.Stat(second)
+	if err != nil || !os.SameFile(one, two) {
+		t.Fatal("manual import did not satisfy earlier alias", err)
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(first, []byte("my local version"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.cache(t.Context(), a); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatal("expected digest conflict", err)
+	}
+	if got, err := os.ReadFile(first); err != nil || string(got) != "my local version" {
+		t.Fatal("overwrote manual import", err)
+	}
+}
+
+func TestRejectConflictingServerPaths(t *testing.T) {
+	for _, other := range []source{
+		modelSource("one.gguf", "different"),
+		modelSource("ONE.gguf", "different"),
+		modelSource("one.gguf/sub.gguf", "nested"),
+		modelSource("one.gguf.part/sub.gguf", "nested"),
+	} {
+		c := &Catalog{dir: t.TempDir()}
+		c.cfg.bundles = []pack{{Files: []source{modelSource("one.gguf", "original")}}, {Files: []source{other}}}
+		if err := c.prepareFiles(); err == nil || !strings.Contains(err.Error(), "冲突") {
+			t.Fatalf("expected path collision for %s: %v", other.Path, err)
+		}
+	}
+}
+
+func TestCacheRefusesSymlinkParent(t *testing.T) {
+	s := modelSource("file.gguf", "test")
+	c := testFileCatalog(t, s)
+	parent := filepath.Dir(filepath.Join(c.dir, s.Path))
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), parent); err != nil {
+		t.Skip("symlinks unavailable", err)
+	}
+	if _, err := c.cache(t.Context(), s); err == nil {
+		t.Fatal("accepted linked directory")
+	}
+}
+
+func TestDownloadDoesNotReplaceConcurrentImport(t *testing.T) {
+	const body = "downloaded"
+	s := modelSource("weight.gguf", body)
+	c := testFileCatalog(t, s)
+	final := filepath.Join(c.dir, s.Path)
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if err := os.WriteFile(final, []byte("user data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{Request: r, StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	if _, err := c.cache(t.Context(), s); err == nil {
+		t.Fatal("did not reject concurrent import")
+	}
+	if got, err := os.ReadFile(final); err != nil || string(got) != "user data" {
+		t.Fatal("replaced concurrent import", err)
+	}
+}

@@ -139,7 +139,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 
 ## 局域网部署资源包
 
-在 Server 的 `runtime.toml` 中指定上游下载链接、SHA-256 和相对安装路径。Server 在 `assets/comfyui/` 下管理 `pipelines/` 和 `downloads/sha256/`；Client 默认在 `<client.root>/assets/comfyui/` 下安装 `runtimes/`、`plugins/` 和 `models/`。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/assets/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
+在 Server 的 `runtime.toml` 中指定上游下载链接、SHA-256 和相对安装路径。Server 和 Client 都按清单的 `path` 将文件放在各自的 `assets/comfyui/` 下，按 `runtimes/`、`plugins/`、`models/` 分类。工作流 `pipelines/` 只在 Server 配置。可在启动前[手动放入已有文件](docs/server-catalog.md#手动导入与下载目录)，校验通过后直接复用。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/assets/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
 
 ## 连接执行机
 

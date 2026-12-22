@@ -18,9 +18,30 @@
 
 - [mahoujin.toml](../server/deploy/mahoujin.toml) 管理监听、日志、数据目录和 `runtime_file = 'runtime.toml'`。初始化会在本地副本追加独立随机的管理 `token` 和节点 `client_token`。默认监听所有 IPv4 网卡的 8080 端口，请限制在可信网络；仅本机使用时改为 `127.0.0.1`。
 - [runtime.toml](../server/deploy/runtime.toml) 按运行时组织资源，目前支持 `[runtime.comfyui]`。在其下定义 `pipelines`、`entries` 和 `assets`。修改发布目录中的文件即可，不用重新编译，重启 Server 后生效。
-- [assets/comfyui/](../server/deploy/assets/comfyui/) 相对于 `runtime.toml`，包含正式工作流 `pipelines/` 和校验表 `models.sha256`。Server 将运行时归档、插件、wheel 和模型按摘要去重，保存在 `downloads/sha256/`。数据库及任务产物仍在 `data_dir`。
+- [assets/comfyui/](../server/deploy/assets/comfyui/) 相对于 `runtime.toml`，包含正式工作流 `pipelines/` 和校验表 `models.sha256`。Server 按清单的 `path` 分类保存运行时归档、插件、wheel 和模型，按 SHA-256 校验和去重。数据库及任务产物仍在 `data_dir`。
 - `secrets/sync.key` 是同步密钥。目录 `key_env` 指定的环境变量非空时优先，否则读取 `key_file`（相对于目录 TOML，最多 4096 字节，去除首尾空白）。有效密钥至少 32 字节且不能复用 token。使用环境变量时可省略 `key_file`。
 - `secrets/catalog.ed25519` 是目录签名私钥，`secrets/catalog.pub` 是对应的 Base64 公钥。限制主配置和 `secrets/` 的读取权限，安全备份；不要把整个目录交给 Client。[执行机只需节点 token、同步密钥及公钥](#2-client-配置)。
+
+### 手动导入与下载目录
+
+Server 和 Client 使用相同的资源相对路径。以默认配置为例：
+
+```text
+assets/comfyui/
+  pipelines/                                # Server 工作流 JSON
+  runtimes/comfyui-0.37.0.7z                # Server 只保存归档，Client 部署时解压
+  plugins/ComfyUI-GGUF/plugin.zip
+  plugins/ComfyUI-GGUF/gguf-0.19.0-py3-none-any.whl
+  models/checkpoints/stable-audio-open-1.0.safetensors
+  models/text_encoders/t5-base.safetensors
+  models/diffusion_models/qwen_image_2.1-Q4_K.gguf
+```
+
+1. 在 Server 执行 `mahoujin --check-config` 创建清单所需的目录。这一步不下载，也不读取大文件校验内容。
+2. 将已有文件放到 `assets/comfyui/<path>`。以 `runtime.toml` 的 `path` 为准，不一定与上游 URL 中的文件名相同。无需改名为哈希值。未声明的文件不会被扫描或分发。
+3. 启动 Server。已存在且 SHA-256 匹配的文件会直接复用；同名但内容不符时保留原件，并在 Web 报告原因。请核对版本后移走冲突文件，或为不同版本指定不同路径。运行期间不要直接编辑已发布文件。
+
+下载中的分片为目标文件旁的 `<文件名>.part`，中断后按 Range 续传。Server 校验通过后使用硬链接发布，避免覆盖同时放入的文件。同一摘要需要多个路径时，复用已校验的文件并创建硬链接，不重复下载。请使用支持硬链接的文件系统（如 NTFS、ext4），将同一运行时的资源放在同一卷上。手动替换硬链接时应先移走旧文件，不要原地改写。Client 仍按摘要和部署授权下载，不能请求任意文件路径。
 
 ### 手工配置
 
@@ -82,7 +103,7 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 
 - `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。Python wheel 只接受 PyPI 的 `https://files.pythonhosted.org/packages/.../<原文件名>.whl` 直链，不接受 `token_env`、查询参数或重定向。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
 - `sha256` 必填，64 位小写十六进制。GitHub Release API 可查看 `assets[].digest`；HF LFS 文件可查 `https://huggingface.co/api/models/<组织>/<仓库>?blobs=true` 中的 `siblings[].lfs.sha256`。普通 Git `blobId` 不是文件 SHA-256。也可用 `Get-FileHash -Algorithm SHA256` 核对可信本地副本。
-- `path` 使用 `/`，相对**目标 Client 的 ComfyUI 数据目录**（默认 `<client.root>/assets/comfyui/`），不是 Server 路径。支持[允许的模型和输入目录](lan-deployment.md#2-可共享内容)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
+- `path` 使用 `/`，同时相对于 Server 的 `assets/comfyui/` 和目标 Client 的 ComfyUI 数据目录（默认 `<client.root>/assets/comfyui/`）。同一路径不能声明不同摘要，也不能靠大小写区分两个文件。支持[允许的模型和输入目录](lan-deployment.md#2-可共享内容)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
 - 上游鉴权只在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
 
 ### 资源包依赖
@@ -169,7 +190,7 @@ comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'
 ## 4. 操作与排查
 
 - 资源部署使用心跳中的 `client_id` 和资源 ID，不按 IP 分配。每个 Client 应使用稳定且唯一的身份。离线节点不能新建部署，进行中的计划保留在 Server，同一 Client 重新上线后继续领取，不会转派给其他节点。失败或取消后需管理员明确重试。
-- Web「客户端」显示中心缓存状态。在目标卡片的「资源部署」勾选已就绪资源包部署。Server 在 `assets/comfyui/downloads/sha256/` 下缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
+- Web「客户端」显示中心缓存状态。在目标卡片的「资源部署」勾选已就绪资源包部署。Server 在 `assets/comfyui/` 下按 `path` 缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
 - 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[client]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。节点间只允许[同版本缓存加速](lan-deployment.md)。
 - 目标验证 SHA-256、节点和常用加载器；启用前暂停接单并等待旧任务结束。缺失节点时保留旧管线和校验过的文件，补好插件后重试。纯文件包完成不代表已验证推理能力。取消、手动回退与挂载限制见[部署和回退](lan-deployment.md#3-部署验证与回退)。
 - `GET /api/v1/catalog` 返回 `offers`、`pending`、`signsCode` 和可选的 `pipelineDescriptions`。管线说明以就绪管线的 SHA-256 为键，省略工作流定义。

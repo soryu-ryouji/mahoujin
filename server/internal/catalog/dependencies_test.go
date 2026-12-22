@@ -91,7 +91,7 @@ sha256='%s'
 	c := load("v1")
 	log := slog.New(slog.DiscardHandler)
 	// An unreadable cache entry leaves every dependent pending, without network access.
-	p := filepath.Join(c.dir, digest)
+	p := filepath.Join(c.dir, "models/vae/base.gguf")
 	if err := os.Mkdir(p, 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -66,7 +66,7 @@ path='models/vae/file.gguf'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "assets/comfyui/downloads/sha256", digest), data, 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(root, "assets/comfyui/models/vae/file.gguf"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(filepath.Join(root, "db"))

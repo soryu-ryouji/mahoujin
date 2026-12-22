@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -100,64 +99,84 @@ func downloadClient() *http.Client {
 	return &http.Client{Transport: tr, Timeout: 12 * time.Hour, CheckRedirect: redirect}
 }
 
-func check(ctx context.Context, p, digest string) (int64, bool, error) {
-	fi, err := os.Lstat(p)
-	if err != nil {
-		return 0, false, err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxFile {
-		return 0, false, errors.New("缓存文件无效")
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return 0, false, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	for {
-		if ctx.Err() != nil {
-			return 0, false, ctx.Err()
-		}
-		_, err = io.CopyN(h, f, 4<<20)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return 0, false, err
-		}
-	}
-	return fi.Size(), fi.Size() > 0 && fmt.Sprintf("%x", h.Sum(nil)) == digest, nil
-}
-
 func (c *Catalog) cache(ctx context.Context, s source) (int64, error) {
-	final := filepath.Join(c.dir, s.SHA256)
-	part := final + ".part"
-	if n, ok, err := check(ctx, final, s.SHA256); err == nil {
-		if ok {
-			return n, nil
-		}
-		if err = os.Remove(final); err != nil {
-			return 0, errors.New("无法清理损坏缓存")
-		}
-	} else if !os.IsNotExist(err) {
-		return 0, errors.New("无法检查本机缓存")
+	root, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return 0, errors.New("无法打开资源根目录")
 	}
-	var offset int64
-	if fi, err := os.Lstat(part); err == nil {
-		if !fi.Mode().IsRegular() || fi.Size() > maxFile {
-			return 0, errors.New("无效的缓存分片")
-		}
-		offset = fi.Size()
-	} else if !os.IsNotExist(err) {
-		return 0, errors.New("无法访问缓存分片")
+	defer root.Close()
+	if err := assetParents(root, s.Path, true); err != nil {
+		return 0, errors.New("无法创建安全的资源目录")
 	}
-	link, err := s.downloadURL()
+	info, err := c.verify(ctx, root, s.Path, s.SHA256)
+	switch {
+	case os.IsNotExist(err):
+		info, err = c.materialize(ctx, root, s)
+	case errors.Is(err, errDigestMismatch):
+		return 0, errors.New("本地同名文件 SHA-256 不匹配，未覆盖，请核对或移走文件")
+	case err != nil:
+		return 0, errors.New("无法校验本地资源，请检查文件、权限或链接")
+	}
 	if err != nil {
 		return 0, err
 	}
+	c.mu.Lock()
+	if c.verified == nil {
+		c.verified = make(map[string]os.FileInfo)
+	}
+	c.verified[s.Path] = info
+	c.mu.Unlock()
+	return info.Size(), nil
+}
+
+func (c *Catalog) materialize(ctx context.Context, root *os.Root, s source) (os.FileInfo, error) {
+	// A later entry may already have been supplied manually. Only consider
+	// files explicitly pinned to the same digest, never scan the whole tree.
+	for _, other := range c.paths[s.SHA256] {
+		if other == s.Path {
+			continue
+		}
+		if info, err := c.verify(ctx, root, other, s.SHA256); err == nil {
+			return info, publish(root, other, s.Path, info)
+		}
+	}
+	part := s.Path + ".part"
+	if err := c.download(ctx, root, s, part); err != nil {
+		return nil, err
+	}
+	info, err := c.verify(ctx, root, part, s.SHA256)
+	if errors.Is(err, errDigestMismatch) {
+		_ = root.Remove(part)
+		return nil, err
+	}
+	if err != nil {
+		return nil, errors.New("无法校验缓存分片")
+	}
+	if err := publish(root, part, s.Path, info); err != nil {
+		return nil, err
+	}
+	_ = root.Remove(part)
+	return info, nil
+}
+
+func (c *Catalog) download(ctx context.Context, root *os.Root, s source, part string) error {
+	var offset int64
+	previous, err := root.Lstat(part)
+	if err == nil {
+		if !previous.Mode().IsRegular() || previous.Size() > maxFile {
+			return errors.New("无效的缓存分片")
+		}
+		offset = previous.Size()
+	} else if !os.IsNotExist(err) {
+		return errors.New("无法访问缓存分片")
+	}
+	link, err := s.downloadURL()
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return 0, errors.New("构造下载请求失败")
+		return errors.New("构造下载请求失败")
 	}
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
@@ -165,61 +184,66 @@ func (c *Catalog) cache(ctx context.Context, s source) (int64, error) {
 	if s.TokenEnv != "" {
 		token := strings.TrimSpace(os.Getenv(s.TokenEnv))
 		if token == "" {
-			return 0, errors.New("未配置上游 token 环境变量")
+			return errors.New("未配置上游 token 环境变量")
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, errors.New("上游连接失败或跳转不受信任")
+		return errors.New("上游连接失败或跳转不受信任")
 	}
 	defer resp.Body.Close()
-	flags := os.O_CREATE | os.O_WRONLY
 	switch resp.StatusCode {
 	case http.StatusOK:
 		offset = 0
-		flags |= os.O_TRUNC
 	case http.StatusPartialContent:
 		var first, last, total int64
 		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total); err != nil || first != offset || total <= first || last != total-1 || total > maxFile {
-			return 0, errors.New("无效的上游分片响应")
+			return errors.New("无效的上游分片响应")
 		}
-		flags |= os.O_APPEND
 	case http.StatusRequestedRangeNotSatisfiable:
 		if offset == 0 {
-			return 0, errors.New("上游拒绝下载")
+			return errors.New("上游拒绝下载")
 		}
+		return nil // A complete part still has to pass verification.
 	default:
-		return 0, fmt.Errorf("上游 HTTP %d", resp.StatusCode)
+		return fmt.Errorf("上游 HTTP %d", resp.StatusCode)
 	}
-	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		if resp.ContentLength > maxFile-offset {
-			return 0, errors.New("文件超过 256 GiB")
-		}
-		out, err := os.OpenFile(part, flags, 0600)
-		if err != nil {
-			return 0, errors.New("无法打开缓存分片")
-		}
-		n, err := io.Copy(out, io.LimitReader(resp.Body, maxFile-offset+1))
-		closeErr := out.Close()
-		if n > maxFile-offset {
-			_ = os.Remove(part)
-			return 0, errors.New("文件超过 256 GiB")
-		}
-		if err != nil || closeErr != nil {
-			return 0, errors.New("下载中断，保留分片")
-		}
+	if resp.ContentLength > maxFile-offset {
+		return errors.New("文件超过 256 GiB")
 	}
-	n, ok, err := check(ctx, part, s.SHA256)
+	// Don't truncate a file that appeared while waiting for the upstream.
+	if err := assetParents(root, part, false); err != nil {
+		return err
+	}
+	flags := os.O_WRONLY | os.O_APPEND
+	if offset == 0 {
+		if previous != nil {
+			current, err := root.Lstat(part)
+			if err != nil || !sameFile(previous, current) || root.Remove(part) != nil {
+				return errors.New("无法安全重建缓存分片")
+			}
+		}
+		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	out, err := root.OpenFile(part, flags, 0600)
 	if err != nil {
-		return 0, errors.New("无法校验缓存分片")
+		return errors.New("无法打开缓存分片")
 	}
-	if !ok {
-		_ = os.Remove(part)
-		return 0, errors.New("SHA-256 不匹配")
+	if offset > 0 {
+		if current, err := out.Stat(); err != nil || !sameFile(previous, current) {
+			out.Close()
+			return errors.New("续传分片已改变")
+		}
 	}
-	if err = os.Rename(part, final); err != nil {
-		return 0, errors.New("缓存提交失败")
+	n, err := io.Copy(out, io.LimitReader(resp.Body, maxFile-offset+1))
+	closeErr := out.Close()
+	if n > maxFile-offset {
+		_ = root.Remove(part)
+		return errors.New("文件超过 256 GiB")
 	}
-	return n, nil
+	if err != nil || closeErr != nil {
+		return errors.New("下载中断，保留分片")
+	}
+	return nil
 }

@@ -18,6 +18,7 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 | [mahoujin.toml](deploy/mahoujin.toml) | 修改监听、日志、凭据、数据路径或 `runtime_file`。部署副本含随机的 `token` 和 `client_token` |
 | [runtime.toml](deploy/runtime.toml) | 在 `[runtime.comfyui]` 下修改策略、资源版本、依赖、安装入口和管线索引 |
 | [assets/comfyui/pipelines/](deploy/assets/comfyui/pipelines/) | 修改具体工作流和输入输出契约；同步更新目录中的管线版本 |
+| `assets/comfyui/{runtimes,plugins,models}/` | 按清单的 `path` 保存资源，启动前可[手动导入](../docs/server-catalog.md#手动导入与下载目录) |
 | `secrets/` | 同步密钥 `sync.key`、目录签名私钥 `catalog.ed25519` 和公钥 `catalog.pub`。与主配置一同妥善备份 |
 
 完整部署拒绝覆盖已有配置、资源目录或密钥。升级程序时保留这些文件，配置变更后重新检查并重启。不要向 Client 分发主配置或私钥。
@@ -55,7 +56,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-`init-config --comfyui` 已配置 `runtime_file`、上游链接、校验值和 `signing_key_file`。将 Server 的 `client_token` 填入 Client 的 `token`，配置同步密钥和 `server_public_key`，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `runtime.toml` 旁的 `assets/comfyui/downloads/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
+`init-config --comfyui` 已配置 `runtime_file`、上游链接、校验值和 `signing_key_file`。将 Server 的 `client_token` 填入 Client 的 `token`，配置同步密钥和 `server_public_key`，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `runtime.toml` 旁的 `assets/comfyui/<path>`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
 
 ## Client 版本
 

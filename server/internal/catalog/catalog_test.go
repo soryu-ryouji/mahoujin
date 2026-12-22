@@ -102,8 +102,16 @@ func TestDeploymentCatalogAndOrigins(t *testing.T) {
 	}
 
 	assets := filepath.Join(dir, "assets", "comfyui")
-	if c.dir != filepath.Join(assets, "downloads", "sha256") {
-		t.Fatalf("unexpected runtime cache: %s", c.dir)
+	if c.dir != assets {
+		t.Fatalf("unexpected runtime asset root: %s", c.dir)
+	}
+	for _, dir := range []string{"runtimes", "plugins/ComfyUI-GGUF", "models/checkpoints", "models/vae", "models/diffusion_models"} {
+		if fi, err := os.Stat(filepath.Join(assets, dir)); err != nil || !fi.IsDir() {
+			t.Fatalf("missing asset directory %s: %v", dir, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(assets, "downloads")); !os.IsNotExist(err) {
+		t.Fatal("unexpected separate cache directory")
 	}
 	list, err := os.ReadFile(filepath.Join(assets, "models.sha256"))
 	if err != nil {
@@ -276,13 +284,15 @@ sha256='%s'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.dir != filepath.Join(root, "assets", "comfyui", "downloads", "sha256") {
+	if c.dir != filepath.Join(root, "assets", "comfyui") {
 		t.Fatal("wrong cache root", c.dir)
 	}
 	if len(c.Snapshot().Offers) != 0 {
 		t.Fatal("uncached pack is visible")
 	}
-	if err = os.WriteFile(filepath.Join(c.dir, digest+".part"), []byte(body[:4]), 0600); err != nil {
+	a := filepath.Join(c.dir, "models/vae/a.safetensors")
+	b := filepath.Join(c.dir, "models/vae/b.safetensors")
+	if err = os.WriteFile(a+".part", []byte(body[:4]), 0600); err != nil {
 		t.Fatal(err)
 	}
 	hits := 0
@@ -311,6 +321,17 @@ sha256='%s'
 	if len(state.Offers) != 1 || !state.Offers[0].Valid() || hits != 2 {
 		t.Fatal(state)
 	}
+	first, err := os.Stat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.Stat(b)
+	if err != nil || !os.SameFile(first, second) {
+		t.Fatal("equal digests should share storage under both manifest paths", err)
+	}
+	if _, err := os.Stat(a + ".part"); !os.IsNotExist(err) {
+		t.Fatal("verified file still has a partial download")
+	}
 	ids := []string{state.Offers[0].Revision}
 	data, _ := json.Marshal(state)
 	if strings.Contains(string(data), "https:") || strings.Contains(string(data), "private-upstream") {
@@ -332,11 +353,25 @@ sha256='%s'
 	if _, err = c.cache(ctx, c.cfg.bundles[0].Files[0]); err != nil || hits != 2 {
 		t.Fatal("cache not reused", err)
 	}
+	// A different file of the same length must not be served under a signed digest.
+	if err := os.Remove(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a, []byte(strings.Repeat("x", len(body))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("X-Mahoujin-Proof", bundle.MAC(c.key, "server-blob-v1", "ticket", "plan", "worker", digest))
+	w := httptest.NewRecorder()
+	c.Serve(w, r, d, "ticket", digest)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("served replaced file: %d", w.Code)
+	}
 }
 
 func TestBadDownloadsNeverBecomeReady(t *testing.T) {
 	c := &Catalog{dir: t.TempDir(), http: downloadClient()}
-	s := source{URL: "https://github.com/org/repo/releases/download/v1/archive.zip", SHA256: strings.Repeat("a", 64)}
+	s := source{URL: "https://github.com/org/repo/releases/download/v1/archive.zip", Path: "runtimes/archive.zip", SHA256: strings.Repeat("a", 64)}
 	for _, code := range []int{302, 200} {
 		c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Host != "github.com" {
@@ -347,8 +382,10 @@ func TestBadDownloadsNeverBecomeReady(t *testing.T) {
 		if _, err := c.cache(t.Context(), s); err == nil {
 			t.Fatal("accepted invalid response")
 		}
-		if _, err := os.Stat(filepath.Join(c.dir, s.SHA256)); !os.IsNotExist(err) {
-			t.Fatal("published a corrupt file")
+		for _, name := range []string{s.Path, s.Path + ".part"} {
+			if _, err := os.Stat(filepath.Join(c.dir, name)); !os.IsNotExist(err) {
+				t.Fatal("retained a corrupt file", name)
+			}
 		}
 	}
 }

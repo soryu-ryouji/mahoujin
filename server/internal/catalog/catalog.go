@@ -129,12 +129,14 @@ type pipeline struct {
 type Catalog struct {
 	signingKey ed25519.PrivateKey
 	dir        string
+	paths      map[string][]string // SHA-256 -> declared paths, fixed at load time
 	key        []byte
 	cfg        comfyUIConfig
 	pipelines  map[string]pipeline
 	templates  []bundle.Manifest
 	http       *http.Client
 	mu         sync.RWMutex
+	verified   map[string]os.FileInfo // manifest path -> last verified file
 	ready      map[string]bundle.Manifest
 	pending    map[string]string
 }
@@ -201,7 +203,7 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 		return nil, err
 	}
 	c := &Catalog{
-		dir: filepath.Join(assetDir, "downloads", "sha256"), cfg: cfg, key: []byte(key), http: downloadClient(),
+		dir: assetDir, cfg: cfg, key: []byte(key), http: downloadClient(),
 		pipelines: map[string]pipeline{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
 	}
 	if document.SigningKeyFile != "" {
@@ -295,7 +297,7 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 			return nil, fmt.Errorf("资源包 %s 缺少同一插件的完整依赖", m.Name)
 		}
 	}
-	if err = os.MkdirAll(c.dir, 0700); err != nil {
+	if err = c.prepareFiles(); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -328,7 +330,6 @@ func (c *Catalog) report(name, msg string) {
 // One sequential producer bounds network and disk load; only verified files
 // are published. A broken upstream must not prevent other packs from loading.
 func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
-	verified := map[string]int64{}
 	for {
 		retry := false
 		for i, b := range c.cfg.bundles {
@@ -352,22 +353,17 @@ func (c *Catalog) Run(ctx context.Context, log *slog.Logger) {
 			m.Files = slices.Clone(m.Files)
 			var err error
 			for j, s := range b.Files {
-				n := verified[s.SHA256]
-				if n == 0 {
-					c.report(b.Name, "检查或下载 "+s.Path)
-					n, err = c.cache(ctx, s)
-					if err != nil {
-						if ctx.Err() != nil {
-							return
-						}
-						retry = true
-						c.report(b.Name, s.Path+"："+err.Error()+"，稍后重试")
-						log.Warn("资源缓存失败", "bundle", b.Name, "file", s.Path, "error", err)
-						break
+				c.report(b.Name, "检查或下载 "+s.Path)
+				m.Files[j].Size, err = c.cache(ctx, s)
+				if err != nil {
+					if ctx.Err() != nil {
+						return
 					}
-					verified[s.SHA256] = n
+					retry = true
+					c.report(b.Name, s.Path+"："+err.Error()+"，稍后重试")
+					log.Warn("资源缓存失败", "bundle", b.Name, "file", s.Path, "error", err)
+					break
 				}
-				m.Files[j].Size = n
 			}
 			if err != nil {
 				continue
@@ -441,14 +437,23 @@ func (c *Catalog) Serve(w http.ResponseWriter, r *http.Request, d bundle.Deploym
 				http.ServeContent(w, r, digest, time.Time{}, bytes.NewReader(p.body))
 				return
 			}
-			file, err := os.Open(filepath.Join(c.dir, digest))
+			// The request supplies a digest, never a filesystem path.
+			root, err := os.OpenRoot(c.dir)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer root.Close()
+			file, info, err := openAsset(root, f.Path)
 			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
 			defer file.Close()
-			info, err := file.Stat()
-			if err != nil || info.Size() != f.Size || !info.Mode().IsRegular() {
+			c.mu.RLock()
+			verified := c.verified[f.Path]
+			c.mu.RUnlock()
+			if info.Size() != f.Size || !sameFile(verified, info) {
 				http.Error(w, "cache changed", 409)
 				return
 			}

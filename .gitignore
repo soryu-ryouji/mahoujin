@@ -11,7 +11,10 @@ client/mahoujin-client.json
 mahoujin.toml
 !server/deploy/mahoujin.toml
 server/deploy/data/
-server/deploy/assets/*/downloads/
+server/deploy/assets/*/runtimes/
+server/deploy/assets/*/plugins/
+server/deploy/assets/*/models/
+server/deploy/assets/*/input/
 /assets/
 /server/assets/
 /client/assets/

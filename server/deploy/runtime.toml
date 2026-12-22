@@ -8,7 +8,8 @@ key_file = 'secrets/sync.key'
 signing_key_file = 'secrets/catalog.ed25519'
 
 # Client 通过签名握手取得资源策略。仅在分配归档且信任中心公钥时使用内置启动器。
-# Server 从 assets/comfyui/ 读取管线，下载缓存放在该目录的 downloads/sha256/ 下。
+# Server 从 assets/comfyui/ 读取管线，按各文件的 path 保存到 runtimes/、plugins/、models/ 等目录。
+# 可手动放入同名文件，启动后通过 SHA-256 校验即复用；内容不符时不覆盖。
 [runtime.comfyui]
 id = 'comfyui-main'
 name = 'ComfyUI'
