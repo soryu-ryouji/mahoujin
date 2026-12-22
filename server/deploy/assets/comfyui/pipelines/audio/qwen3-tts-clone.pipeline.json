@@ -1,0 +1,48 @@
+{
+  "name": "comfyui-qwen3-tts-clone",
+  "alias": "千问参考配音",
+  "provider": "comfyui",
+  "kind": "audio",
+  "description": "Qwen3-TTS Base 1.7B：参考已授权的人声录音复现音色，朗读新台词。ref_audio 传上传后的 file: 引用或内联音频，ref_text 是录音逐字稿，text 是新台词，language 指目标语言。输出无损 FLAC。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "ref_audio": { "type": "string", "description": "自有或已获授权的单人干声，建议 5–15 秒 WAV 或 FLAC，不超过 16 MiB。" },
+      "ref_text": { "type": "string", "description": "参考录音中实际说出的完整台词，须与音频对应。" },
+      "text": { "type": "string", "description": "需要朗读的新台词，建议按句分段。" },
+      "language": { "type": "string", "enum": ["Auto", "Chinese", "English", "Japanese", "Korean", "French", "German", "Spanish", "Portuguese", "Russian", "Italian"] },
+      "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+      "title": { "type": "string", "description": "不带路径或扩展名的短文件名前缀。" }
+    },
+    "required": ["ref_audio", "ref_text", "text", "language", "seed", "title"],
+    "additionalProperties": false
+  },
+  "outputs": [{ "mediaType": "audio/flac" }],
+  "config": {
+    "workflow": {
+      "5": { "class_type": "LoadAudio", "inputs": { "audio": "{{ref_audio}}" } },
+      "10": {
+        "class_type": "FB_Qwen3TTSVoiceClone",
+        "inputs": {
+          "ref_audio": ["5", 0],
+          "ref_text": "{{ref_text}}",
+          "target_text": "{{text}}",
+          "language": "{{language}}",
+          "seed": "{{seed}}",
+          "model_choice": "1.7B",
+          "device": "cuda",
+          "precision": "bf16",
+          "attention": "sdpa",
+          "unload_model_after_generate": true
+        }
+      },
+      "20": {
+        "class_type": "SaveAudio",
+        "inputs": {
+          "audio": ["10", 0],
+          "filename_prefix": "mahoujin/audio/clone/{{title}}"
+        }
+      }
+    }
+  }
+}

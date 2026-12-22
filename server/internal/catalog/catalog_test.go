@@ -50,14 +50,14 @@ func TestDeploymentWithoutKeys(t *testing.T) {
 
 func TestDeploymentCatalogAndOrigins(t *testing.T) {
 	c, dir := loadDeployment(t)
-	if len(c.cfg.bundles) != 16 || len(c.pipelines) != 4 {
+	if len(c.cfg.bundles) != 26 || len(c.pipelines) != 6 {
 		t.Fatal("missing deployment packs")
 	}
 	pins := c.Profile().PluginPins
 	if c.Profile().Portable == "" || !bundle.Digest.MatchString(c.Profile().RuntimeSHA256) {
 		t.Fatal("missing portable authorization")
 	}
-	if !pins.Valid() || len(pins) != 3 {
+	if !pins.Valid() || len(pins) != 25 {
 		t.Fatal("missing deployment pins")
 	}
 	var plugins int
@@ -103,7 +103,7 @@ func TestDeploymentCatalogAndOrigins(t *testing.T) {
 			}
 		}
 	}
-	if n != 10 {
+	if n != 36 {
 		t.Fatal(n)
 	}
 	for _, u := range []string{"http://github.com/org/repo/archive/a.zip", "https://github.com/repo", "https://user@huggingface.co/org/repo/resolve/main/model", "https://github.com.evil.example/org/repo/archive/a.zip", "https://127.0.0.1:80/file", "https://huggingface.co/org/repo/tree/main/dir"} {
@@ -128,7 +128,7 @@ func TestDeploymentPipelineSelections(t *testing.T) {
 	}
 	snapshot := c.Snapshot()
 	body, err := json.Marshal(snapshot)
-	if err != nil || len(snapshot.PipelineDescriptions) != 4 || len(snapshot.PipelineAliases) != 4 ||
+	if err != nil || len(snapshot.PipelineDescriptions) != 6 || len(snapshot.PipelineAliases) != 6 ||
 		strings.Contains(string(body), `"workflow"`) || strings.Contains(string(body), "https://") {
 		t.Fatal("catalog should expose descriptions, not upstream URLs or workflows", err)
 	}
@@ -182,8 +182,16 @@ func TestDeploymentPipelineSelections(t *testing.T) {
 	const both = "trellis2-models trellis2-game trellis2-detail trellis2"
 	selectPacks("trellis2", both, 5, game+" "+detail)
 	selectPacks("trellis2-nvidia", "comfyui-nvidia "+both+" trellis2-nvidia", 6, game+" "+detail)
+	const clone = "comfyui-qwen3-tts-clone"
+	const design = "comfyui-qwen3-tts-design"
+	const tts = "qwen3-tts-tokenizer qwen3-tts-base-models qwen3-tts-clone qwen3-tts-design-models qwen3-tts-design qwen3-tts"
+	const ttsNvidia = "comfyui-qwen-tts " + tts + " qwen3-tts-nvidia"
+	selectPacks("qwen3-tts-clone-nvidia", "comfyui-nvidia comfyui-qwen-tts qwen3-tts-tokenizer qwen3-tts-base-models qwen3-tts-clone qwen3-tts-clone-nvidia", 38, clone)
+	selectPacks("qwen3-tts-design-nvidia", "comfyui-nvidia comfyui-qwen-tts qwen3-tts-tokenizer qwen3-tts-design-models qwen3-tts-design qwen3-tts-design-nvidia", 38, design)
+	selectPacks("qwen3-tts", tts, 26, clone+" "+design)
+	selectPacks("qwen3-tts-nvidia", "comfyui-nvidia "+ttsNvidia, 49, clone+" "+design)
 	selectPacks("all-nvidia", "comfyui-nvidia comfyui-gguf qwen-image-2.1-models qwen-image-2.1 qwen-image-2.1-nvidia "+
-		"stable-audio-models stable-audio stable-audio-nvidia "+both+" trellis2-nvidia all-nvidia", 14, qwen+" "+audio+" "+game+" "+detail)
+		"stable-audio-models stable-audio stable-audio-nvidia "+both+" trellis2-nvidia "+ttsNvidia+" all-nvidia", 62, qwen+" "+audio+" "+game+" "+detail+" "+clone+" "+design)
 }
 
 func TestRuntimeRejectsOldOrUnsupportedSettings(t *testing.T) {

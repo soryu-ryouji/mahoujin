@@ -11,3 +11,32 @@ de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4 *vae/trellis_2_
 # Stable Audio Open 1.0
 7b20458a071231aaf32613b6fbc7945f28f34dbba4f295bb49bad56f5f66b57e *checkpoints/stable-audio-open-1.0.safetensors
 a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4 *text_encoders/t5-base.safetensors
+# Qwen3-TTS 12Hz Tokenizer
+ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167 *qwen-tts/Qwen3-TTS-Tokenizer-12Hz/config.json
+6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd *qwen-tts/Qwen3-TTS-Tokenizer-12Hz/configuration.json
+836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258 *qwen-tts/Qwen3-TTS-Tokenizer-12Hz/model.safetensors
+fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb *qwen-tts/Qwen3-TTS-Tokenizer-12Hz/preprocessor_config.json
+# Qwen3-TTS 12Hz Base
+b4f01752d15a488abde3e1ab44723ae4f4b9e68a4037257b098b3737893cc1f9 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/config.json
+f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/generation_config.json
+599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/merges.txt
+38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/model.safetensors
+efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/preprocessor_config.json
+ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/speech_tokenizer/config.json
+6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/speech_tokenizer/configuration.json
+836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/speech_tokenizer/model.safetensors
+fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/speech_tokenizer/preprocessor_config.json
+dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/tokenizer_config.json
+ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910 *qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/vocab.json
+# Qwen3-TTS 12Hz VoiceDesign
+aecd2cc4c1fe9edef1cb7ca7c401685a43879ad43f3f9e883f1c6760b61731e0 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/config.json
+f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/generation_config.json
+599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/merges.txt
+391e8db219f292c515297cdceeb43e4eae67cdde35fa57e79a6a8a532fca0522 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/model.safetensors
+efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/preprocessor_config.json
+ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/speech_tokenizer/config.json
+6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/speech_tokenizer/configuration.json
+836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/speech_tokenizer/model.safetensors
+fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/speech_tokenizer/preprocessor_config.json
+dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/tokenizer_config.json
+ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910 *qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/vocab.json

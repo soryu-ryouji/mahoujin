@@ -10,7 +10,7 @@ Server 只向本次分配的目标和匹配的可信副本发放短期票据。�
 
 ## 2. 可共享内容
 
-将权重的 HTTPS 上游链接、相对路径和 SHA-256 写入中心目录。模型限 `models/` 下 `checkpoints`、`diffusion_models`、`unet`、`vae`、`clip`、`text_encoders`、`clip_vision`、`loras`、`controlnet`、`background_removal`、`embeddings` 和 `upscale_models` 中的 `.safetensors`、`.gguf`。公共素材限 `input/shared/` 下获准的图片和音频格式。用户素材、历史产物和凭据不共享。
+将权重的 HTTPS 上游链接、相对路径和 SHA-256 写入中心目录。模型限 `models/` 下 `checkpoints`、`diffusion_models`、`unet`、`vae`、`clip`、`text_encoders`、`clip_vision`、`loras`、`controlnet`、`background_removal`、`embeddings` 和 `upscale_models` 中的 `.safetensors`、`.gguf`。`models/qwen-tts/` 例外：只允许 [Qwen3-TTS 指定子目录和文件名](../contracts/bundle/bundle.go)，包括权重、分词器、配置、词表和 `merges.txt`；不开放通用 JSON、文本或 Python 文件。公共素材限 `input/shared/` 下获准的图片和音频格式。用户素材、历史产物和凭据不共享。
 
 ## 3. 部署、验证与回退
 

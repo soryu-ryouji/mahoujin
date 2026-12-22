@@ -94,11 +94,32 @@ func ValidPath(p string) bool {
 	ext := strings.ToLower(path.Ext(p))
 	switch parts[0] {
 	case "models":
+		if parts[1] == "qwen-tts" {
+			return qwenTTSPath(strings.TrimPrefix(p, "models/qwen-tts/"))
+		}
 		return slices.Contains([]string{"checkpoints", "diffusion_models", "unet", "vae", "clip", "clip_vision", "text_encoders", "loras", "controlnet", "background_removal", "embeddings", "upscale_models"}, parts[1]) && (ext == ".safetensors" || ext == ".gguf")
 	case "input":
 		return parts[1] == "shared" && slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp", ".wav", ".mp3", ".flac", ".ogg"}, ext)
 	}
 	return false
+}
+
+// Transformers loads these local sidecars alongside the two Qwen3-TTS
+// checkpoints. Do not allow arbitrary JSON, text or code under models/.
+func qwenTTSPath(rel string) bool {
+	dir, file, _ := strings.Cut(rel, "/")
+	switch dir {
+	case "Qwen3-TTS-12Hz-1.7B-Base", "Qwen3-TTS-12Hz-1.7B-VoiceDesign":
+		if !strings.HasPrefix(file, "speech_tokenizer/") {
+			return slices.Contains([]string{"config.json", "generation_config.json", "merges.txt", "model.safetensors", "preprocessor_config.json", "tokenizer_config.json", "vocab.json"}, file)
+		}
+		file = strings.TrimPrefix(file, "speech_tokenizer/")
+	case "Qwen3-TTS-Tokenizer-12Hz":
+		// Same files as the nested speech_tokenizer directory.
+	default:
+		return false
+	}
+	return slices.Contains([]string{"config.json", "configuration.json", "model.safetensors", "preprocessor_config.json"}, file)
 }
 
 func (m Manifest) Valid() bool {

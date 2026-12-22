@@ -2,7 +2,7 @@
 
 > 首次部署请使用 [Server 资源目录](server-catalog.md)。本文供核对模型、制作工作流和验证已有环境使用。正式管线 JSON 只放在 Server。
 
-本文介绍 ComfyUI 及其图像、3D 和音效模型、插件的安装与验收。Mahoujin 自身的构建、配置和调用见 [README](../README.md)、[Client 说明](../client/README.md) 和 [Skill](../skills/mahoujin/SKILL.md)。
+本文介绍 ComfyUI 及其图像、3D、音效和配音模型、插件的安装与验收。Mahoujin 自身的构建、配置和调用见 [README](../README.md)、[Client 说明](../client/README.md) 和 [Skill](../skills/mahoujin/SKILL.md)。
 
 ## 1. 组件清单
 
@@ -13,6 +13,7 @@
 | 生成机 | 生图模型 | 由 workflow 决定，见第 2.3 节 | 4～17 GB / 套 | 生图时必需 |
 | 生成机 | ComfyUI 自定义节点 | ComfyUI-GGUF 等，由 workflow 决定 | 几 MB | 按 workflow |
 | 生成机 | 音效模型 | Stable Audio Open 1.0 + T5 Base，见第 3 节 | 约 5.4 GB | 音效示例需要 |
+| 生成机 | 配音模型及插件 | Qwen3-TTS Base + VoiceDesign 1.7B，见[配音部署](server-catalog.md#配音部署) | 去重约 7.9 GiB | 音色设计、参考配音 |
 | 生成机 | `mahoujin-client` | 与本仓库同版本 | 约 15 MB | 是 |
 | 调度机 | `mahoujin` Server + `web/` | 与本仓库同版本 | 约 20 MB | 是 |
 
@@ -292,6 +293,7 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 - [ ] workflow 需要的模型文件出现在对应加载节点的选项里。
 - [ ] Server 目录引用正式管线 JSON，Client 已按分配完成校验，管线有在线资源。
 - [ ] 如部署了音效模型，测试任务返回 `succeeded`，中心可下载并播放 `sfx-test.mp3`。
+- [ ] 如部署了配音模型，按[配音示例](../skills/mahoujin/references/comfyui.md#千问音色设计--flac)生成原创录音，再上传为参考录音合成新台词，确认两份 FLAC 均可播放。
 - [ ] `mahoujin-client` 心跳正常，控制台能看到节点和管线。
 
 ## 5. 版本维护

@@ -4,7 +4,7 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 
 ## 运行配置
 
-在新的发布目录中运行一次初始化。程序内置[正式部署配置](deploy/)，无需复制示例或手填 token。使用 `--comfyui` 生成的配置启动服务时监听 `0.0.0.0:8080`，请限制在可信网络；**启动后将缓存全部资源，约 25.9 GiB**。只需本机监控时省略 `--comfyui`，默认监听 `127.0.0.1:8080`。
+在新的发布目录中运行一次初始化。程序内置[正式部署配置](deploy/)，无需复制示例或手填 token。使用 `--comfyui` 生成的配置启动服务时监听 `0.0.0.0:8080`，请限制在可信网络；**启动后将缓存全部资源，按摘要去重约 33.8 GiB**。只需本机监控时省略 `--comfyui`，默认监听 `127.0.0.1:8080`。
 
 ```powershell
 ./mahoujin.exe init-config --comfyui .
@@ -72,7 +72,7 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 
 ### 1. 在 Server 声明管线
 
-默认已声明 Qwen 文生图、Stable Audio 音效及两条 TRELLIS.2 管线。按[选包表](deploy/assets/comfyui/README.md#给在线-client-部署)选择首次装机或复用已有环境。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
+默认已声明 Qwen 文生图、Stable Audio 音效、Qwen3-TTS 音色设计和参考配音及两条 TRELLIS.2 管线。按[选包表](deploy/assets/comfyui/README.md#给在线-client-部署)选择首次装机或复用已有环境。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
 
 ### 2. 读取目录
 

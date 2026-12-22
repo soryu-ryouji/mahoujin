@@ -37,7 +37,7 @@ skills/     可独立分发给 AI Agent 的 HTTP 接口说明和请求示例
 
 ## AI Agent Skill
 
-[试用指南](skills/mahoujin/README.md) · [Agent 指令](skills/mahoujin/SKILL.md) · [HTTP 接口](skills/mahoujin/references/api.md) · [四条管线示例](skills/mahoujin/references/comfyui.md)
+[试用指南](skills/mahoujin/README.md) · [Agent 指令](skills/mahoujin/SKILL.md) · [HTTP 接口](skills/mahoujin/references/api.md) · [管线示例](skills/mahoujin/references/comfyui.md)
 
 `skills/mahoujin/` 只包含 Markdown。AI 可以自行选择 PowerShell、curl 或内置 HTTP 工具，不要求 Python、MCP 或专用客户端。固定 Server URL 和认证信息以 `SKILL.md` 为准，参考文档不使用另一套环境变量配置。更新安装时完整同步整个技能目录，避免入口与参考文档版本混用。
 
@@ -47,7 +47,7 @@ skills/     可独立分发给 AI Agent 的 HTTP 接口说明和请求示例
 
 ## 组件准备与一键部署
 
-组件获取见 [docs/deploy.md](docs/deploy.md)：ComfyUI portable、自定义节点、图像与 3D 模型、Stable Audio 音效工作流。
+组件获取见 [docs/deploy.md](docs/deploy.md)：ComfyUI portable、自定义节点、图像与 3D 模型、Stable Audio 音效、Qwen3-TTS 音色设计和参考配音。
 
 Server 首次启动时自动创建 SQLite 数据库和表。接口定义见[管线与执行协议](contracts/pipelines.md)。
 
@@ -95,7 +95,7 @@ release/
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080` 且会下载全部资源（约 25.9 GiB）**，只在可信网络开放，按需先裁剪 `release/runtime.toml`。初始化和检查均不下载。
+重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080` 且会下载全部资源（按摘要去重约 33.8 GiB）**，只在可信网络开放，按需先裁剪 `release/runtime.toml`。初始化和检查均不下载。
 
 ```powershell
 .\release\mahoujin.exe init-config --comfyui .\release
@@ -230,7 +230,7 @@ go run ./cmd/server
 
 ## 当前 Provider 状态
 
-- **ComfyUI**：中心目录提供图像、3D 和音频管线。Client 负责节点与模型校验、健康检查、提交、历史轮询、取消确认和产物回传。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
+- **ComfyUI**：中心目录提供图像、3D 和音频管线。Client 负责节点与模型校验、健康检查、提交、历史轮询、取消确认和产物回传。音效示例见 [tools/sfx/](tools/sfx/README.md)。[配音示例](skills/mahoujin/references/comfyui.md#千问音色设计--flac)支持从零设计音色或用授权录音复现音色。任务 input 可以带参考图或参考音频（`data:<mime>;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
 
 ## 验证
 

@@ -154,7 +154,9 @@ func (a Client) Resource(b bundle.Bootstrap, client, nonce string) (resource.Res
 		base := strings.TrimSuffix(p.Portable, filepath.Ext(p.Portable))
 		dir := filepath.Join(a.ComfyUIDir, filepath.FromSlash(base), "ComfyUI_windows_portable")
 		python := filepath.Join(dir, "python_embeded", "python.exe")
-		r.Start = &resource.Start{Dir: dir, Command: []string{python, "-u", "-s", filepath.Join("ComfyUI", "main.py"), "--base-directory", a.ComfyUIDir, "--windows-standalone-build", "--disable-auto-launch", "--listen", "127.0.0.1", "--port", port}}
+		// Portable Python defaults to the Windows code page when stdout is
+		// redirected. Nodes that log Unicode at import time must still load.
+		r.Start = &resource.Start{Dir: dir, Command: []string{python, "-X", "utf8", "-u", "-s", filepath.Join("ComfyUI", "main.py"), "--base-directory", a.ComfyUIDir, "--windows-standalone-build", "--disable-auto-launch", "--listen", "127.0.0.1", "--port", port}}
 	}
 	return r, nil
 }

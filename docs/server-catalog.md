@@ -63,9 +63,9 @@ allow_file_upload = true
 portable = 'runtimes/comfyui-0.37.0.7z'  # 与运行时包的 path 一致
 ```
 
-该配置适用于接入该中心的 Client，不接受任意命令、URL、环境变量或本机绝对路径。修改后重启 Server，Client 在任务结束后重新握手。没有 `runtime_file` 时 Server 只接受监控。**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。内置目录按三组编写：`pipelines` 4 条、`entries` 7 个安装入口、`assets` 5 个基础资源（Windows NVIDIA 便携运行时、ComfyUI-GGUF 插件包和三个模型包）。仍只有 14 个上游文件和 4 份管线 JSON，Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+该配置适用于接入该中心的 Client，不接受任意命令、URL、环境变量或本机绝对路径。修改后重启 Server，Client 在任务结束后重新握手。没有 `runtime_file` 时 Server 只接受监控。**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。内置目录按三组编写：`pipelines` 6 条、`entries` 11 个安装入口、`assets` 9 个基础资源。共 62 个文件路径和 6 份管线 JSON，Server 按摘要去重约 33.8 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
 
-[完整清单](../server/deploy/runtime.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `runtime.toml`，可以省略 `pipelines/`。
+[完整清单](../server/deploy/runtime.toml)已列出运行时、插件、离线 wheel 和 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `runtime.toml`，可以省略 `pipelines/`。
 
 ```toml
 [[runtime.comfyui.assets]]
@@ -99,7 +99,7 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 
 在 Web「客户端」页点击「服务器资源」，可以查看执行配置和待就绪原因，按包名、管线或文件路径搜索已就绪的资源。这个窗口只用于查看，不会变更任何机器的分配。
 
-点击目标客户端卡片上的「部署管理」。资源包按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../server/deploy/assets/comfyui/README.md#给在线-client-部署)。
+点击目标客户端卡片上的「部署管理」。资源包按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[管线选包对照表](../server/deploy/assets/comfyui/README.md#给在线-client-部署)。
 
 例如，目录中已有 `comfyui-nvidia`、`comfyui-gguf` 和 `qwen-image-2.1-models`。在 `pipelines` 声明工作流并用 `depends_on` 指向模型包，在 `entries` 加一个首次装机入口。已有环境和插件的 Client 选 `qwen-image-2.1`，空白 Windows NVIDIA 机器选 `qwen-image-2.1-nvidia`：
 
@@ -163,12 +163,19 @@ comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'
 
 ## 3. 自动安装自定义节点和 Python 依赖
 
-等 Client 上线，打开它的「部署管理」，只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要四条管线时选 `all-nvidia`，三套模型共用同一个运行时。
+等 Client 上线，打开它的「部署管理」，只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要全部六条管线时选 `all-nvidia`，只安装一套运行时。
 
 - `comfyui-gguf` 固定 `city96/ComfyUI-GGUF` 的提交 `373048b8`，补齐 `gguf==0.19.0`、`protobuf==6.33.5`。样例便携环境已提供 `sentencepiece`、NumPy、PyYAML、requests 和 tqdm。已有可用 `UnetLoaderGGUF` 时只选模型和管线，不重复装插件。TRELLIS.2 和 Stable Audio 样例不需要此插件。
 - 在中心核对并锁定插件 ZIP 和每个 wheel 的来源及 SHA-256。执行机从分配的便携包推导解释器，外部环境使用本机 `client.plugin_python` 指定的 Python（须有 pip）。文件名或摘要不匹配都会拒绝安装。
 - 首次部署先展开运行时，再离线安装插件，最后通过内置启动器启动分配的便携版。**把需要的插件和运行时放在同一批**。不会强杀已经运行的 ComfyUI；若它没加载新节点，请在空闲时重启 ComfyUI 并在 Web 重试，下载和安装结果可复用。没有配置自动启动时需自行启动服务。
 - Client 从 `/object_info` 检查 `required_nodes` 和管线用到的节点及模型选项。检查失败不会启用新管线。安装和激活是不同步骤：失败、取消或回退管线不会自动删除已落盘的插件。替换版本前先停服并备份，不要直接覆盖已有 `custom_nodes/<插件名>` 或 `plugins/<插件名>`。
+
+### 配音部署
+
+1. Server 和 Client 使用 1.0.6 或更高版本，确保支持 `models/qwen-tts/` 下锁定的模型、词表和分词器文件名。已有部署升级时请先备份；更新 Server 的 `runtime.toml`、`models.sha256` 和两份 `pipelines/audio/qwen3-tts-*.pipeline.json`，保留原 `mahoujin.toml` 和现有定制项。配置检查通过后重启 Server，等已有分配恢复。
+2. Windows NVIDIA 便携版选 `qwen3-tts-nvidia` 追加两条配音管线。它包含 [ComfyUI-Qwen-TTS](https://github.com/flybirdxx/ComfyUI-Qwen-TTS/tree/6f6faee1d6c1fb7f5f6dc5f82360db6802e19303)、Windows x64 / CPython 3.13 wheel、Qwen3-TTS 1.7B Base 和 VoiceDesign。每个模型内的 `speech_tokenizer` 与插件检查的独立分词器文件相同，按路径保留、按摘要复用。单独只装参考配音或音色设计则选 `qwen3-tts-clone-nvidia` 或 `qwen3-tts-design-nvidia`。已有环境须自行提供兼容版本的插件和依赖，选不带 `-nvidia` 的入口。
+3. 插件首次装好时，若已有 ComfyUI 进程提示缺少 `FB_Qwen3TTSVoiceClone` 或 `FB_Qwen3TTSVoiceDesign`，在空闲时重启该进程并重试分配。外部 Windows 服务启动 Python 时在脚本名前加 `-X utf8`，避免插件打印 Unicode 时导入失败。若 ComfyUI 使用独立服务账号，确保新模型和插件目录继承父目录的读取、执行权限；模型目录只读时可预建 `models/qwen-tts/voices`。不要给服务账号额外写入插件代码的权限。
+4. 按[参考配音示例](../skills/mahoujin/references/comfyui.md#千问参考配音--flac)验收：先用音色设计生成一句话，下载 FLAC，上传为参考音频，用对应逐字稿合成新台词。两条管线都用 BF16、SDPA，完成后卸载模型。确认两份 FLAC 都能播放，且原有管线仍在线。
 
 ### 添加其他插件
 

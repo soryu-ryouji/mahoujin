@@ -31,6 +31,21 @@ func TestSignedBundleDependencies(t *testing.T) {
 	}
 }
 
+func TestQwenTTSPathPolicy(t *testing.T) {
+	const base = "models/qwen-tts/Qwen3-TTS-12Hz-1.7B-Base/"
+	const tokenizer = "models/qwen-tts/Qwen3-TTS-Tokenizer-12Hz/"
+	for _, p := range []string{base + "vocab.json", base + "merges.txt", base + "speech_tokenizer/config.json", tokenizer + "model.safetensors"} {
+		if !ValidPath(p) {
+			t.Errorf("rejected model file %s", p)
+		}
+	}
+	for _, p := range []string{base + "__init__.py", base + "model.bin", base + "other.json", base + "nested/config.json", base + "speech_tokenizer/vocab.json", tokenizer + "merges.txt", "models/qwen-tts/unknown/config.json", "models/vae/config.json"} {
+		if ValidPath(p) {
+			t.Errorf("allowed unexpected file %s", p)
+		}
+	}
+}
+
 func TestLANAndPathPolicy(t *testing.T) {
 	for _, raw := range []string{"http://example.org:9100", "http://8.8.8.8:9100", "http://127.0.0.1:1/other", "https://user@10.0.0.1:2", "http://169.254.169.254:80", "http://192.168.0.3:99999", "http://10.0.0.1:9?foo=bar"} {
 		if LAN(raw) {

@@ -1,6 +1,6 @@
 ---
 name: mahoujin
-description: 用户要求用 Mahoujin 生成图片、从参考图生成 3D 模型、制作音效、查询在线管线或 GPU、跟踪任务、取消任务或下载产物时使用。通过中心 HTTP API 调用，不直连生成节点。
+description: 用户要求用 Mahoujin 生成图片、从参考图生成 3D 模型、制作音效、设计音色、用参考录音配音、查询在线管线或 GPU、跟踪任务、取消任务或下载产物时使用。通过中心 HTTP API 调用，不直连生成节点。
 compatibility: 需要能访问授权服务的 HTTP 工具，不限定语言或运行环境。
 ---
 

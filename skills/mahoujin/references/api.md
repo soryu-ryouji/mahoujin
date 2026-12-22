@@ -40,7 +40,7 @@ Content-Type: application/json
 Idempotency-Key: <本次请求的唯一键>
 ```
 
-请求体见 [四条管线示例](comfyui.md)。顶层字段：
+请求体见 [管线示例](comfyui.md)。顶层字段：
 
 - `pipeline`：当前目录的 `name`。`input`：符合该管线契约的 JSON 对象，不是字符串或工作流定义。
 - `pipelineRevision`：可选，取自同一条管线的 `revision`；不填则按提交时的当前版本入队。

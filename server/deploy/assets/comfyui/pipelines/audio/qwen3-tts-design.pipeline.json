@@ -1,0 +1,45 @@
+{
+  "name": "comfyui-qwen3-tts-design",
+  "alias": "千问音色设计",
+  "provider": "comfyui",
+  "kind": "audio",
+  "description": "Qwen3-TTS VoiceDesign 1.7B：用文字设计原创音色，朗读一段台词，无需参考录音。用 instruct 描述声音、语气和语速，text 只填实际台词。输出无损 FLAC。要复用角色音色，可将满意的录音和原台词用于千问参考配音。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": "string", "description": "需要朗读的台词，建议按句分段。" },
+      "instruct": { "type": "string", "description": "音色和说话方式，例如：温暖低沉的男声，语速稍慢，像在讲故事。" },
+      "language": { "type": "string", "enum": ["Auto", "Chinese", "English", "Japanese", "Korean", "French", "German", "Spanish", "Portuguese", "Russian", "Italian"] },
+      "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+      "title": { "type": "string", "description": "不带路径或扩展名的短文件名前缀。" }
+    },
+    "required": ["text", "instruct", "language", "seed", "title"],
+    "additionalProperties": false
+  },
+  "outputs": [{ "mediaType": "audio/flac" }],
+  "config": {
+    "workflow": {
+      "10": {
+        "class_type": "FB_Qwen3TTSVoiceDesign",
+        "inputs": {
+          "text": "{{text}}",
+          "instruct": "{{instruct}}",
+          "language": "{{language}}",
+          "seed": "{{seed}}",
+          "model_choice": "1.7B",
+          "device": "cuda",
+          "precision": "bf16",
+          "attention": "sdpa",
+          "unload_model_after_generate": true
+        }
+      },
+      "20": {
+        "class_type": "SaveAudio",
+        "inputs": {
+          "audio": ["10", 0],
+          "filename_prefix": "mahoujin/audio/design/{{title}}"
+        }
+      }
+    }
+  }
+}
