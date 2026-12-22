@@ -52,6 +52,12 @@ export const useJobsStore = defineStore('jobs', () => {
     return job
   }
 
+  async function remove(id: string) {
+    await jobsApi.remove(id)
+    items.value = items.value.filter((job) => job.id !== id)
+    if (selected.value?.id === id) selected.value = null
+  }
+
   function clearSelected() {
     selected.value = null
   }
@@ -67,6 +73,7 @@ export const useJobsStore = defineStore('jobs', () => {
     load,
     loadDetail,
     cancel,
+    remove,
     replace,
     clearSelected,
   }

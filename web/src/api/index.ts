@@ -1,5 +1,6 @@
 import { fetchArtifact, request } from './client'
 import type {
+  CleanupResult,
   ClientInfo,
   ClusterNode,
   Deployment,
@@ -26,6 +27,7 @@ export const clientsApi = {
   cancelDeployment: (id: string) =>
     request<Deployment>(`/deployments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   list: () => request<ListResponse<ClientInfo> & { catalog?: ServerCatalog }>('/clients'),
+  remove: (id: string) => request<void>(`/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
 
 export const nodesApi = {
@@ -67,6 +69,10 @@ export const jobsApi = {
   },
   get: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}`),
   cancel: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  remove: (id: string) => request<void>(`/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  prune: (olderThanDays: number) => request<CleanupResult>('/jobs/prune', {
+    method: 'POST', body: JSON.stringify({ olderThanDays }),
+  }),
 }
 
 export { fetchArtifact }

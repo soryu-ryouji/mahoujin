@@ -168,10 +168,6 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	serverURL := strings.TrimRight(parsedURL.String(), "/")
 	advertiseValue := ""
 	if policy != nil && !*once {
-		key := strings.TrimSpace(os.Getenv(policy.KeyEnv))
-		if len(key) < 32 || key == strings.TrimSpace(*token) {
-			return clientConfig{}, errors.New("Client 需要独立的至少 32 字节同步密钥环境变量")
-		}
 		advertiseValue = strings.TrimSpace(*advertise)
 		if advertiseValue == "" {
 			advertiseValue, err = detectAdvertiseURL(serverURL, listenValue)
@@ -189,7 +185,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 		}
 	}
 	return clientConfig{
-		logs: *logs, UpdateKey: strings.TrimSpace(file.UpdatePublicKey),
+		logs: *logs, UpdateKey: "",
 		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
 		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
 		Interval: *interval, Once: *once, Policy: policy,
@@ -422,9 +418,6 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig)
 	lastSystemError := ""
 	lastHeartbeatError := ""
 	var key []byte
-	if options.Policy != nil {
-		key = []byte(os.Getenv(options.Policy.KeyEnv))
-	}
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
 	for {

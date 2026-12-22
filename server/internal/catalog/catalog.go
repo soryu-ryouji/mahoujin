@@ -182,17 +182,6 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 	if !cfg.Profile.Valid() {
 		return nil, errors.New("[runtime.comfyui] 需要有效的回环 ComfyUI 端口、类型和便携包相对路径")
 	}
-	key := os.Getenv(document.KeyEnv)
-	if key == "" && document.KeyFile != "" {
-		b, err := readKeyFile(file, document.KeyFile, 4096)
-		if err != nil {
-			return nil, fmt.Errorf("读取 key_file: %w", err)
-		}
-		key = strings.TrimSpace(string(b))
-	}
-	if len(strings.TrimSpace(key)) < 32 || slices.Contains(credentials, strings.TrimSpace(key)) {
-		return nil, errors.New("资源目录 key_env 或 key_file 必须指定独立的至少 32 字节同步密钥")
-	}
 	if err := cfg.flatten(); err != nil {
 		return nil, err
 	}
@@ -204,18 +193,8 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 		return nil, err
 	}
 	c := &Catalog{
-		dir: assetDir, cfg: cfg, key: []byte(key), http: downloadClient(),
+		dir: assetDir, cfg: cfg, http: downloadClient(),
 		pipelines: map[string]pipeline{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
-	}
-	if document.SigningKeyFile != "" {
-		seed, err := readKeyFile(file, document.SigningKeyFile, ed25519.SeedSize)
-		if err != nil {
-			return nil, fmt.Errorf("读取 signing_key_file: %w", err)
-		}
-		if len(seed) != ed25519.SeedSize || bytes.Equal(seed, c.key) {
-			return nil, errors.New("signing_key_file 需要独立的 Ed25519 私钥种子文件")
-		}
-		c.signingKey = ed25519.NewKeyFromSeed(seed)
 	}
 	provisional := map[string]bundle.Manifest{}
 	pipelineNames := map[string]string{}
@@ -261,7 +240,7 @@ func Load(file string, credentials ...string) (*Catalog, error) {
 		for _, s := range b.Files {
 			if s.TokenEnv != "" {
 				token := strings.TrimSpace(os.Getenv(s.TokenEnv))
-				if s.TokenEnv == document.KeyEnv || token != "" && (token == strings.TrimSpace(key) || slices.Contains(credentials, token)) {
+				if token != "" && slices.Contains(credentials, token) {
 					return nil, fmt.Errorf("%s: 不得将内部凭据作为上游 token", b.Name)
 				}
 			}

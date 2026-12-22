@@ -37,7 +37,9 @@ type Scheduler struct {
 	probeEvery         time.Duration
 	clientOfflineAfter time.Duration
 	jobTimeout         time.Duration
+	historyRetention   time.Duration
 	mu                 sync.Mutex
+	historyMu          sync.RWMutex
 	active             map[string]activeJob
 	workers            sync.WaitGroup
 }
@@ -69,8 +71,10 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	s.dispatch(ctx)
 	dispatchTicker := time.NewTicker(s.interval)
 	probeTicker := time.NewTicker(s.probeEvery)
+	historyTicker := time.NewTicker(time.Hour)
 	defer dispatchTicker.Stop()
 	defer probeTicker.Stop()
+	defer historyTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -81,6 +85,16 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			s.dispatch(ctx)
 		case <-probeTicker.C:
 			s.probeAll(ctx)
+		case <-historyTicker.C:
+			if s.historyRetention <= 0 {
+				continue
+			}
+			result, err := s.PruneJobs(ctx, time.Now().Add(-s.historyRetention), 500)
+			if err != nil && !errors.Is(err, context.Canceled) {
+				s.logger.Error("自动清理任务历史失败", "error", err)
+			} else if result.Jobs > 0 {
+				s.logger.Info("已自动清理过期任务历史", "jobs", result.Jobs, "artifacts", result.Artifacts, "input_files", result.InputFiles, "reclaimed_bytes", result.ReclaimedBytes)
+			}
 		}
 	}
 }

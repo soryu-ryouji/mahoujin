@@ -2,10 +2,8 @@
 package deploy
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -64,7 +62,7 @@ func Init(path string, comfyUI, force bool) (err error) {
 				os.Remove(runtimePath)
 			}
 		}()
-		for _, name := range []string{"secrets", "assets/comfyui"} {
+		for _, name := range []string{"assets/comfyui"} {
 			dir := filepath.Join(root, name)
 			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 				return err
@@ -81,26 +79,9 @@ func Init(path string, comfyUI, force bool) (err error) {
 		if err := os.CopyFS(root, resources); err != nil {
 			return err
 		}
-		if err := writeKeys(filepath.Join(root, "secrets")); err != nil {
-			return err
-		}
 	}
 	config += fmt.Sprintf("\n# 管理 API 与 Client 分别使用独立凭据。仅将 client_token 交给执行机。\ntoken = %q\nclient_token = %q\n", secret(), secret())
 	return writeConfig(path, config, force)
-}
-
-func writeKeys(dir string) error {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "catalog.ed25519"), priv.Seed(), 0o600); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "catalog.pub"), []byte(base64.StdEncoding.EncodeToString(pub)), 0o600); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "sync.key"), []byte(secret()), 0o600)
 }
 
 func writeConfig(path, text string, force bool) error {

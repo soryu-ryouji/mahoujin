@@ -47,10 +47,6 @@ func (a *API) handleClientHeartbeat(w http.ResponseWriter, r *http.Request) {
 		a.applyHeartbeat(w, r, h, nil, reload)
 		return
 	}
-	if !a.catalog.VerifyReport(h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync, h.Proof) {
-		writeError(w, http.StatusForbidden, "invalid_report", "Client 状态签名无效，请核对同步密钥")
-		return
-	}
 	d, err := a.store.Deployment(r.Context(), h.ClientID)
 	if err != nil {
 		a.handleError(w, err)

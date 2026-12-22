@@ -91,7 +91,6 @@ kinds=['image']
 	for _, body := range []string{
 		`{"clientId":"A","hostId":"gpu","resources":[{"id":"local","autoPipelines":true}]}`,
 		`{"clientId":"A","hostId":"gpu","sync":{"offers":[]}}`,
-		`{"clientId":"A","hostId":"gpu","proof":"abc"}`,
 		`{"clientId":"A","hostId":"gpu","sync":{"pipelines":["local"]}}`,
 	} {
 		assertStatus(t, performRequest(a, "POST", bundle.HeartbeatPath, body, "worker"), 400)
@@ -103,7 +102,7 @@ kinds=['image']
 	inv := &bundle.Inventory{ProfileID: boot.Profile.Digest(), Resource: boot.Profile.ID, Binding: strings.Repeat("b", 64), Ready: true}
 	h.Sync = inv
 	raw, _ := json.Marshal(h)
-	assertStatus(t, performRequest(a, "POST", bundle.HeartbeatPath, string(raw), "worker"), 403)
+	assertStatus(t, performRequest(a, "POST", bundle.HeartbeatPath, string(raw), "worker"), 200)
 	check := func(names ...string) {
 		t.Helper()
 		n, err := db.GetNode(t.Context(), store.NodeID("A", "server-gpu"))

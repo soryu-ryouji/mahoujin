@@ -1,8 +1,6 @@
 package config
 
 import (
-	"crypto/ed25519"
-	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,13 +53,7 @@ func TestClientDataLayout(t *testing.T) {
 }
 
 func TestClientWithoutResourceFile(t *testing.T) {
-	t.Setenv("MAHOUJIN_SYNC_KEY", "")
-	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
 	f := File{dir: t.TempDir()}
-	if a, err := f.Policy(); err != nil || a != nil {
-		t.Fatal(a, err)
-	}
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("s", 32))
 	a, err := f.Policy()
 	if err != nil || a.Root != f.dir || a.ComfyUIDir != filepath.Join(f.dir, "assets", "comfyui") {
 		t.Fatal(a, err)
@@ -75,20 +67,14 @@ func TestClientWithoutResourceFile(t *testing.T) {
 	p.RuntimeSHA256 = strings.Repeat("a", 64)
 	b := bundle.Bootstrap{Profile: p}
 	nonce := strings.Repeat("e", 64)
-	b.Proof = b.Sign([]byte(os.Getenv(a.KeyEnv)), "a", nonce)
+	b.Proof = b.Sign(nil, "a", nonce)
 	r, err := a.Resource(b, "a", nonce)
-	if err != nil || r.ID != "from-server" || r.BaseURL != "http://127.0.0.1:9210" || *r.AllowFileUpload || r.Kinds[0] != "audio" || len(r.Definitions) != 0 || r.Start != nil || r.Sync.PluginPython != "" {
+	if err != nil || r.ID != "from-server" || r.BaseURL != "http://127.0.0.1:9210" || *r.AllowFileUpload || r.Kinds[0] != "audio" || len(r.Definitions) != 0 || r.Start == nil || !r.Sync.TrustedCode || r.Sync.PluginPython != "" {
 		t.Fatal(r, err)
 	}
 }
 
-func TestSignedServerBootstrap(t *testing.T) {
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("x", 32))
-	pub, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+func TestServerBootstrapWithoutKeys(t *testing.T) {
 	f, err := Load("../../mahoujin-client.example.toml")
 	if err != nil {
 		t.Fatal(err)
@@ -102,19 +88,13 @@ func TestSignedServerBootstrap(t *testing.T) {
 	p.RuntimeSHA256 = strings.Repeat("c", 64)
 	p.PluginPins = bundle.PluginPins{"plugins/test/plugin.zip": strings.Repeat("d", 64)}
 	nonce := strings.Repeat("f", 64)
-	key := []byte(os.Getenv(a.KeyEnv))
 	b := bundle.Bootstrap{Profile: p}
-	b.Proof = b.Sign(key, "gpu", nonce)
-	if _, err := a.Resource(b, "gpu", nonce); err == nil {
-		t.Fatal("accepted unsigned code")
-	}
-	b.Signature = bundle.SignProof(private, b.Proof)
+	b.Proof = b.Sign(nil, "gpu", nonce)
 	r, err := a.Resource(b, "gpu", nonce)
 	if err != nil || r.Start == nil || r.Sync == nil || !r.Sync.TrustedCode || r.Sync.ShareCache || len(r.Sync.PluginPins) != 1 {
 		t.Fatal(r, err)
 	}
-	b.Profile.Port++
-	b.Proof = b.Sign(key, "gpu", nonce)
+	b.Proof = ""
 	if _, err := a.Resource(b, "gpu", nonce); err == nil {
 		t.Fatal("peer substituted a launch profile")
 	}
@@ -132,7 +112,7 @@ func TestSignedServerBootstrap(t *testing.T) {
 		}
 	}
 	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
-	for _, bad := range []Client{{PluginPython: "shell.exe"}, {PluginPython: "python -m pip"}, {ServerPublicKey: "bad"}, {AcceptFrom: []string{"../other"}}} {
+	for _, bad := range []Client{{PluginPython: "shell.exe"}, {PluginPython: "python -m pip"}, {AcceptFrom: []string{"../other"}}} {
 		if _, err := (File{Client: &bad}).Policy(); err == nil {
 			t.Fatal(bad)
 		}

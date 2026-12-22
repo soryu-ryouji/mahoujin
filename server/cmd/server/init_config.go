@@ -38,11 +38,8 @@ func runInitConfig(arguments []string) error {
 	}
 	fmt.Printf("已创建 %s，管理与节点 token 已随机生成。\n", target)
 	if *comfyUI {
-		fmt.Println("已创建 runtime.toml、assets/comfyui/ 和 secrets/。启动后监听 0.0.0.0:8080，完整缓存约 25.9 GiB。")
-		fmt.Println("Client 使用 client_token、secrets/sync.key 和 secrets/catalog.pub；请勿分发管理 token 或私钥。")
-		if os.Getenv("MAHOUJIN_SYNC_KEY") != "" {
-			fmt.Println("注意：环境变量 MAHOUJIN_SYNC_KEY 会覆盖 secrets/sync.key。")
-		}
+		fmt.Println("已创建 runtime.toml 和 assets/comfyui/。启动后监听 0.0.0.0:8080，完整缓存约 25.9 GiB。")
+		fmt.Println("Client 只需配置 client_token；请勿分发管理 token。")
 	}
 	return nil
 }

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -60,10 +59,7 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 			return nil, errors.New("执行资源必须来自 Server 运行配置")
 		}
 		s := r.Sync
-		key := os.Getenv(s.KeyEnv)
-		if len(strings.TrimSpace(key)) < 32 || strings.TrimSpace(key) == token {
-			return nil, errors.New("client.key_env 需指定独立的至少 32 字节共享密钥环境变量")
-		}
+		key := ""
 		if err := os.MkdirAll(s.Root, 0700); err != nil {
 			return nil, err
 		}

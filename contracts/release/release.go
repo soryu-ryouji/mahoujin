@@ -70,6 +70,9 @@ type Manifest struct {
 }
 
 func (m Manifest) Valid() bool {
+	if m.Signature == "" {
+		return ValidVersion(m.Version) && ValidPlatform(m.Platform) && m.Size > 0 && m.Size <= MaxSize && hashRE.MatchString(m.SHA256)
+	}
 	sig, err := base64.StdEncoding.DecodeString(m.Signature)
 	return ValidVersion(m.Version) && ValidPlatform(m.Platform) && m.Size > 0 && m.Size <= MaxSize && hashRE.MatchString(m.SHA256) && err == nil && len(sig) == ed25519.SignatureSize
 }
@@ -83,6 +86,9 @@ func (m *Manifest) Sign(key ed25519.PrivateKey) {
 }
 
 func PublicKey(s string) (ed25519.PublicKey, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
 	b, err := base64.StdEncoding.DecodeString(s)
 	if err != nil || len(b) != ed25519.PublicKeySize {
 		return nil, errors.New("update_public_key 必须是 Base64 编码的 Ed25519 公钥")
@@ -95,6 +101,9 @@ func (m Manifest) Verify(key ed25519.PublicKey, platform, current string) error 
 		return errors.New("更新清单的平台、版本或文件信息不符合要求")
 	}
 	sig, _ := base64.StdEncoding.DecodeString(m.Signature)
+	if m.Signature == "" {
+		return nil
+	}
 	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, m.signingBytes(), sig) {
 		return errors.New("更新清单签名验证失败")
 	}

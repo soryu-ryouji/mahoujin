@@ -68,28 +68,25 @@ func TestInitComfyUIDeployment(t *testing.T) {
 	if err := runInitConfig([]string{"--comfyui", "--force", dir}); err == nil {
 		t.Fatal("force should not overwrite a deployment")
 	}
-	if err := os.Remove(filepath.Join(dir, "secrets", "catalog.ed25519")); err != nil {
-		t.Fatal(err)
-	}
-	if err := run(slog.Default(), opts); err == nil || !strings.Contains(err.Error(), "signing_key_file") {
-		t.Fatal("check-config missed the missing signing key", err)
+	if _, err := os.Stat(filepath.Join(dir, "secrets")); !os.IsNotExist(err) {
+		t.Fatal("init must not create synchronization secrets")
 	}
 }
 
-func TestInitComfyUIProtectsExistingSecrets(t *testing.T) {
+func TestInitComfyUIProtectsExistingAssets(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "secrets"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "assets", "comfyui"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := runInitConfig([]string{"--comfyui", dir}); err == nil {
-		t.Fatal("init must not reuse an existing secrets directory")
+		t.Fatal("init must not reuse an existing assets directory")
 	}
-	for _, name := range []string{defaultConfigName, "runtime.toml", "assets/comfyui"} {
+	for _, name := range []string{defaultConfigName, "runtime.toml"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("failed init left %s", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "secrets")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "assets", "comfyui")); err != nil {
 		t.Fatal(err)
 	}
 }

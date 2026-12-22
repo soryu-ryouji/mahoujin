@@ -27,15 +27,16 @@ import (
 )
 
 type commandOptions struct {
-	logs        logging.Options
-	address     string
-	token       string
-	clientToken string
-	dataDir     string
-	database    string
-	webDir      string
-	runtimeFile string
-	checkConfig bool
+	logs                 logging.Options
+	address              string
+	token                string
+	clientToken          string
+	dataDir              string
+	database             string
+	webDir               string
+	runtimeFile          string
+	historyRetentionDays int
+	checkConfig          bool
 }
 
 func main() {
@@ -110,6 +111,10 @@ func run(logger *slog.Logger, options commandOptions) error {
 
 	providers := provider.NewRemoteRegistry(options.clientToken, database)
 	jobs := scheduler.New(database, providers, absoluteDataDir, logger)
+	jobs.SetHistoryRetentionDays(options.historyRetentionDays)
+	if err := jobs.RecoverHistoryCleanup(context.Background()); err != nil {
+		return fmt.Errorf("恢复历史清理暂存批次: %w", err)
+	}
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
 	application.SetUpdateDir(filepath.Join(absoluteDataDir, "client-updates"))
@@ -329,6 +334,17 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_WEB_DIR")); value != "" {
 		webDir = value
 	}
+	historyRetentionDays := file.HistoryRetentionDays
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_HISTORY_RETENTION_DAYS")); value != "" {
+		parsed, parseErr := strconv.Atoi(value)
+		if parseErr != nil {
+			return commandOptions{}, fmt.Errorf("MAHOUJIN_HISTORY_RETENTION_DAYS 必须是整数天数：%q", value)
+		}
+		historyRetentionDays = parsed
+	}
+	if historyRetentionDays < 0 || historyRetentionDays > 36500 {
+		return commandOptions{}, fmt.Errorf("历史保留天数必须在 0-36500 之间：%d", historyRetentionDays)
+	}
 
 	flags := flag.NewFlagSet("mahoujin", flag.ContinueOnError)
 	flags.Usage = func() {
@@ -342,6 +358,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
 	token := flags.String("token", defaultToken, "API Bearer token（默认使用配置文件或 MAHOUJIN_API_TOKEN）")
 	clientToken := flags.String("client-token", defaultClientToken, "client 心跳专用 token（默认使用配置文件或 MAHOUJIN_CLIENT_TOKEN）")
+	historyRetention := flags.Int("history-retention-days", historyRetentionDays, "终态任务与产物自动保留天数，0 关闭自动清理")
 	// Never print tokens from the configuration or environment in --help.
 	flags.Lookup("token").DefValue = ""
 	flags.Lookup("client-token").DefValue = ""
@@ -355,16 +372,20 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	if *port < 1 || *port > 65535 {
 		return commandOptions{}, fmt.Errorf("端口必须在 1-65535 之间：%d", *port)
 	}
+	if *historyRetention < 0 || *historyRetention > 36500 {
+		return commandOptions{}, fmt.Errorf("历史保留天数必须在 0-36500 之间：%d", *historyRetention)
+	}
 	return commandOptions{
-		logs:        *logs,
-		address:     net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
-		token:       strings.TrimSpace(*token),
-		clientToken: strings.TrimSpace(*clientToken),
-		dataDir:     dataDir,
-		database:    database,
-		webDir:      webDir,
-		runtimeFile: resolveConfigRelative(file.RuntimeFile),
-		checkConfig: *checkConfig,
+		logs:                 *logs,
+		address:              net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
+		token:                strings.TrimSpace(*token),
+		clientToken:          strings.TrimSpace(*clientToken),
+		dataDir:              dataDir,
+		database:             database,
+		webDir:               webDir,
+		runtimeFile:          resolveConfigRelative(file.RuntimeFile),
+		historyRetentionDays: *historyRetention,
+		checkConfig:          *checkConfig,
 	}, nil
 }
 

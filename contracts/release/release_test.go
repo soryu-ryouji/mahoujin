@@ -53,3 +53,13 @@ func TestSignedManifestAndPayload(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsignedManifest(t *testing.T) {
+	m := Manifest{Version: "1.0.2", Platform: "windows-amd64", Size: 3, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("abc")))}
+	if !m.Valid() {
+		t.Fatal("unsigned manifest must be valid")
+	}
+	if err := m.Verify(nil, "windows-amd64", "1.0.1"); err != nil {
+		t.Fatal(err)
+	}
+}

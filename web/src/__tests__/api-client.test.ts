@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchArtifact, request, storeToken, TOKEN_STORAGE_KEY } from '../api/client'
-import { hostsApi } from '../api'
+import { clientsApi, hostsApi, jobsApi } from '../api'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -108,5 +108,21 @@ describe('API client', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/artifacts/a-1/content')
     const headers = fetchMock.mock.calls[0][1]?.headers as Headers
     expect(headers.get('Authorization')).toBe('Bearer artifact-token')
+  })
+
+  it('encodes cleanup endpoint identities and prune options', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await clientsApi.remove('client/a')
+    await jobsApi.remove('job/a')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/clients/client%2Fa')
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/jobs/job%2Fa')
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE')
+
+    fetchMock.mockResolvedValue(jsonResponse({ jobs: 2, artifacts: 3, inputFiles: 1, reclaimedBytes: 4096 }))
+    await expect(jobsApi.prune(30)).resolves.toMatchObject({ jobs: 2, artifacts: 3 })
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/jobs/prune')
+    expect(fetchMock.mock.calls[2][1]?.method).toBe('POST')
+    expect(fetchMock.mock.calls[2][1]?.body).toBe(JSON.stringify({ olderThanDays: 30 }))
   })
 })

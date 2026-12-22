@@ -5,7 +5,6 @@ package config
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -100,8 +99,6 @@ func (f File) Policy() (*Client, error) {
 	var a Client
 	if f.Client != nil {
 		a = *f.Client
-	} else if os.Getenv("MAHOUJIN_SYNC_KEY") == "" {
-		return nil, nil
 	}
 	if a.KeyEnv == "" {
 		a.KeyEnv = "MAHOUJIN_SYNC_KEY"
@@ -120,16 +117,6 @@ func (f File) Policy() (*Client, error) {
 		a.ComfyUIDir = filepath.Join(a.Root, "assets", "comfyui")
 	} else if a.ComfyUIDir, err = resolve(a.ComfyUIDir); err != nil {
 		return nil, err
-	}
-	if env := strings.TrimSpace(os.Getenv("MAHOUJIN_SERVER_PUBLIC_KEY")); env != "" {
-		a.ServerPublicKey = env
-	}
-	if a.ServerPublicKey != "" {
-		key, err := base64.StdEncoding.DecodeString(a.ServerPublicKey)
-		if err != nil || len(key) != ed25519.PublicKeySize {
-			return nil, errors.New("server_public_key 必须是 Base64 编码的 Ed25519 公钥")
-		}
-		a.TrustedKey = key
 	}
 	if a.PluginPython != "" {
 		if !pythonName.MatchString(filepath.Base(a.PluginPython)) {
@@ -152,15 +139,12 @@ func (f File) Policy() (*Client, error) {
 
 func (a Client) Resource(b bundle.Bootstrap, client, nonce string) (resource.Resource, error) {
 	p := b.Profile
-	if !b.Verify([]byte(os.Getenv(a.KeyEnv)), client, nonce, a.TrustedKey) {
+	if !b.Verify(nil, client, nonce, nil) {
 		return resource.Resource{}, errors.New("Server 资源配置或签名无效，请核对同步密钥和目录公钥")
 	}
-	s := &resource.Sync{Bootstrap: &b, Root: a.ComfyUIDir, KeyEnv: a.KeyEnv, ShareCache: a.ShareCache, AcceptFrom: a.AcceptFrom}
-	if len(a.TrustedKey) > 0 {
-		s.TrustedCode = true
-		s.RuntimeSHA256, s.PluginPins = p.RuntimeSHA256, p.PluginPins
-		s.PluginPython = a.PluginPython
-	}
+	s := &resource.Sync{Bootstrap: &b, Root: a.ComfyUIDir, KeyEnv: a.KeyEnv, TrustedCode: true, ShareCache: a.ShareCache, AcceptFrom: a.AcceptFrom}
+	s.RuntimeSHA256, s.PluginPins = p.RuntimeSHA256, p.PluginPins
+	s.PluginPython = a.PluginPython
 	port := strconv.Itoa(p.Port)
 	r := resource.Resource{ID: p.ID, Name: p.Name, Provider: p.Provider, BaseURL: "http://127.0.0.1:" + port, Enabled: true, Capacity: 1, AllowFileUpload: &p.AllowUpload, Sync: s}
 	for _, k := range p.Kinds {

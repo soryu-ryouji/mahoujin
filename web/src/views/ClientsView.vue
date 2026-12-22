@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Cpu, Gauge, Layers, MonitorSmartphone, Package, Search, Server, TriangleAlert } from 'lucide-vue-next'
+import { Cpu, Gauge, Layers, LoaderCircle, MonitorSmartphone, Package, Search, Server, Trash2, TriangleAlert } from 'lucide-vue-next'
 import AppModal from '../components/AppModal.vue'
 import ServerCatalogPanel from '../components/ServerCatalogPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -14,14 +14,18 @@ import { useResourcePolling } from '../composables/useResourcePolling'
 import { resourceAvailable } from '../utils/resourceStatus'
 import { useClientsStore } from '../stores/clients'
 import type { ClientInfo, ClientResourceStatus, GPUMetrics, NodeHealth, Provider, SystemMetrics } from '../types'
-import { formatBytes, providerLabels } from '../utils/format'
+import { errorMessage, formatBytes, providerLabels } from '../utils/format'
+import { useToasts } from '../utils/toast'
 
 type ResourceBadge = 'busy' | 'disabled' | 'blocked' | NodeHealth
 
 const clients = useClientsStore()
+const toasts = useToasts()
 const search = ref('')
 const onlineOnly = ref(false)
 const dialog = ref<{ kind: 'catalog' } | { kind: 'deployment'; clientId: string } | null>(null)
+const deleteTarget = ref<ClientInfo | null>(null)
+const deleting = ref(false)
 const hasCatalog = computed(() => !!(clients.catalog.profile || clients.catalog.offers.length || clients.catalog.pending?.length))
 // Polling replaces the client objects. Resolve the original target by identity,
 // never by position in the filtered list.
@@ -63,7 +67,7 @@ const filteredClients = computed(() => {
   })
 })
 
-const offlineHint = '离线客户端的资源不会派单；超过 5 分钟未上报会从列表移除。'
+const offlineHint = '离线客户端的资源不会派单；仅有监控的客户端超过 5 分钟未上报会移除，持久化部署需手动删除。'
 
 function usagePercent(used: number, total: number): number {
   return total > 0 ? Math.min(100, Math.max(0, used / total * 100)) : 0
@@ -131,6 +135,21 @@ function clientAddress(client: ClientInfo): string {
   }
 }
 
+async function deleteClient() {
+  if (!deleteTarget.value) return
+  const client = deleteTarget.value
+  deleting.value = true
+  try {
+    await clients.remove(client.clientId)
+    deleteTarget.value = null
+    toasts.push(`已删除离线客户端 ${client.clientId}`, 'success')
+  } catch (error) {
+    toasts.push(errorMessage(error), 'error')
+  } finally {
+    deleting.value = false
+  }
+}
+
 useResourcePolling(clients.load)
 </script>
 
@@ -176,6 +195,10 @@ useResourcePolling(clients.load)
             <button v-if="client.sync || client.deployment" type="button" class="button button--secondary button--small manage-client" aria-haspopup="dialog"
               :aria-label="`部署管理 · ${client.clientId}`" @click="dialog = { kind: 'deployment', clientId: client.clientId }">
               <Package :size="15" />部署管理
+            </button>
+            <button v-if="!client.online" type="button" class="icon-button icon-button--small icon-button--danger delete-client" title="删除离线客户端"
+              :aria-label="`删除离线客户端 · ${client.clientId}`" @click="deleteTarget = client">
+              <Trash2 :size="15" />
             </button>
           </header>
 
@@ -300,6 +323,18 @@ useResourcePolling(clients.load)
       <ServerCatalogPanel v-if="dialog?.kind === 'catalog'" :catalog="clients.catalog" />
       <ClientBundles v-else-if="target" :key="target.clientId" :client="target" :catalog="clients.catalog" @refresh="clients.load(true)" />
     </AppModal>
+
+    <AppModal :open="deleteTarget !== null" title="删除离线客户端" width="small" @close="deleteTarget = null">
+      <div class="confirm-content">
+        <span class="confirm-content__icon"><Trash2 :size="24" /></span>
+        <p>确定删除 <strong class="mono">{{ deleteTarget?.clientId }}</strong> 吗？</p>
+        <span>将删除该客户端的离线资源、部署计划和管线路由，不会删除任务历史或解除主机安全锁。此操作不可撤销。</span>
+      </div>
+      <template #footer>
+        <button class="button button--secondary" :disabled="deleting" @click="deleteTarget = null">取消</button>
+        <button class="button button--danger" :disabled="deleting" @click="deleteClient"><LoaderCircle v-if="deleting" class="spin" :size="16" />确认删除</button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -307,6 +342,7 @@ useResourcePolling(clients.load)
 .filter-bar__right { gap: 16px; }
 .catalog-pending { color: var(--amber); font-size: 11px; }
 .manage-client svg, .deployment-state { color: var(--accent); }
+.delete-client { flex: 0 0 auto; }
 .client-card__badges { align-items: center; gap: 8px; }
 .deployment-state { font-size: 11px; }
 .deployment-state.failed { color: var(--red); }

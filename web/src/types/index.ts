@@ -217,6 +217,13 @@ export interface Job {
   artifacts: Artifact[]
 }
 
+export interface CleanupResult {
+  jobs: number
+  artifacts: number
+  inputFiles: number
+  reclaimedBytes: number
+}
+
 export interface Summary {
   nodes: {
     total: number

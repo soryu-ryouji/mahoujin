@@ -58,6 +58,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
 	mux.HandleFunc("GET /api/v1/clients", a.handleListClients)
+	mux.HandleFunc("DELETE /api/v1/clients/{id}", a.handleDeleteClient)
 	mux.HandleFunc("GET /api/v1/catalog", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.catalog.Snapshot()) })
 	mux.HandleFunc("GET "+bundle.ServerPrefix+"{id}/{digest}", a.handleCatalogBlob)
 	mux.HandleFunc("POST /api/v1/deployments", a.handleDeploy)
@@ -83,6 +84,8 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/jobs/{id}", a.handleGetJob)
 	mux.HandleFunc("GET /api/v1/jobs/{id}/pipeline", a.handleJobPipeline)
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", a.handleCancelJob)
+	mux.HandleFunc("DELETE /api/v1/jobs/{id}", a.handleDeleteJob)
+	mux.HandleFunc("POST /api/v1/jobs/prune", a.handlePruneJobs)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", a.handleArtifact)
 	mux.HandleFunc("POST /api/v1/files", a.handleUploadFile)
 	if webDir != "" {
@@ -365,6 +368,11 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 			return
 		}
 	}
+	releaseSubmissionLock := func() {}
+	if a.scheduler != nil {
+		releaseSubmissionLock = a.scheduler.LockJobSubmission()
+	}
+	defer releaseSubmissionLock()
 	captured, err := a.captureInputFiles(object)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, "validation", err.Error())

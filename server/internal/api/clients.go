@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"net/http"
 	"sort"
 	"time"
 
 	"mahoujin/server/internal/model"
+	"mahoujin/server/internal/store"
 )
 
 // clientAggregate joins the in-memory heartbeat snapshot with the resource
@@ -62,6 +65,13 @@ func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.Clien
 	plans, err := a.store.Deployments(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Keep persisted assignments visible after the in-memory monitor and
+	// ephemeral nodes expire, so administrators can explicitly retire them.
+	for clientID := range plans {
+		if groups[clientID] == nil {
+			groups[clientID] = &clientAggregate{}
+		}
 	}
 	views := make([]model.ClientView, 0, len(groups))
 	for clientID, group := range groups {
@@ -175,4 +185,71 @@ func (a *API) handleListClients(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": clients, "catalog": a.catalog.Snapshot()})
+}
+
+func (a *API) handleDeleteClient(writer http.ResponseWriter, request *http.Request) {
+	clientID := request.PathValue("id")
+	if !namePattern.MatchString(clientID) {
+		writeError(writer, http.StatusBadRequest, "validation", "无效的 clientId")
+		return
+	}
+	// Use the same identity lock as heartbeat projection so a deleted offline
+	// Client cannot concurrently recreate its nodes and deployment plan.
+	stripe := sha256.Sum256([]byte(clientID))
+	lock := &a.clientLocks[int(stripe[0])%len(a.clientLocks)]
+	lock.Lock()
+	defer lock.Unlock()
+
+	clients, err := a.listClientViews(request.Context(), time.Now())
+	if err != nil {
+		a.handleError(writer, err)
+		return
+	}
+	index := -1
+	for i := range clients {
+		if clients[i].ClientID == clientID {
+			index = i
+			break
+		}
+	}
+	var client model.ClientView
+	if index < 0 {
+		exists, err := a.store.ClientProjectionExists(request.Context(), clientID)
+		if err != nil {
+			a.handleError(writer, err)
+			return
+		}
+		if !exists {
+			a.handleError(writer, store.ErrNotFound)
+			return
+		}
+		client = model.ClientView{ClientID: clientID}
+	} else {
+		client = clients[index]
+	}
+	if client.Online {
+		writeError(writer, http.StatusConflict, "client_online", "在线 Client 不能删除，请先停止其心跳")
+		return
+	}
+	if client.RunningJobs > 0 {
+		writeError(writer, http.StatusConflict, "client_busy", "Client 仍有运行中的任务，不能删除")
+		return
+	}
+
+	a.deployments.Lock()
+	defer a.deployments.Unlock()
+	if err := a.store.DeleteClient(request.Context(), clientID); err != nil {
+		if errors.Is(err, store.ErrClientBusy) {
+			writeError(writer, http.StatusConflict, "client_busy", "Client 仍有运行中的任务或保留的并发名额，不能删除")
+			return
+		}
+		a.handleError(writer, err)
+		return
+	}
+	if client.Deployment != nil {
+		delete(a.deployments.tickets, client.Deployment.ID)
+	}
+	a.monitor.remove(clientID)
+	a.logger.Info("离线 Client 已删除", "client_id", clientID)
+	writer.WriteHeader(http.StatusNoContent)
 }

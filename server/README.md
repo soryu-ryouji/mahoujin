@@ -1,6 +1,6 @@
 # Mahoujin Server
 
-Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目录统一控制，`mahoujin-client` 只上报执行状态，Server 负责调度、调用 Client、保存产物和分发已签名的 Client 更新。普通提交客户端只需 HTTP，不需要安装本项目组件。
+Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目录统一控制，`mahoujin-client` 只上报执行状态，Server 负责调度、调用 Client、保存产物和分发 Client 更新。普通提交客户端只需 HTTP，不需要安装本项目组件。
 
 ## 运行配置
 
@@ -19,9 +19,8 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 | [runtime.toml](deploy/runtime.toml) | 在 `[runtime.comfyui]` 下修改策略、资源版本、依赖、安装入口和管线索引 |
 | [assets/comfyui/pipelines/](deploy/assets/comfyui/pipelines/) | 修改具体工作流和输入输出契约；同步更新目录中的管线版本 |
 | `assets/comfyui/{runtimes,plugins,models}/` | 按清单的 `path` 保存资源，启动前可[手动导入](../docs/server-catalog.md#手动导入与下载目录) |
-| `secrets/` | 同步密钥 `sync.key`、目录签名私钥 `catalog.ed25519` 和公钥 `catalog.pub`。与主配置一同妥善备份 |
 
-完整部署拒绝覆盖已有配置、资源目录或密钥。升级程序时保留这些文件，配置变更后重新检查并重启。不要向 Client 分发主配置或私钥。
+完整部署拒绝覆盖已有配置和资源目录。升级程序时保留这些文件，配置变更后重新检查并重启。不要向 Client 分发主配置或管理 token。
 
 配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir`、`runtime_file` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
 
@@ -31,10 +30,10 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 | `MAHOUJIN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址；非回环地址必须配置 token |
 | `MAHOUJIN_API_TOKEN` | 空 | 管理 API Bearer token；空值仅允许回环监听 |
 | `MAHOUJIN_CLIENT_TOKEN` | 空 | client 心跳与执行接口访问专用 token；空值关闭心跳接口，调度器不会获得资源 |
-| `MAHOUJIN_SYNC_KEY` | 目录指定的 `key_file` | 独立同步密钥，非空环境变量优先；Client 使用相同的值 |
 | `MAHOUJIN_DATA_DIR` | `./data` | SQLite、生成产物和主机锁数据目录 |
 | `MAHOUJIN_DATABASE` | `<data>/mahoujin.db` | 可选的独立 SQLite 路径 |
 | `MAHOUJIN_WEB_DIR` | 程序旁的 `web/` | 可选的 Vue `dist` 目录；未设置时自动加载包含 `index.html` 的程序旁 `web/`，没有则不托管前端 |
+| `MAHOUJIN_HISTORY_RETENTION_DAYS` | `0` | 终态任务与产物自动保留天数，`0` 关闭自动清理；也可设置 `history_retention_days` 或 `--history-retention-days` |
 
 `--host` 和 `--port` 分别覆盖配置文件和 `MAHOUJIN_ADDR` 中的主机和端口；优先级是 命令行 > 环境变量 > 配置文件 > 默认值。未提供时默认 `127.0.0.1:8080`，支持 IPv4、主机名和 IPv6，例如 `--host ::1 --port 8080`。`--token` 覆盖 `MAHOUJIN_API_TOKEN` 和配置文件的 `token`，`--client-token` 同理。
 
@@ -56,7 +55,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-`init-config --comfyui` 已配置 `runtime_file`、上游链接、校验值和 `signing_key_file`。将 Server 的 `client_token` 填入 Client 的 `token`，配置同步密钥和 `server_public_key`，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `runtime.toml` 旁的 `assets/comfyui/<path>`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
+`init-config --comfyui` 已配置 `runtime_file`、上游链接和校验值。将 Server 的 `client_token` 填入 Client 的 `token` 即可，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `runtime.toml` 旁的 `assets/comfyui/<path>`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
 
 ## Client 版本
 
@@ -64,7 +63,7 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 
 ## 资源模型
 
-1. Client 通过 `POST /api/v1/client/heartbeat` 主动握手，获取签名执行配置。目录只配置资源和依赖，机器通过心跳动态接入。
+1. Client 通过 `POST /api/v1/client/heartbeat` 主动握手，获取 Server 下发的执行配置。目录只配置资源和依赖，机器通过心跳动态接入。
 2. 管理员为在线 `clientId` 分配 Bundle。默认追加，精确替换需 `replace: true`。Server 在 SQLite 中同时保存完整计划和上次成功分配的清单锁，失败和取消不会提交新锁。
 3. 只有安装回执与中心分配完全一致时才按当前策略派单。Server 启动时清理临时路由，等待重新确认。分配、任务和不可变快照保留。节点 ID 由 `clientId + resourceId` 派生。
 4. Client 负责检查本机环境、提交、轮询、取消和产物下载。心跳超过 15 秒时停止派单，超过 30 秒清理空闲节点；在途任务保留恢复路由。在线管理视图保留近期心跳。
@@ -92,7 +91,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/nodes' -H 'Authorization: Bearer 你的to
 
 Web 控制台的“客户端”页按 `clientId` 显示在线状态、已分配资源、管线、部署进度和 GPU 指标。仅上报监控的 Client 也会显示。`GET /api/v1/clients` 返回同样的数据。
 
-管线启用后等待下一个探测周期确认 `online`。`workerUrl` 是 Client 的执行地址，上游私有地址留在 Client；`lastHeartbeatAt` 用于判断上报是否新鲜。停止 client 后资源会自动消失，无需手工删除。
+管线启用后等待下一个探测周期确认 `online`。`workerUrl` 是 Client 的执行地址，上游私有地址留在 Client；`lastHeartbeatAt` 用于判断上报是否新鲜。停止 client 后资源会自动消失；仅监控记录约 5 分钟后移除，已有部署计划的离线 Client 会保留，可在 Web 手动删除。
 
 ### 4. 验证分配
 
@@ -147,6 +146,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 |---|---|
 | `GET /api/v1/summary` | 客户端、节点、主机和任务统计 |
 | `GET /api/v1/clients` | 客户端列表：在线状态、资源/管线数量、GPU 占用、资源明细 |
+| `DELETE /api/v1/clients/{id}` | 删除离线且没有在途任务或保留名额的 Client 资源、部署计划与路由；保留任务历史和主机锁 |
 | `GET /api/v1/nodes` | 资源列表 |
 | `POST /api/v1/nodes/{id}/check` | 立即通过 Client 执行接口 健康检查并返回最新资源 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
@@ -154,13 +154,15 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `GET /api/v1/catalog` | 获取 Server 缓存的资源包、按管线摘要索引的用途说明 `pipelineDescriptions`、显示别名 `pipelineAliases` 及未就绪原因 |
 | `POST /api/v1/deployments` | 向在线 Client 追加或替换中心分配。`replace: true` 配合 `bundles: []` 清空分配 |
 | `POST /api/v1/deployments/{id}/cancel` | 取消尚未开始激活的资源包部署 |
-| `POST /api/v1/client/heartbeat` | Client 握手、回报实际状态、领取签名配置及分配计划 |
+| `POST /api/v1/client/heartbeat` | Client 握手、回报实际状态、领取执行配置及分配计划 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
 | `GET /api/v1/pipelines` | 中心已确认的只读管线目录，含别名、说明、版本、输入输出契约与资源状态 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
 | `GET /api/v1/jobs?status=queued&limit=100` | 查询任务，limit 为 1-500 |
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
+| `DELETE /api/v1/jobs/{id}` | 永久删除终态任务、产物及不再被引用的输入文件；保留恢复名额时返回 `409` |
+| `POST /api/v1/jobs/prune` | 按 `{"olderThanDays":30,"limit":500}` 批量清理终态历史；天数 1-36500，limit 1-1000 |
 | `GET /api/v1/artifacts/{id}/content` | 下载产物，支持 Range |
 
 错误格式：
@@ -197,6 +199,13 @@ ComfyUI 取消会先检查 `/queue`：仅删除目标 pending prompt；只有目
 - 产物按 job ID 和完整远端引用生成确定性 ID；恢复时复用已下载文件，不重复入库。
 - 单个产物上限 512 MiB，单任务最多 64 个产物。
 - 运行中的资源不会被心跳更新删除或改写路由；健康探测回写会核对旧地址，过期结果会被丢弃。
+
+### 历史清理
+
+- Web 的“客户端”页可删除离线 Client；“任务”页可删除单个终态任务，或按保留天数批量清理。删除均不可撤销。
+- 自动清理默认关闭。设置 `history_retention_days = 30` 后，Server 每小时清理一批完成时间超过 30 天的终态任务，每批最多 500 个。
+- 清理会同时删除 `data/jobs/<jobId>/` 下的产物和不再被其他任务引用的 `job-files` 输入文件，不会删除仍被引用的共享输入。
+- 文件先移入带 manifest 的 `data/.cleanup/` 暂存批次，SQLite 删除成功后逐个清除，最后移除 manifest；暂存或数据库操作失败会恢复文件。Server 启动时会自动恢复崩溃前未提交的批次，或继续清除已提交的批次。清理不解除 `host_blocks`，也不能删除排队、运行中或仍持有恢复名额的任务。
 
 ## 日志
 

@@ -55,6 +55,23 @@ func (s *Store) ListArtifacts(ctx context.Context, jobID string) ([]model.Artifa
 	return artifacts, rows.Err()
 }
 
+func (s *Store) ListStoredArtifacts(ctx context.Context, jobID string) ([]StoredArtifact, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+artifactColumns+` FROM artifacts WHERE job_id = ? ORDER BY created_at, id`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	artifacts := []StoredArtifact{}
+	for rows.Next() {
+		stored, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
+		}
+		artifacts = append(artifacts, stored)
+	}
+	return artifacts, rows.Err()
+}
+
 func (s *Store) GetArtifact(ctx context.Context, id string) (StoredArtifact, error) {
 	return scanArtifact(s.db.QueryRowContext(ctx, `SELECT `+artifactColumns+` FROM artifacts WHERE id = ?`, id))
 }

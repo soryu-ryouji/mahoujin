@@ -1,13 +1,7 @@
-# Mahoujin Server · 运行时配置。密钥路径相对于本文件，资源按运行时放在 assets/<运行时名>/。
+# Mahoujin Server · 运行时配置。资源按运行时放在 assets/<运行时名>/。
 # 每个运行时下的 pipelines、entries、assets 共用名称空间，depends_on 按 name 引用。
 # 启用后会后台下载所有列出的文件（约 25.9 GiB）；只保留需要且允许分发的包。
-# init-config --comfyui 生成下列文件。同步密钥优先使用非空环境变量，Client 必须使用相同的值。
-key_env = 'MAHOUJIN_SYNC_KEY'
-key_file = 'secrets/sync.key'
-# 目录私钥仅由 Server 持有。只分发模型与管线、不签发可执行代码时可注释此行。
-signing_key_file = 'secrets/catalog.ed25519'
-
-# Client 通过签名握手取得资源策略。仅在分配归档且信任中心公钥时使用内置启动器。
+# Client 通过 client_token 鉴权后取得 Server 下发的资源策略。
 # Server 从 assets/comfyui/ 读取管线，按各文件的 path 保存到 runtimes/、plugins/、models/ 等目录。
 # 可手动放入同名文件，启动后通过 SHA-256 校验即复用；内容不符时不覆盖。
 [runtime.comfyui]

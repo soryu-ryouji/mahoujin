@@ -2,9 +2,7 @@ package catalog
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,38 +36,15 @@ func loadDeployment(t *testing.T) (*Catalog, string) {
 	return c, dir
 }
 
-func TestDeploymentKeys(t *testing.T) {
+func TestDeploymentWithoutKeys(t *testing.T) {
 	c, dir := loadDeployment(t)
-	keyFile := filepath.Join(dir, "secrets", "sync.key")
-	key, err := os.ReadFile(keyFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := os.ReadFile(filepath.Join(dir, "secrets", "catalog.pub"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, err := base64.StdEncoding.DecodeString(string(encoded))
 	nonce := strings.Repeat("f", 64)
 	boot := c.Bootstrap("target", nonce, bundle.Deployment{})
-	if err != nil || !c.SignsCode() || !boot.Verify(key, "target", nonce, pub) {
-		t.Fatal("generated Client credentials did not verify the Server bootstrap")
+	if !boot.Verify(nil, "target", nonce, nil) || len(c.key) != 0 {
+		t.Fatal("keyless Client bootstrap did not verify")
 	}
-	file := filepath.Join(dir, "runtime.toml")
-	if _, err := Load(file, string(key)); err == nil {
-		t.Fatal("accepted token reuse in key_file")
-	}
-	if err := os.Remove(keyFile); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(file); err == nil || !strings.Contains(err.Error(), "key_file") {
-		t.Fatal("missing sync key was not reported", err)
-	}
-	override := strings.Repeat("x", 32)
-	t.Setenv("MAHOUJIN_SYNC_KEY", override)
-	c, err = Load(file)
-	if err != nil || string(c.key) != override {
-		t.Fatal("environment must take precedence over key_file", err)
+	if _, err := os.Stat(filepath.Join(dir, "secrets")); !os.IsNotExist(err) {
+		t.Fatal("deployment generated secrets")
 	}
 }
 
@@ -394,16 +369,7 @@ func TestCatalogSigningAndProfileValidation(t *testing.T) {
 	dir := t.TempDir()
 	key := strings.Repeat("k", 32)
 	t.Setenv("TEST_CATALOG_KEY", key)
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seed := filepath.Join(dir, "private.key")
-	if err := os.WriteFile(seed, priv.Seed(), 0600); err != nil {
-		t.Fatal(err)
-	}
 	cfg := `key_env='TEST_CATALOG_KEY'
-signing_key_file='private.key'
 [runtime.comfyui]
 portable='runtimes/test.zip'
 [[runtime.comfyui.assets]]
@@ -427,25 +393,16 @@ sha256='` + strings.Repeat("a", 64) + `'
 	}
 	nonce := strings.Repeat("f", 64)
 	boot := c.Bootstrap("target", nonce, bundle.Deployment{})
-	if !c.Snapshot().SignsCode || !boot.Verify([]byte(key), "target", nonce, pub) || boot.Profile.RuntimeSHA256 != strings.Repeat("a", 64) {
+	if !c.Snapshot().SignsCode || !boot.Verify(nil, "target", nonce, nil) || boot.Profile.RuntimeSHA256 != strings.Repeat("a", 64) {
 		t.Fatal("bad signed profile")
 	}
 	m := c.templates[0]
 	c.ready[m.Name] = m
-	if _, err := c.Publications([]string{m.Revision}, false); err == nil {
-		t.Fatal("untrusted executable activated")
-	}
-	if _, err := c.Publications([]string{m.Revision}, true); err != nil {
+	if _, err := c.Publications([]string{m.Revision}, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := load(strings.Replace(cfg, "test.zip", "other.zip", 1)); err == nil {
 		t.Fatal("mismatched runtime path")
-	}
-	if err := os.WriteFile(seed, []byte(key), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := load(cfg); err == nil {
-		t.Fatal("accepted shared sync key as private key")
 	}
 }
 

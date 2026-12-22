@@ -1,10 +1,10 @@
 # Mahoujin
 
-Server 管理资源、管线与每台执行机的版本分配。Client 主动领取签名配置、安装依赖、核验并执行任务。AI Agent、DSH 和 Web 只访问 Server。
+Server 管理资源、管线与每台执行机的版本分配。Client 主动领取执行配置、安装依赖、核验并执行任务。AI Agent、DSH 和 Web 只访问 Server。
 
 ```text
 AI / DSH / Web  →  Server（目录、分配、调度、快照）
-                     ↕ 签名同步与任务接口
+                     ↕ 配置同步与任务接口
                   Client A / Client B  →  各自的 ComfyUI
 ```
 
@@ -109,7 +109,7 @@ release/
 ./release/mahoujin --config ./release/mahoujin.toml
 ```
 
-`init-config` 接受文件路径或已有目录。`--comfyui` 生成带独立随机 token 的 `mahoujin.toml`、`runtime.toml`、`assets/comfyui/` 和 `secrets/`，上述任一目标已存在时拒绝覆盖，不支持 `--force`。升级时直接重新构建，不要重新初始化。只需本机监控时省略 `--comfyui`，默认 `127.0.0.1:8080`；基础配置用 `--force` 覆盖会重新生成 token。
+`init-config` 接受文件路径或已有目录。`--comfyui` 生成带独立随机 token 的 `mahoujin.toml`、`runtime.toml` 和 `assets/comfyui/`，上述任一目标已存在时拒绝覆盖，不支持 `--force`。升级时直接重新构建，不要重新初始化。只需本机监控时省略 `--comfyui`，默认 `127.0.0.1:8080`；基础配置用 `--force` 覆盖会重新生成 token。
 
 配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
 
@@ -117,7 +117,7 @@ release/
 
 ## Client 自动更新
 
-首次部署时将 `updater` 与 Client 放在同一目录，并在 Client 配置中填写 `update_public_key`。以后向 Server 的 `data_dir/client-updates/` 发布一次签名版本即可。Client 通过心跳发现新版，空闲后重启，启动失败会回滚。控制台的“客户端”页显示当前版本、最新版本及进度。见[构建和发布说明](docs/client-updates.md)。
+首次部署时将 `updater` 与 Client 放在同一目录。以后向 Server 的 `data_dir/client-updates/` 发布版本即可。Client 通过心跳发现新版，空闲后重启，启动失败会回滚。控制台的“客户端”页显示当前版本、最新版本及进度。见[构建和发布说明](docs/client-updates.md)。
 
 ## 运行日志
 
@@ -159,7 +159,7 @@ Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，�
 ./mahoujin-client init-config ./mahoujin-client.toml
 ```
 
-将 `server_url` 改为 Server 的实际地址，`token` 填 Server 的 `client_token`。完整部署时，Client 的 `MAHOUJIN_SYNC_KEY` 取 Server `secrets/sync.key` 的内容（若 Server 已设置同名环境变量，则用该环境变量的值），`MAHOUJIN_SERVER_PUBLIC_KEY` 取 `secrets/catalog.pub` 的内容。**不要把整个发布目录、管理 token 或 `catalog.ed25519` 私钥交给 Client**。见[接入说明](docs/server-catalog.md#2-client-配置)。
+将 `server_url` 改为 Server 的实际地址，`token` 填 Server 的 `client_token` 即可。无需同步密钥或目录公钥。**不要把整个发布目录或管理 token 交给 Client**。见[接入说明](docs/server-catalog.md#2-client-配置)。
 
 ```toml
 server_url = "http://192.168.0.10:8080"
@@ -176,7 +176,7 @@ token = "节点 token"
 ./mahoujin-client --config ./mahoujin-client.toml
 ```
 
-资源端口、类型、上传权限、便携版启动策略和管线全部由 Server 目录决定。本机可设置数据根、缓存权限和中心签名公钥，见 [Client 配置](client/README.md)。未获分配不会安装或启动运行时。
+资源端口、类型、上传权限、便携版启动策略和管线全部由 Server 目录决定。本机可设置数据根和缓存权限，见 [Client 配置](client/README.md)。未获分配不会安装或启动运行时。
 
 client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和安装状态，同时监听 `listen` 提供带鉴权的执行接口。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 

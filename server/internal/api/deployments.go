@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,6 +33,10 @@ func (a *API) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		a.handleError(w, invalid("请选择 1–32 个资源包，清空分配须明确设置 replace 并传入空数组"))
 		return
 	}
+	stripe := sha256.Sum256([]byte(req.Target))
+	lock := &a.clientLocks[int(stripe[0])%len(a.clientLocks)]
+	lock.Lock()
+	defer lock.Unlock()
 	t := a.monitor.snapshot(req.Target, time.Now())
 	if a.catalog == nil || t == nil || t.Stale || t.Sync == nil || t.Sync.ProfileID != a.catalog.Profile().Digest() {
 		a.handleError(w, invalid("目标未上线或尚未完成 Server 配置同步"))
@@ -102,9 +107,6 @@ func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.
 		}
 		for _, f := range m.Files {
 			if bundle.RuntimePath(f.Path) || bundle.PluginName(f.Path) != "" {
-				if !inv.TrustedCode {
-					return d, invalid("资源包 %s 包含可执行代码，须配置中心签名密钥和 Client 的 server_public_key", m.Name)
-				}
 				hasRuntime = hasRuntime || bundle.RuntimePath(f.Path)
 				needsPython = needsPython || strings.HasSuffix(f.Path, ".whl")
 			}

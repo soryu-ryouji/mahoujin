@@ -27,5 +27,10 @@ export const useClientsStore = defineStore('clients', () => {
     }
   }
 
-  return { items, catalog, loading, error, loaded, onlineCount, load }
+  async function remove(id: string) {
+    await clientsApi.remove(id)
+    items.value = items.value.filter((client) => client.clientId !== id)
+  }
+
+  return { items, catalog, loading, error, loaded, onlineCount, load, remove }
 })

@@ -178,6 +178,23 @@ func TestParseCommandOptionsRejectsMissingConfig(t *testing.T) {
 	}
 }
 
+func TestParseCommandOptionsHistoryRetention(t *testing.T) {
+	t.Setenv("MAHOUJIN_CONFIG", "")
+	t.Setenv("MAHOUJIN_HISTORY_RETENTION_DAYS", "30")
+	got, err := parseCommandOptions(nil)
+	if err != nil || got.historyRetentionDays != 30 {
+		t.Fatalf("environment retention = %#v, %v", got, err)
+	}
+	got, err = parseCommandOptions([]string{"--history-retention-days", "7"})
+	if err != nil || got.historyRetentionDays != 7 {
+		t.Fatalf("flag retention = %#v, %v", got, err)
+	}
+	t.Setenv("MAHOUJIN_HISTORY_RETENTION_DAYS", "invalid")
+	if _, err := parseCommandOptions(nil); err == nil {
+		t.Fatal("invalid history retention was accepted")
+	}
+}
+
 func TestParseCommandOptionsRejectsInvalidConfig(t *testing.T) {
 	tests := []struct {
 		name        string

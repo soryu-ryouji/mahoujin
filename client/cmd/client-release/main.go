@@ -30,7 +30,7 @@ func main() {
 	platform := flag.String("platform", runtime.GOOS+"-"+runtime.GOARCH, "目标平台")
 	out := flag.String("out", "", "Server 的 client-updates 目录或本地暂存目录")
 	flag.Parse()
-	if *key == "" || flag.NArg() != 0 {
+	if flag.NArg() != 0 || (*key == "" && (*init || *catalog)) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -71,15 +71,19 @@ func publish(keyPath, version, platform, out string) error {
 	if out == "" || !release.ValidPlatform(platform) || !release.Newer(version, "0.0.0") {
 		return errors.New("请指定 -out、有效的 -platform 和递增的 -version x.y.z")
 	}
-	seed, err := os.ReadFile(keyPath)
-	if err != nil {
-		return err
-	}
-	if len(seed) != ed25519.SeedSize {
-		return errors.New("签名私钥格式错误")
+	var seed []byte
+	if keyPath != "" {
+		var err error
+		seed, err = os.ReadFile(keyPath)
+		if err != nil {
+			return err
+		}
+		if len(seed) != ed25519.SeedSize {
+			return errors.New("签名私钥格式错误")
+		}
 	}
 	dir := filepath.Join(out, platform)
-	if err = os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 	manifestPath := filepath.Join(dir, "latest.json")
@@ -114,7 +118,9 @@ func publish(keyPath, version, platform, out string) error {
 		return err
 	}
 	m := release.Manifest{Version: version, Platform: platform, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}
-	m.Sign(ed25519.NewKeyFromSeed(seed))
+	if len(seed) > 0 {
+		m.Sign(ed25519.NewKeyFromSeed(seed))
+	}
 	if !m.Valid() {
 		return errors.New("构建产物超出大小限制")
 	}

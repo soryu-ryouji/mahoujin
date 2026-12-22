@@ -6,7 +6,7 @@
 
 ### 首次部署
 
-在包含 `mahoujin.exe` 的发布目录执行。Windows 上新文件继承目录权限，初始化前请确保只有服务账号和管理员可以访问发布目录。初始化仅写入本地文件；检查会解析配置、验证密钥格式、资源依赖和工作流，创建必要的缓存目录，不会连接上游、打开数据库或监听端口。
+在包含 `mahoujin.exe` 的发布目录执行。Windows 上新文件继承目录权限，初始化前请确保只有服务账号和管理员可以访问发布目录。初始化仅写入本地文件；检查会解析配置、验证资源依赖和工作流，创建必要的缓存目录，不会连接上游、打开数据库或监听端口。
 
 ```powershell
 .\mahoujin.exe init-config --comfyui .
@@ -19,8 +19,7 @@
 - [mahoujin.toml](../server/deploy/mahoujin.toml) 管理监听、日志、数据目录和 `runtime_file = 'runtime.toml'`。初始化会在本地副本追加独立随机的管理 `token` 和节点 `client_token`。默认监听所有 IPv4 网卡的 8080 端口，请限制在可信网络；仅本机使用时改为 `127.0.0.1`。
 - [runtime.toml](../server/deploy/runtime.toml) 按运行时组织资源，目前支持 `[runtime.comfyui]`。在其下定义 `pipelines`、`entries` 和 `assets`。修改发布目录中的文件即可，不用重新编译，重启 Server 后生效。
 - [assets/comfyui/](../server/deploy/assets/comfyui/) 相对于 `runtime.toml`，包含正式工作流 `pipelines/` 和校验表 `models.sha256`。Server 按清单的 `path` 分类保存运行时归档、插件、wheel 和模型，按 SHA-256 校验和去重。数据库及任务产物仍在 `data_dir`。
-- `secrets/sync.key` 是同步密钥。目录 `key_env` 指定的环境变量非空时优先，否则读取 `key_file`（相对于目录 TOML，最多 4096 字节，去除首尾空白）。有效密钥至少 32 字节且不能复用 token。使用环境变量时可省略 `key_file`。
-- `secrets/catalog.ed25519` 是目录签名私钥，`secrets/catalog.pub` 是对应的 Base64 公钥。限制主配置和 `secrets/` 的读取权限，安全备份；不要把整个目录交给 Client。[执行机只需节点 token、同步密钥及公钥](#2-client-配置)。
+- Client 只需配置 Server 地址和 `client_token`，不需要同步密钥或目录公钥。
 
 ### 手动导入与下载目录
 
@@ -52,22 +51,9 @@ Server 在加载配置时检查资源路径、同目录的 `<文件名>.part` �
 
 Server 和 Client 只接受当前配置格式，未知字段会报错。运行时资源组必须位于 `runtime.comfyui` 下。
 
-若已有 `MAHOUJIN_SYNC_KEY`，可省略 `key_file`。仅在尚无目录签名密钥且要分发 ComfyUI、插件或 wheel 时，才需要在仓库根目录手工创建私钥。目录签名和 Client 程序更新必须使用不同密钥。
-
-```powershell
-$key = Join-Path $HOME 'mahoujin-catalog.ed25519'
-go -C client run ./cmd/client-release -init-catalog-key -key $key
-```
-
-将生成的私钥路径填到 `runtime.toml` **顶层**的 `signing_key_file`。相对路径按目录 TOML 所在目录解析。只把命令输出的 `server_public_key` 公钥交给执行机。省略签名私钥时可以分发模型和管线，不能分发可执行代码。不要将私钥提交到仓库、放入 Web 目录或复制给 Client。
-
 在 `[runtime.comfyui]` 设置执行参数：每台 Client 上一个 ComfyUI 的 id、名称、端口、允许类型和上传策略。省略时默认使用下列值，`portable` 默认为空。
 
 ```toml
-key_env = 'MAHOUJIN_SYNC_KEY'
-# 改为刚生成的私钥的实际路径，只发模型和管线时可省略本行
-signing_key_file = 'D:\Keys\mahoujin-catalog.ed25519'
-
 [runtime.comfyui]
 id = 'comfyui-main'
 name = 'ComfyUI'
@@ -82,8 +68,6 @@ portable = 'runtimes/comfyui-0.37.0.7z'  # 与运行时包的 path 一致
 [完整清单](../server/deploy/runtime.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `runtime.toml`，可以省略 `pipelines/`。
 
 ```toml
-key_env = 'MAHOUJIN_SYNC_KEY'
-
 [[runtime.comfyui.assets]]
 name = 'audio-encoder'
 version = '1.0.0'
@@ -133,24 +117,22 @@ depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 ```
 
 - 支持前向引用和多层依赖。未定义、重复或循环引用会在下载前报错。某项未缓存时，依赖它的包也不会开放部署。裁剪清单时请同步修改或移除引用这些包的组合包。
-- Server 把依赖解析到具体的清单摘要，递归去重，统一检查签名信任状态、路径冲突、管线冲突和总量。Client 复核已安装的相同文件，不重新下载或覆盖。任一依赖未通过，整批不激活。
+- Server 把依赖解析到具体的清单摘要，递归去重，统一检查路径冲突、管线冲突和总量。Client 复核已安装的相同文件，不重新下载或覆盖。任一依赖未通过，整批不激活。
 - 依赖版本变化会改变上层包的清单摘要，不会自动升级已经分配的计划。若更新共享依赖会破坏旧包的版本约束，请把受影响的上层包同时选上。旧版本停供导致计划等待时，取消后重新选择新版本。
 
 在空白机器上只装一条 3D 管线时，选 `trellis2-game-nvidia`，自动带入运行时、`trellis2-game` 和 `trellis2-models`，不发布高精版。以后在同一机器选择 `trellis2-detail` 即可追加高精版，5 个共享模型不变时只需传新的管线 JSON。若要裁剪 Server 目录只提供游戏版，保留 `trellis2-game-nvidia`、`comfyui-nvidia`、`trellis2-game`、`trellis2-models` 这四段及其文件声明即可。
 
 ## 2. Client 配置
 
-把 Server 的 `client_token` 填入 Client TOML 的 `token`，`server_url` 填 Server 实际地址，不能填 `0.0.0.0`。通过安全渠道将 `sync.key` 和 `catalog.pub` **这两个文件**放到执行机上仅当前用户可读的目录（下例为 `secrets/`）。若 Server 使用环境变量覆盖 `sync.key`，请改用实际的同步密钥。
+把 Server 的 `client_token` 填入 Client TOML 的 `token`，`server_url` 填 Server 实际地址，不能填 `0.0.0.0`。
 
 ```powershell
-$env:MAHOUJIN_SYNC_KEY = (Get-Content -Raw .\secrets\sync.key).Trim()
-$env:MAHOUJIN_SERVER_PUBLIC_KEY = (Get-Content -Raw .\secrets\catalog.pub).Trim()
 .\mahoujin-client.exe --config .\mahoujin-client.toml
 ```
 
-上述变量只对当前终端及其子进程有效。服务部署时在服务环境中设置。所有持有者属于同一信任域；HTTP 本身不加密，跨不可信网络请使用 HTTPS 或加密组网。
+HTTP 本身不加密，跨不可信网络请使用 HTTPS 或加密组网。
 
-Client 保留连接地址 `server_url`、节点凭据 `token` 和稳定的身份。安装可执行代码时，把生成的 `server_public_key` 加入 [Client 配置](../client/mahoujin-client.example.toml)的 `[client]` 段，也可用环境变量 `MAHOUJIN_SERVER_PUBLIC_KEY`。每台执行机只需信任一次中心公钥。版本变化只改中心目录，无须逐台改配置。
+Client 保留连接地址 `server_url`、节点凭据 `token` 和稳定的身份。版本变化只改中心目录，无须逐台改配置。
 
 **全新 Windows NVIDIA 机器**的默认目录布局如下。
 
@@ -167,7 +149,7 @@ Client 保留连接地址 `server_url`、节点凭据 `token` 和稳定的身份
   .mahoujin/                             # 激活记录、文件索引和下载分片
 ```
 
-Server 从 `[[runtime.comfyui.assets.files]]` 的路径和 SHA-256 生成运行时与插件清单。Client 校验中心签名与文件摘要，仅在分配包含该运行时时启用固定启动器。运行时必须与 `runtime.comfyui.portable` 一致。Client 在隔离目录解压，拒绝路径越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，不覆盖已有安装。仅支持样例的 Windows 便携目录布局。内置启动器复核安装标记、`python_embeded/python.exe` 和 `ComfyUI/main.py`，固定 `--base-directory` 到本机数据根。
+Server 从 `[[runtime.comfyui.assets.files]]` 的路径和 SHA-256 生成运行时与插件清单。Client 校验文件摘要，仅在分配包含该运行时时启用固定启动器。运行时必须与 `runtime.comfyui.portable` 一致。Client 在隔离目录解压，拒绝路径越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，不覆盖已有安装。仅支持样例的 Windows 便携目录布局。内置启动器复核安装标记、`python_embeded/python.exe` 和 `ComfyUI/main.py`，固定 `--base-directory` 到本机数据根。
 
 使用已有 ComfyUI 时，由外部管理该进程，端口须与中心策略相同。只选不含运行时的包，并在 Client 设置本机数据根。
 
@@ -177,14 +159,14 @@ comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'
 # plugin_python = 'D:\Tools\ComfyUI\python_embeded\python.exe' # 仅在需要插件 wheel 时授权
 ```
 
-`client.root` 默认是 Client TOML 所在目录。`client.comfyui_dir` 可直接指定外部 ComfyUI 数据目录，不会再追加 `assets/comfyui`。数据根与密钥环境变量使用默认值时可以省略 `[client]`。接收纯文件无需运行 ComfyUI；管线需通过 `/object_info` 检查。
+`client.root` 默认是 Client TOML 所在目录。`client.comfyui_dir` 可直接指定外部 ComfyUI 数据目录，不会再追加 `assets/comfyui`。使用默认数据根时可以省略 `[client]`。接收纯文件无需运行 ComfyUI；管线需通过 `/object_info` 检查。
 
 ## 3. 自动安装自定义节点和 Python 依赖
 
-首次安装 Qwen 前先完成目录签名和公钥配置。等 Client 上线，打开它的「部署管理」，只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要四条管线时选 `all-nvidia`，三套模型共用同一个运行时。
+等 Client 上线，打开它的「部署管理」，只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要四条管线时选 `all-nvidia`，三套模型共用同一个运行时。
 
 - `comfyui-gguf` 固定 `city96/ComfyUI-GGUF` 的提交 `373048b8`，补齐 `gguf==0.19.0`、`protobuf==6.33.5`。样例便携环境已提供 `sentencepiece`、NumPy、PyYAML、requests 和 tqdm。已有可用 `UnetLoaderGGUF` 时只选模型和管线，不重复装插件。TRELLIS.2 和 Stable Audio 样例不需要此插件。
-- 在中心核对并锁定插件 ZIP 和每个 wheel 的来源及 SHA-256。执行机从分配的便携包推导解释器，外部环境使用本机 `client.plugin_python` 指定的 Python（须有 pip）。签名、文件名或摘要不匹配都会拒绝安装。
+- 在中心核对并锁定插件 ZIP 和每个 wheel 的来源及 SHA-256。执行机从分配的便携包推导解释器，外部环境使用本机 `client.plugin_python` 指定的 Python（须有 pip）。文件名或摘要不匹配都会拒绝安装。
 - 首次部署先展开运行时，再离线安装插件，最后通过内置启动器启动分配的便携版。**把需要的插件和运行时放在同一批**。不会强杀已经运行的 ComfyUI；若它没加载新节点，请在空闲时重启 ComfyUI 并在 Web 重试，下载和安装结果可复用。没有配置自动启动时需自行启动服务。
 - Client 从 `/object_info` 检查 `required_nodes` 和管线用到的节点及模型选项。检查失败不会启用新管线。安装和激活是不同步骤：失败、取消或回退管线不会自动删除已落盘的插件。替换版本前先停服并备份，不要直接覆盖已有 `custom_nodes/<插件名>` 或 `plugins/<插件名>`。
 

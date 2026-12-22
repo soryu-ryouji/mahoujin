@@ -9,6 +9,8 @@ log_level = "info"
 data_dir = "./data"
 # database = "./data/mahoujin.db"
 # web_dir = "./web"  # 默认自动检测程序旁的 web/index.html
+# 终态任务、产物和孤立输入文件的自动保留天数；0 关闭自动清理，建议按需设为 30。
+history_retention_days = 0
 
 # 启动后缓存清单中的所有文件（完整约 25.9 GiB）。注释此行则只接收监控。
 runtime_file = "runtime.toml"

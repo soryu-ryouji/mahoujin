@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Server,
   TimerReset,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 import AppModal from '../components/AppModal.vue'
@@ -36,7 +37,7 @@ import { fetchArtifact, jobsApi } from '../api'
 import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useJobsStore } from '../stores/jobs'
 import type { Artifact, Job, JobStatus } from '../types'
-import { errorMessage, formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
+import { errorMessage, formatBytes, formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
 const jobs = useJobsStore()
@@ -69,6 +70,13 @@ const cancelOpen = ref(false)
 const cancelTarget = ref<Job | null>(null)
 const cancelling = ref(false)
 const cancellingId = ref('')
+const deleteOpen = ref(false)
+const deleteTarget = ref<Job | null>(null)
+const deleting = ref(false)
+const deletingId = ref('')
+const pruneOpen = ref(false)
+const pruneDays = ref(30)
+const pruning = ref(false)
 const viewerJob = ref<Job | null>(null)
 const viewerArtifact = ref<Artifact | null>(null)
 const audioJobId = ref('')
@@ -265,6 +273,55 @@ async function cancel() {
   }
 }
 
+function canDelete(job: Job): boolean {
+  return !job.slotHeld && (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled')
+}
+
+function requestDelete(job: Job) {
+  deleteTarget.value = job
+  deleteOpen.value = true
+}
+
+async function deleteJob() {
+  if (!deleteTarget.value) return
+  const job = deleteTarget.value
+  const wasSelected = jobs.selected?.id === job.id
+  deleting.value = true
+  deletingId.value = job.id
+  try {
+    await jobs.remove(job.id)
+    if (wasSelected) closeDetail()
+    deleteOpen.value = false
+    deleteTarget.value = null
+    toasts.push(`已删除任务 ${shortId(job.id)} 及其产物`, 'success')
+    refresh(true)
+  } catch (error) {
+    toasts.push(errorMessage(error), 'error')
+  } finally {
+    deleting.value = false
+    deletingId.value = ''
+  }
+}
+
+async function pruneHistory() {
+  if (pruneDays.value < 1 || pruneDays.value > 36500) {
+    toasts.push('保留天数必须在 1-36500 之间', 'error')
+    return
+  }
+  pruning.value = true
+  try {
+    const result = await jobsApi.prune(pruneDays.value)
+    pruneOpen.value = false
+    toasts.push(`已清理 ${result.jobs} 个任务、${result.artifacts} 个产物，释放约 ${formatBytes(result.reclaimedBytes)}`, 'success')
+    if (jobs.selected && !jobs.selected.slotHeld && jobs.selected.finishedAt && Date.parse(jobs.selected.finishedAt) < Date.now() - pruneDays.value * 86400000) closeDetail()
+    refresh(true)
+  } catch (error) {
+    toasts.push(errorMessage(error), 'error')
+  } finally {
+    pruning.value = false
+  }
+}
+
 async function copyKey(value: string) {
   try {
     await navigator.clipboard.writeText(value)
@@ -317,6 +374,7 @@ onBeforeUnmount(() => {
           <button v-for="option in statusOptions" :key="option.value" type="button" :class="{ active: statusFilter === option.value }" :aria-pressed="statusFilter === option.value" @click="statusFilter = option.value">{{ option.label }}</button>
         </div>
         <div class="job-filter-bar__right">
+          <button type="button" class="button button--secondary button--small" @click="pruneOpen = true"><Trash2 :size="15" />清理历史</button>
           <div class="view-toggle" role="group" aria-label="切换任务视图">
             <button type="button" :class="{ active: viewMode === 'list' }" :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
             <button type="button" :class="{ active: viewMode === 'grid' }" :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
@@ -347,7 +405,7 @@ onBeforeUnmount(() => {
               <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
               <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
               <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
-              <td data-label="操作" class="align-right"><div class="table-actions"><button v-if="job.artifacts.length" class="icon-button icon-button--small" :title="`下载 ${job.artifacts[0]?.name || '首个产物'}`" aria-label="下载首个产物" :disabled="downloadingArtifact === job.artifacts[0]?.id" @click="downloadFirst(job)"><LoaderCircle v-if="downloadingArtifact === job.artifacts[0]?.id" class="spin" :size="16" /><Download v-else :size="16" /></button><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button></div></td>
+              <td data-label="操作" class="align-right"><div class="table-actions"><button v-if="job.artifacts.length" class="icon-button icon-button--small" :title="`下载 ${job.artifacts[0]?.name || '首个产物'}`" aria-label="下载首个产物" :disabled="downloadingArtifact === job.artifacts[0]?.id" @click="downloadFirst(job)"><LoaderCircle v-if="downloadingArtifact === job.artifacts[0]?.id" class="spin" :size="16" /><Download v-else :size="16" /></button><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button><button v-if="canDelete(job)" class="icon-button icon-button--small icon-button--danger" title="删除任务与产物" aria-label="删除任务与产物" :disabled="deletingId === job.id" @click="requestDelete(job)"><LoaderCircle v-if="deletingId === job.id" class="spin" :size="16" /><Trash2 v-else :size="16" /></button></div></td>
             </tr></tbody>
           </table>
         </div>
@@ -381,7 +439,7 @@ onBeforeUnmount(() => {
         <details class="job-input-detail" open><summary><span><FileJson2 :size="15" />任务 input</span><span>JSON object</span></summary><pre>{{ JSON.stringify(jobs.selected.input, null, 2) }}</pre></details>
         <section class="job-artifacts"><div class="section-heading"><div><h3><FileBox :size="18" />生成产物</h3><p>预览与下载均通过 Bearer 鉴权请求</p></div><span class="panel__header-badge">{{ jobs.selected.artifacts.length }} 个文件</span></div><div v-if="jobs.selected.artifacts.length" class="artifact-list"><ArtifactItem v-for="artifact in jobs.selected.artifacts" :key="artifact.id" :artifact="artifact" /></div><div v-else class="artifact-empty"><FileBox :size="24" /><strong>暂无生成产物</strong><span>{{ jobs.selected.status === 'succeeded' ? '任务已完成，但服务端未返回产物。' : '任务成功完成后，产物将显示在这里。' }}</span></div></section>
       </div>
-      <template #footer><button v-if="jobs.selected && (jobs.selected.status === 'queued' || jobs.selected.status === 'running')" class="button button--danger-ghost" :disabled="cancelling" @click="requestCancel(jobs.selected)"><Ban :size="16" />取消任务</button><button class="button button--secondary" @click="closeDetail"><X :size="16" />关闭</button></template>
+      <template #footer><button v-if="jobs.selected && canDelete(jobs.selected)" class="button button--danger-ghost" :disabled="deleting" @click="requestDelete(jobs.selected)"><Trash2 :size="16" />删除任务与产物</button><button v-if="jobs.selected && (jobs.selected.status === 'queued' || jobs.selected.status === 'running')" class="button button--danger-ghost" :disabled="cancelling" @click="requestCancel(jobs.selected)"><Ban :size="16" />取消任务</button><button class="button button--secondary" @click="closeDetail"><X :size="16" />关闭</button></template>
     </AppModal>
 
     <AppModal :open="cancelOpen" title="取消任务" width="small" @close="cancelOpen = false">
@@ -389,6 +447,21 @@ onBeforeUnmount(() => {
       <template #footer><button class="button button--secondary" @click="cancelOpen = false">保留任务</button><button class="button button--danger" :disabled="cancelling" @click="cancel"><LoaderCircle v-if="cancelling" class="spin" :size="16" />确认取消</button></template>
     </AppModal>
 
+    <AppModal :open="deleteOpen" title="删除任务与产物" width="small" @close="deleteOpen = false">
+      <div class="confirm-content"><span class="confirm-content__icon"><Trash2 :size="24" /></span><p>确定永久删除任务 <strong class="mono">{{ shortId(deleteTarget?.id ?? '') }}</strong> 吗？</p><span>任务记录、{{ deleteTarget?.artifacts.length ?? 0 }} 个产物及不再被其他任务引用的输入文件都会被删除。此操作不可撤销。</span></div>
+      <template #footer><button class="button button--secondary" :disabled="deleting" @click="deleteOpen = false">取消</button><button class="button button--danger" :disabled="deleting" @click="deleteJob"><LoaderCircle v-if="deleting" class="spin" :size="16" />确认删除</button></template>
+    </AppModal>
+
+    <AppModal :open="pruneOpen" title="批量清理任务历史" width="small" @close="pruneOpen = false">
+      <div class="confirm-content"><span class="confirm-content__icon"><Trash2 :size="24" /></span><p>清理完成时间早于指定天数的终态任务。</p><span>排队、运行中和仍保留恢复名额的任务不会删除。每次最多清理 500 个任务，可重复执行。</span><label class="prune-days">保留最近 <input v-model.number="pruneDays" type="number" min="1" max="36500" /> 天的历史</label></div>
+      <template #footer><button class="button button--secondary" :disabled="pruning" @click="pruneOpen = false">取消</button><button class="button button--danger" :disabled="pruning" @click="pruneHistory"><LoaderCircle v-if="pruning" class="spin" :size="16" />确认清理</button></template>
+    </AppModal>
+
     <MediaViewer :artifact="viewerArtifact" :title="viewerTitle" @close="closePreview" />
   </div>
 </template>
+
+<style scoped>
+.prune-days { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 18px; }
+.prune-days input { width: 100px; }
+</style>

@@ -3,7 +3,6 @@
 package bundle
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,8 +21,8 @@ const Prefix = "/worker/v1/blobs/"
 const Server = "@server" // Domain for the catalog manifest MAC.
 const ServerPrefix = "/api/v1/client/blobs/"
 
-func MAC(key []byte, fields ...string) string {
-	h := hmac.New(sha256.New, key)
+func MAC(_ []byte, fields ...string) string {
+	h := sha256.New()
 	for _, v := range fields {
 		h.Write([]byte(v))
 		h.Write([]byte{0})

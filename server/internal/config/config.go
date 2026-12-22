@@ -16,16 +16,17 @@ const maxConfigFileBytes = 1 << 20
 // File is the optional server configuration. Host and Port are pointers so an
 // omitted value can fall back to MAHOUJIN_ADDR, flags, or the built-in default.
 type File struct {
-	LogLevel    string  `toml:"log_level"`
-	LogFormat   string  `toml:"log_format"`
-	Host        *string `toml:"host"`
-	Port        *int    `toml:"port"`
-	Token       string  `toml:"token"`
-	ClientToken string  `toml:"client_token"`
-	DataDir     string  `toml:"data_dir"`
-	Database    string  `toml:"database"`
-	WebDir      string  `toml:"web_dir"`
-	RuntimeFile string  `toml:"runtime_file"`
+	LogLevel             string  `toml:"log_level"`
+	LogFormat            string  `toml:"log_format"`
+	Host                 *string `toml:"host"`
+	Port                 *int    `toml:"port"`
+	Token                string  `toml:"token"`
+	ClientToken          string  `toml:"client_token"`
+	DataDir              string  `toml:"data_dir"`
+	Database             string  `toml:"database"`
+	WebDir               string  `toml:"web_dir"`
+	RuntimeFile          string  `toml:"runtime_file"`
+	HistoryRetentionDays int     `toml:"history_retention_days"`
 }
 
 // Load reads and validates a TOML configuration file. Unknown fields are
@@ -57,6 +58,9 @@ func Load(path string) (File, error) {
 	}
 	if loaded.Port != nil && (*loaded.Port < 1 || *loaded.Port > 65535) {
 		return File{}, fmt.Errorf("server 配置 %s 的 port 必须在 1-65535 之间", path)
+	}
+	if loaded.HistoryRetentionDays < 0 || loaded.HistoryRetentionDays > 36500 {
+		return File{}, fmt.Errorf("server 配置 %s 的 history_retention_days 必须在 0-36500 之间", path)
 	}
 	return loaded, nil
 }

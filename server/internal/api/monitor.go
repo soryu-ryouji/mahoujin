@@ -118,6 +118,12 @@ func (m *clientMonitor) snapshot(clientID string, now time.Time) *model.ClientMo
 	return &snapshot
 }
 
+func (m *clientMonitor) remove(clientID string) {
+	m.mu.Lock()
+	delete(m.clients, clientID)
+	m.mu.Unlock()
+}
+
 // snapshotAll returns every client seen within the retention window and drops
 // older entries so stale clients do not accumulate in memory.
 func (m *clientMonitor) snapshotAll(now time.Time) []model.ClientMonitor {

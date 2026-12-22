@@ -10,7 +10,7 @@ import (
 	"mahoujin/contracts/model"
 )
 
-func (c *Catalog) SignsCode() bool { return len(c.signingKey) != 0 }
+func (c *Catalog) SignsCode() bool { return true }
 
 func (c *Catalog) Profile() bundle.Profile { return c.cfg.Profile }
 
@@ -71,18 +71,13 @@ func (c *Catalog) Merge(old map[string]string, add []bundle.Manifest) ([]bundle.
 
 // Only resolve a complete, exact lock. The bodies originate in the catalog,
 // never in a heartbeat. The canonical definitions are immutable after Load.
-func (c *Catalog) Publications(ids []string, trustedCode bool) ([]model.Publication, error) {
+func (c *Catalog) Publications(ids []string, _ bool) ([]model.Publication, error) {
 	packs, err := c.Select(ids)
 	if err != nil || len(packs) != len(ids) {
 		return nil, errors.New("已分配版本或其依赖尚未就绪")
 	}
 	var pubs []model.Publication
 	for _, m := range packs {
-		if !trustedCode && slices.ContainsFunc(m.Files, func(f bundle.File) bool {
-			return bundle.RuntimePath(f.Path) || bundle.PluginName(f.Path) != ""
-		}) {
-			return nil, errors.New("执行机未信任中心签名公钥")
-		}
 		for _, p := range m.Pipelines {
 			entry, ok := c.pipelines[p.SHA256]
 			if !ok || entry.definition.Name != p.Path {

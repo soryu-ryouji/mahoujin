@@ -16,6 +16,7 @@ data_dir = "./data"
 database = "./data/custom.db"
 web_dir = "./web"
 runtime_file = "runtime.toml"
+history_retention_days = 30
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -33,6 +34,9 @@ runtime_file = "runtime.toml"
 	if file.DataDir != "./data" || file.Database != "./data/custom.db" || file.WebDir != "./web" || file.RuntimeFile != "runtime.toml" {
 		t.Fatalf("paths = %#v", file)
 	}
+	if file.HistoryRetentionDays != 30 {
+		t.Fatalf("history retention = %d", file.HistoryRetentionDays)
+	}
 }
 
 func TestLoadServerConfigRejectsUnknownAndInvalidFields(t *testing.T) {
@@ -44,6 +48,7 @@ func TestLoadServerConfigRejectsUnknownAndInvalidFields(t *testing.T) {
 		{name: "old catalog field", content: "catalog_file = 'old.toml'\n"},
 		{name: "port too low", content: "port = 0\n"},
 		{name: "port too high", content: "port = 70000\n"},
+		{name: "negative history retention", content: "history_retention_days = -1\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -33,12 +33,11 @@ token = "替换为 server 的 client token"
 # update_public_key = "..."
 
 # Server 下发资源策略和完整分配。本机不再声明资源、启动命令或管线。
-# 设置独立的 MAHOUJIN_SYNC_KEY 环境变量（至少 32 字节）即可接入。
+# 执行配置由 Server 通过 client_token 鉴权后下发，无需同步密钥。
 # 未设置密钥且无 [client] 时仅监控。默认在 <client.root>/assets/comfyui/ 安装。
 # [client]
 # root = '.'
 # comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'  # 可选：复用已有数据目录，直接指向 models/ 的上级
-# key_env = 'MAHOUJIN_SYNC_KEY'
 # 安装运行时和插件前设置公钥，也可用 MAHOUJIN_SERVER_PUBLIC_KEY。
 # server_public_key = "中心目录签名公钥（Base64）"
 # share_cache = false

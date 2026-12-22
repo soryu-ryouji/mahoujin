@@ -46,9 +46,6 @@ func New(publicKey string, once bool, log *slog.Logger) (*Client, error) {
 	if once {
 		return c, nil
 	}
-	if publicKey == "" && os.Getenv(trialEnv) == "" {
-		return c, nil
-	}
 	key, err := release.PublicKey(publicKey)
 	if err != nil {
 		return nil, err
