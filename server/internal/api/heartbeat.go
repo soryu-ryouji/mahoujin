@@ -10,9 +10,9 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-// A heartbeat reports status only. The only place where an agent becomes
+// A heartbeat reports status only. The only place where a client becomes
 // a schedulable resource is this projection of the Server's assignment.
-func (a *API) handleAgent(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleClientHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var h model.ClientHeartbeat
 	if err := decodeJSON(w, r, &h); err != nil {
 		a.handleError(w, err)
@@ -20,12 +20,12 @@ func (a *API) handleAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	h.ClientID = strings.TrimSpace(h.ClientID)
 	if !namePattern.MatchString(h.ClientID) || !namePattern.MatchString(h.HostID) {
-		a.handleError(w, invalid("Agent 只上报身份与状态，不接受本机资源或管线"))
+		a.handleError(w, invalid("Client 只上报身份与状态，不接受本机资源或管线"))
 		return
 	}
 	// Serialize projection, persistence and ACK processing for this identity.
 	stripe := sha256.Sum256([]byte(h.ClientID))
-	lock := &a.agents[int(stripe[0])%len(a.agents)]
+	lock := &a.clientLocks[int(stripe[0])%len(a.clientLocks)]
 	lock.Lock()
 	defer lock.Unlock()
 	if h.Sync == nil && h.Hello == "" && h.Proof == "" {
@@ -38,7 +38,7 @@ func (a *API) handleAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !bundle.Digest.MatchString(h.Hello) {
-		a.handleError(w, invalid("Agent 请求缺少有效的随机挑战"))
+		a.handleError(w, invalid("Client 请求缺少有效的随机挑战"))
 		return
 	}
 	if a.catalog == nil {
@@ -48,7 +48,7 @@ func (a *API) handleAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.catalog.VerifyReport(h.ClientID, h.HostID, h.WorkerURL, h.Hello, h.Sync, h.Proof) {
-		writeError(w, http.StatusForbidden, "invalid_report", "Agent 状态签名无效，请核对同步密钥")
+		writeError(w, http.StatusForbidden, "invalid_report", "Client 状态签名无效，请核对同步密钥")
 		return
 	}
 	d, err := a.store.Deployment(r.Context(), h.ClientID)

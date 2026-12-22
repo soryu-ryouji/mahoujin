@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestAgentControlBoundToClientAndChallenge(t *testing.T) {
+func TestControlBoundToClientAndChallenge(t *testing.T) {
 	key := []byte(strings.Repeat("s", 32))
 	nonce := strings.Repeat("b", 64)
 	b := Bootstrap{Profile: DefaultProfile(), Assigned: []string{strings.Repeat("a", 64)}}

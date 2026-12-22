@@ -22,7 +22,7 @@ func TestInitConfigCreatesLoadableFile(t *testing.T) {
 	if file.Host == nil || *file.Host != "127.0.0.1" || file.Port == nil || *file.Port != 8080 {
 		t.Fatalf("generated config = %#v", file)
 	}
-	if len(file.Token) != 64 || len(file.ClientToken) != 64 || file.Token == file.ClientToken || file.CatalogFile != "" {
+	if len(file.Token) != 64 || len(file.ClientToken) != 64 || file.Token == file.ClientToken || file.RuntimeFile != "" {
 		t.Fatal("monitor config needs independent random tokens and no catalog")
 	}
 	data, err := os.ReadFile(path)
@@ -56,7 +56,7 @@ func TestInitComfyUIDeployment(t *testing.T) {
 	path := filepath.Join(dir, defaultConfigName)
 	opts, err := parseCommandOptions([]string{"--config", path, "--check-config"})
 	if err != nil || !opts.checkConfig || opts.token == "" || opts.clientToken == "" || opts.token == opts.clientToken ||
-		opts.address != "0.0.0.0:8080" || opts.catalogFile != filepath.Join(dir, "comfyui", "server-catalog.toml") {
+		opts.address != "0.0.0.0:8080" || opts.runtimeFile != filepath.Join(dir, "runtime.toml") {
 		t.Fatal("invalid deployment options", err)
 	}
 	if err := run(slog.Default(), opts); err != nil {
@@ -84,7 +84,7 @@ func TestInitComfyUIProtectsExistingSecrets(t *testing.T) {
 	if err := runInitConfig([]string{"--comfyui", dir}); err == nil {
 		t.Fatal("init must not reuse an existing secrets directory")
 	}
-	for _, name := range []string{defaultConfigName, "comfyui"} {
+	for _, name := range []string{defaultConfigName, "runtime.toml", "assets/comfyui"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("failed init left %s", name)
 		}

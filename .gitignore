@@ -11,6 +11,10 @@ client/mahoujin-client.json
 mahoujin.toml
 !server/deploy/mahoujin.toml
 server/deploy/data/
+server/deploy/assets/*/downloads/
+/assets/
+/server/assets/
+/client/assets/
 secrets/
 server/collector
 web/node_modules/

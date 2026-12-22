@@ -31,7 +31,7 @@ func loadDeployment(t *testing.T) (*Catalog, string) {
 	if err := deploy.Init(filepath.Join(dir, "mahoujin.toml"), true, false); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Load(filepath.Join(dir, "comfyui", "server-catalog.toml"), dir)
+	c, err := Load(filepath.Join(dir, "runtime.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,19 +55,19 @@ func TestDeploymentKeys(t *testing.T) {
 	if err != nil || !c.SignsCode() || !boot.Verify(key, "target", nonce, pub) {
 		t.Fatal("generated Client credentials did not verify the Server bootstrap")
 	}
-	file := filepath.Join(dir, "comfyui", "server-catalog.toml")
-	if _, err := Load(file, dir, string(key)); err == nil {
+	file := filepath.Join(dir, "runtime.toml")
+	if _, err := Load(file, string(key)); err == nil {
 		t.Fatal("accepted token reuse in key_file")
 	}
 	if err := os.Remove(keyFile); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(file, dir); err == nil || !strings.Contains(err.Error(), "key_file") {
+	if _, err := Load(file); err == nil || !strings.Contains(err.Error(), "key_file") {
 		t.Fatal("missing sync key was not reported", err)
 	}
 	override := strings.Repeat("x", 32)
 	t.Setenv("MAHOUJIN_SYNC_KEY", override)
-	c, err = Load(file, dir)
+	c, err = Load(file)
 	if err != nil || string(c.key) != override {
 		t.Fatal("environment must take precedence over key_file", err)
 	}
@@ -101,7 +101,11 @@ func TestDeploymentCatalogAndOrigins(t *testing.T) {
 		t.Fatal("unmatched plugin pins")
 	}
 
-	list, err := os.ReadFile(filepath.Join(dir, "comfyui", "models.sha256"))
+	assets := filepath.Join(dir, "assets", "comfyui")
+	if c.dir != filepath.Join(assets, "downloads", "sha256") {
+		t.Fatalf("unexpected runtime cache: %s", c.dir)
+	}
+	list, err := os.ReadFile(filepath.Join(assets, "models.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +203,23 @@ func TestDeploymentPipelineSelections(t *testing.T) {
 		"stable-audio-models stable-audio stable-audio-nvidia "+both+" trellis2-nvidia all-nvidia", 14, qwen+" "+audio+" "+game+" "+detail)
 }
 
+func TestRuntimeRejectsOldOrUnsupportedSettings(t *testing.T) {
+	_, dir := loadDeployment(t)
+	file := filepath.Join(dir, "runtime.toml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range []string{"[profile]", "[[assets]]", "[[entries]]", "[[pipelines]]", "[runtime.unknown]", "[runtime.comfyui.other]"} {
+		if err := os.WriteFile(file, []byte(string(raw)+"\n"+section+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(file); err == nil || !strings.Contains(err.Error(), "未知字段") {
+			t.Fatalf("expected unknown section %q, got %v", section, err)
+		}
+	}
+}
+
 func TestWheelOrigin(t *testing.T) {
 	const file = "demo-1-py3-none-any.whl"
 	const path = "plugins/demo/" + file
@@ -233,17 +254,17 @@ func TestCacheResumeAndAuthorization(t *testing.T) {
 	t.Setenv("HF_TOKEN", "private-upstream-value")
 	const body = "model from HF"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-	file := filepath.Join(root, "resources.toml")
+	file := filepath.Join(root, "runtime.toml")
 	raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[assets]]
+[[runtime.comfyui.assets]]
 name='demo'
 version='v1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 path='models/vae/a.safetensors'
 url='https://huggingface.co/org/repo/blob/main/a.safetensors'
 sha256='%s'
 token_env='HF_TOKEN'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 path='models/vae/b.safetensors'
 url='https://huggingface.co/org/repo/resolve/main/b.safetensors'
 sha256='%s'
@@ -251,9 +272,12 @@ sha256='%s'
 	if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Load(file, root)
+	c, err := Load(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c.dir != filepath.Join(root, "assets", "comfyui", "downloads", "sha256") {
+		t.Fatal("wrong cache root", c.dir)
 	}
 	if len(c.Snapshot().Offers) != 0 {
 		t.Fatal("uncached pack is visible")
@@ -343,22 +367,22 @@ func TestCatalogSigningAndProfileValidation(t *testing.T) {
 	}
 	cfg := `key_env='TEST_CATALOG_KEY'
 signing_key_file='private.key'
-[profile]
+[runtime.comfyui]
 portable='runtimes/test.zip'
-[[assets]]
+[[runtime.comfyui.assets]]
 name='runtime'
 version='1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 url='https://github.com/org/repo/releases/download/test/portable.zip'
 path='runtimes/test.zip'
 sha256='` + strings.Repeat("a", 64) + `'
 `
 	load := func(raw string) (*Catalog, error) {
-		file := filepath.Join(dir, "catalog.toml")
+		file := filepath.Join(dir, "runtime.toml")
 		if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return Load(file, dir)
+		return Load(file)
 	}
 	c, err := load(cfg)
 	if err != nil {
@@ -394,45 +418,49 @@ func TestCatalogGroups(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	dir := t.TempDir()
 	pipelineJSON := `{"name":"demo","description":"demo","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"test","inputs":{}}}}}`
-	if err := os.WriteFile(filepath.Join(dir, "demo.json"), []byte(pipelineJSON), 0600); err != nil {
+	assets := filepath.Join(dir, "assets", "comfyui")
+	if err := os.MkdirAll(assets, 0700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "catalog.toml")
+	if err := os.WriteFile(filepath.Join(assets, "demo.json"), []byte(pipelineJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "runtime.toml")
 	load := func(raw string) (*Catalog, error) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return Load(path, dir)
+		return Load(path)
 	}
 	c, err := load(`key_env='TEST_KEY'
-[profile]
+[runtime.comfyui]
 portable='runtimes/runtime.zip'
 
-[[pipelines]]
+[[runtime.comfyui.pipelines]]
 name='demo'
 version='1'
 file='demo.json'
 depends_on=['model']
 
-[[entries]]
+[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 depends_on=['demo']
 
-[[assets]]
+[[runtime.comfyui.assets]]
 name='model'
 version='1'
 depends_on=['runtime']
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
 path='models/vae/model.gguf'
 sha256='` + digest + `'
 
-[[assets]]
+[[runtime.comfyui.assets]]
 name='runtime'
 version='1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 url='https://github.com/demo/repo/releases/download/v1/runtime.zip'
 path='runtimes/runtime.zip'
 sha256='` + digest + `'
@@ -473,7 +501,7 @@ path='models/vae/model.gguf'
 sha256='` + digest + `'
 `, "未知字段"},
 		{"legacy pipeline_files", `key_env='TEST_KEY'
-[[pipelines]]
+[[runtime.comfyui.pipelines]]
 name='demo'
 version='1'
 pipeline_files=['demo.json']
@@ -483,46 +511,46 @@ pipeline_files=['demo.json']
 id='old'
 `, "未知字段"},
 		{"pipeline without file", `key_env='TEST_KEY'
-[[pipelines]]
+[[runtime.comfyui.pipelines]]
 name='demo'
 version='1'
 `, "需要 file"},
 		{"entry without dependencies", `key_env='TEST_KEY'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 `, "depends_on"},
 		{"asset without files", `key_env='TEST_KEY'
-[[assets]]
+[[runtime.comfyui.assets]]
 name='model'
 version='1'
 `, "assets.files"},
 		{"entry with files", `key_env='TEST_KEY'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 depends_on=['model']
-[[entries.files]]
+[[runtime.comfyui.entries.files]]
 url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
 path='models/vae/model.gguf'
 sha256='` + digest + `'
-[[assets]]
+[[runtime.comfyui.assets]]
 name='model'
 version='1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
 path='models/vae/model.gguf'
 sha256='` + digest + `'
 `, "未知字段"},
 		{"duplicate name across groups", `key_env='TEST_KEY'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='same'
 version='1'
 depends_on=['model']
-[[assets]]
+[[runtime.comfyui.assets]]
 name='same'
 version='1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
 path='models/vae/model.gguf'
 sha256='` + digest + `'

@@ -4,14 +4,14 @@
 
 Web 和调用方通过管理 token 访问 Server 的 `/api/v1`。执行机使用独立的 `client_token` 调用 `POST /api/v1/client/heartbeat`，字段见[心跳 Schema](client-heartbeat.v1.schema.json)。
 
-1. Agent 首次同步发送 `clientId`、`hostId`、随机的 32 字节十六进制 `hello`、`proof` 和监控信息，不发送 `resources` 或工作流。省略 `hello`、`proof` 和 `sync` 时仅上报监控，不能替换在线执行节点。认证握手返回 `bootstrap.profile`（资源 ID、类型、端口、上传策略、可选便携包名）、`assigned`、可选 `activating` 和 `proof`。只有 Server 曾确认的版本、或中断在激活确认阶段的完整锁可在重启后恢复。
-2. [心跳示例](client-heartbeat.v1.example.json)中的摘要和签名仅为占位。执行机报告 `workerUrl`、`sync.resource/profileId/binding/ready`、`trustedCode`、`externalPython`、`installed` 和 `status`。`ready` 只表示本机通过复查。每次请求用新的 `hello`，请求证明绑定身份、主机、Worker 路由、随机挑战和状态。Server 的引导和控制响应分别绑定 Client 身份和本轮挑战。共享同步密钥用于 HMAC，安装运行时或插件还要求 Client 用预置的 Server 公钥验证 Ed25519 签名。详见 [agent.go](bundle/agent.go)。节点凭据和同步密钥在可信网络内共享，不能证明机器身份或实际文件内容。
+1. Client 首次同步发送 `clientId`、`hostId`、随机的 32 字节十六进制 `hello`、`proof` 和监控信息，不发送 `resources` 或工作流。省略 `hello`、`proof` 和 `sync` 时仅上报监控，不能替换在线执行节点。认证握手返回 `bootstrap.profile`（资源 ID、类型、端口、上传策略、可选便携包名）、`assigned`、可选 `activating` 和 `proof`。只有 Server 曾确认的版本、或中断在激活确认阶段的完整锁可在重启后恢复。
+2. [心跳示例](client-heartbeat.v1.example.json)中的摘要和签名仅为占位。执行机报告 `workerUrl`、`sync.resource/profileId/binding/ready`、`trustedCode`、`externalPython`、`installed` 和 `status`。`ready` 只表示本机通过复查。每次请求用新的 `hello`，请求证明绑定身份、主机、Worker 路由、随机挑战和状态。Server 的引导和控制响应分别绑定 Client 身份和本轮挑战。共享同步密钥用于 HMAC，安装运行时或插件还要求 Client 用预置的 Server 公钥验证 Ed25519 签名。详见 [client.go](bundle/client.go)。节点凭据和同步密钥在可信网络内共享，不能证明机器身份或实际文件内容。
 3. 目录按 `depends_on` 递归锁定清单摘要。管理员提交根包 ID；Server 默认与上次成功分配合并，`replace: true` 以新集合为准，显式空数组表示清空。最新计划与上次确认的 `assigned` 名称→摘要映射持久化在同一行。首次上线不自动分配。已完成的分配在缓存丢失时可重建；失败或取消不被自动重试。
 4. 响应 `sync.pull` 下发完整清单而非差量补丁，`clear` 仅用于显式清空。客户端按文件摘要复用数据，完成节点和模型检查后报告 `draining`，Server 暂停派单并检查在途任务、槽位和主机锁。签名 `sync.activate` 必须匹配当前计划才允许切换。安装回执必须与中心锁完全相同，启用的管线与执行契约由 Server 自己从目录构造。配置变化先排空，收到签名 `sync.reconfigure` 后重新握手。不会把本地文件或目录扫描结果变成构建输入。
 
 ## 资源与程序分发
 
-`GET /api/v1/client/blobs/{部署ID}/{sha256}` 需要节点 token、单段 Range 和 `X-Mahoujin-Proof`。其他 Agent 只可按临时授权提供已装的同摘要缓存，不能下发新版本或独立管线。详见 [Server 目录](../docs/server-catalog.md)、[缓存加速](../docs/lan-deployment.md)、[清单及控制字段](bundle/bundle.go)。
+`GET /api/v1/client/blobs/{部署ID}/{sha256}` 需要节点 token、单段 Range 和 `X-Mahoujin-Proof`。其他 Client 只可按临时授权提供已装的同摘要缓存，不能下发新版本或独立管线。详见 [Server 目录](../docs/server-catalog.md)、[缓存加速](../docs/lan-deployment.md)、[清单及控制字段](bundle/bundle.go)。
 
 `software` 携带版本、平台和更新状态，响应 `update` 和 `restartReady` 用于独立的 [程序签名更新](../docs/client-updates.md)。更新包只从 `GET /api/v1/client/updates/{platform}/{sha256}` 下载。
 

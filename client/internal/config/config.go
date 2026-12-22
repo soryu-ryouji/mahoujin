@@ -1,4 +1,4 @@
-// Package config loads agent identity, network settings and local trust policy.
+// Package config loads client identity, network settings and local trust policy.
 // Workload configuration only comes from the authenticated Server bootstrap.
 package config
 
@@ -27,25 +27,26 @@ import (
 const maxConfigFileBytes = 1 << 20
 
 type File struct {
-	UpdatePublicKey string `toml:"update_public_key"`
-	LogLevel        string `toml:"log_level"`
-	LogFormat       string `toml:"log_format"`
-	ServerURL       string `toml:"server_url"`
-	ClientID        string `toml:"client_id"`
-	HostID          string `toml:"host_id"`
-	Token           string `toml:"token"`
-	Listen          string `toml:"listen"`
-	AdvertiseURL    string `toml:"advertise_url"`
-	NvidiaSMI       string `toml:"nvidia_smi"`
-	Interval        string `toml:"interval"`
-	Agent           *Agent `toml:"agent"`
+	UpdatePublicKey string  `toml:"update_public_key"`
+	LogLevel        string  `toml:"log_level"`
+	LogFormat       string  `toml:"log_format"`
+	ServerURL       string  `toml:"server_url"`
+	ClientID        string  `toml:"client_id"`
+	HostID          string  `toml:"host_id"`
+	Token           string  `toml:"token"`
+	Listen          string  `toml:"listen"`
+	AdvertiseURL    string  `toml:"advertise_url"`
+	NvidiaSMI       string  `toml:"nvidia_smi"`
+	Interval        string  `toml:"interval"`
+	Client          *Client `toml:"client"`
 	dir             string
 }
 
 // There is deliberately no resources, pipeline_files, start_command, upstream
 // address, provider or bundle selection here. Trust is not workload policy.
-type Agent struct {
+type Client struct {
 	Root            string            `toml:"root"`
+	ComfyUIDir      string            `toml:"comfyui_dir"`
 	KeyEnv          string            `toml:"key_env"`
 	ServerPublicKey string            `toml:"server_public_key"`
 	TrustedKey      ed25519.PublicKey `toml:"-"`
@@ -73,7 +74,7 @@ func Load(path string) (File, error) {
 		return File{}, fmt.Errorf("解析客户端配置 %s: %w", path, err)
 	}
 	if meta.IsDefined("resources") {
-		return File{}, errors.New("Client 不接受 [[resources]]，请在 Server 的 catalog_file 中配置资源和管线")
+		return File{}, errors.New("Client 不接受 [[resources]]，请在 Server 的 runtime_file 中配置资源和管线")
 	}
 	if keys := meta.Undecoded(); len(keys) > 0 {
 		return File{}, fmt.Errorf("客户端配置 %s 包含未知字段：%s", path, keys[0])
@@ -95,18 +96,15 @@ func (f File) Duration() (time.Duration, error) {
 
 var pythonName = regexp.MustCompile(`(?i)^python(3(\.[0-9]+)?)?(\.exe)?$`)
 
-func (f File) Policy() (*Agent, error) {
-	var a Agent
-	if f.Agent != nil {
-		a = *f.Agent
+func (f File) Policy() (*Client, error) {
+	var a Client
+	if f.Client != nil {
+		a = *f.Client
 	} else if os.Getenv("MAHOUJIN_SYNC_KEY") == "" {
 		return nil, nil
 	}
 	if a.KeyEnv == "" {
 		a.KeyEnv = "MAHOUJIN_SYNC_KEY"
-	}
-	if a.Root == "" {
-		a.Root = "comfy-data"
 	}
 	resolve := func(p string) (string, error) {
 		if !filepath.IsAbs(p) {
@@ -116,6 +114,11 @@ func (f File) Policy() (*Agent, error) {
 	}
 	var err error
 	if a.Root, err = resolve(a.Root); err != nil {
+		return nil, err
+	}
+	if a.ComfyUIDir == "" {
+		a.ComfyUIDir = filepath.Join(a.Root, "assets", "comfyui")
+	} else if a.ComfyUIDir, err = resolve(a.ComfyUIDir); err != nil {
 		return nil, err
 	}
 	if env := strings.TrimSpace(os.Getenv("MAHOUJIN_SERVER_PUBLIC_KEY")); env != "" {
@@ -130,29 +133,29 @@ func (f File) Policy() (*Agent, error) {
 	}
 	if a.PluginPython != "" {
 		if !pythonName.MatchString(filepath.Base(a.PluginPython)) {
-			return nil, errors.New("agent.plugin_python 必须是本机 Python 解释器路径")
+			return nil, errors.New("client.plugin_python 必须是本机 Python 解释器路径")
 		}
 		if a.PluginPython, err = resolve(a.PluginPython); err != nil {
 			return nil, err
 		}
 	}
 	if len(a.AcceptFrom) > 64 {
-		return nil, errors.New("agent.accept_from 不能超过 64 个缓存节点")
+		return nil, errors.New("client.accept_from 不能超过 64 个缓存节点")
 	}
 	for i, id := range a.AcceptFrom {
 		if !bundle.Name.MatchString(id) || slices.Contains(a.AcceptFrom[:i], id) {
-			return nil, errors.New("agent.accept_from 无效")
+			return nil, errors.New("client.accept_from 无效")
 		}
 	}
 	return &a, nil
 }
 
-func (a Agent) Resource(b bundle.Bootstrap, client, nonce string) (resource.Resource, error) {
+func (a Client) Resource(b bundle.Bootstrap, client, nonce string) (resource.Resource, error) {
 	p := b.Profile
 	if !b.Verify([]byte(os.Getenv(a.KeyEnv)), client, nonce, a.TrustedKey) {
 		return resource.Resource{}, errors.New("Server 资源配置或签名无效，请核对同步密钥和目录公钥")
 	}
-	s := &resource.Sync{Bootstrap: &b, Root: a.Root, KeyEnv: a.KeyEnv, ShareCache: a.ShareCache, AcceptFrom: a.AcceptFrom}
+	s := &resource.Sync{Bootstrap: &b, Root: a.ComfyUIDir, KeyEnv: a.KeyEnv, ShareCache: a.ShareCache, AcceptFrom: a.AcceptFrom}
 	if len(a.TrustedKey) > 0 {
 		s.TrustedCode = true
 		s.RuntimeSHA256, s.PluginPins = p.RuntimeSHA256, p.PluginPins
@@ -165,9 +168,9 @@ func (a Agent) Resource(b bundle.Bootstrap, client, nonce string) (resource.Reso
 	}
 	if s.RuntimeSHA256 != "" {
 		base := strings.TrimSuffix(p.Portable, filepath.Ext(p.Portable))
-		dir := filepath.Join(a.Root, filepath.FromSlash(base), "ComfyUI_windows_portable")
+		dir := filepath.Join(a.ComfyUIDir, filepath.FromSlash(base), "ComfyUI_windows_portable")
 		python := filepath.Join(dir, "python_embeded", "python.exe")
-		r.Start = &resource.Start{Dir: dir, Command: []string{python, "-u", "-s", filepath.Join("ComfyUI", "main.py"), "--base-directory", a.Root, "--windows-standalone-build", "--disable-auto-launch", "--listen", "127.0.0.1", "--port", port}}
+		r.Start = &resource.Start{Dir: dir, Command: []string{python, "-u", "-s", filepath.Join("ComfyUI", "main.py"), "--base-directory", a.ComfyUIDir, "--windows-standalone-build", "--disable-auto-launch", "--listen", "127.0.0.1", "--port", port}}
 	}
 	return r, nil
 }

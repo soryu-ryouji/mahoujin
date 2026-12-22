@@ -23,23 +23,27 @@ func testCatalog(t *testing.T, resource string, defs ...model.PipelineInput) *ca
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("TEST_CATALOG_KEY", testSyncKey)
-	config := "key_env='TEST_CATALOG_KEY'\n[profile]\nid='" + resource + "'\n"
+	assets := filepath.Join(dir, "assets", "comfyui")
+	if err := os.MkdirAll(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	config := "key_env='TEST_CATALOG_KEY'\n[runtime.comfyui]\nid='" + resource + "'\n"
 	for _, def := range defs {
 		filename := def.Name + ".json"
 		data, err := json.Marshal(def)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, filename), data, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(assets, filename), data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		config += "[[pipelines]]\nname='" + def.Name + "'\nversion='1'\nfile='" + filename + "'\n"
+		config += "[[runtime.comfyui.pipelines]]\nname='" + def.Name + "'\nversion='1'\nfile='" + filename + "'\n"
 	}
-	path := filepath.Join(dir, "catalog.toml")
+	path := filepath.Join(dir, "runtime.toml")
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := catalog.Load(path, dir)
+	c, err := catalog.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

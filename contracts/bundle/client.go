@@ -24,7 +24,7 @@ type Profile struct {
 	Kinds       []string `toml:"kinds" json:"kinds"`
 	AllowUpload bool     `toml:"allow_file_upload" json:"allowFileUpload"`
 	Portable    string   `toml:"portable" json:"portable,omitempty"`
-	// Derived from catalog files, never configured a second time on the agent.
+	// Derived from catalog files, never configured a second time on the client.
 	RuntimeSHA256 string     `toml:"-" json:"runtimeSha256,omitempty"`
 	PluginPins    PluginPins `toml:"-" json:"pluginPins,omitempty"`
 }
@@ -54,7 +54,7 @@ func (p Profile) Digest() string {
 }
 
 // Bootstrap authorizes restoring exactly one last confirmed assignment (or
-// an in-flight activation). Neither the agent's cache nor the latest offers
+// an in-flight activation). Neither the client's cache nor the latest offers
 // are a source of desired state. A fresh challenge prevents replay at boot.
 type Bootstrap struct {
 	Profile    Profile  `json:"profile"`
@@ -64,6 +64,7 @@ type Bootstrap struct {
 	Signature  string   `json:"signature,omitempty"`
 }
 
+// The agent-prefixed signature domains are part of the v1 wire protocol.
 func (b Bootstrap) Sign(key []byte, client, nonce string) string {
 	b.Proof, b.Signature = "", ""
 	data, _ := json.Marshal(b)

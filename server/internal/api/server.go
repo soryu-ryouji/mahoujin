@@ -35,7 +35,7 @@ type API struct {
 	// A small fixed set of locks avoids duplicate inline files on racing retries.
 	// SQLite still enforces uniqueness independently.
 	submissions [64]sync.Mutex
-	agents      [64]sync.Mutex
+	clientLocks [64]sync.Mutex
 	store       *store.Store
 	scheduler   *scheduler.Scheduler
 	token       string
@@ -65,7 +65,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/nodes", a.handleListNodes)
 	mux.HandleFunc("POST /api/v1/nodes/{id}/check", a.handleCheckNode)
 	mux.HandleFunc("GET /api/v1/nodes/{id}/monitor", a.handleNodeMonitor)
-	mux.HandleFunc("POST "+bundle.HeartbeatPath, a.handleAgent)
+	mux.HandleFunc("POST "+bundle.HeartbeatPath, a.handleClientHeartbeat)
 	mux.HandleFunc("GET "+release.DownloadPath+"{platform}/{digest}", a.handleDownloadUpdate)
 	mux.HandleFunc("POST /api/v1/hosts/{hostId}/unblock", a.handleUnblockHost)
 	mux.HandleFunc("GET /api/v1/providers", func(w http.ResponseWriter, r *http.Request) {

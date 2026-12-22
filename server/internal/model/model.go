@@ -34,7 +34,7 @@ const HealthOnline = shared.HealthOnline
 const HealthOffline = shared.HealthOffline
 
 // Do not expose workflow graphs, provider configuration or worker addresses
-// in the frequently refreshed Agent catalog.
+// in the frequently refreshed Client catalog.
 type CatalogEntry struct {
 	Name            string            `json:"name"`
 	Alias           string            `json:"alias,omitempty"`

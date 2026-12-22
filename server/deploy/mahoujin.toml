@@ -11,4 +11,4 @@ data_dir = "./data"
 # web_dir = "./web"  # 默认自动检测程序旁的 web/index.html
 
 # 启动后缓存清单中的所有文件（完整约 25.9 GiB）。注释此行则只接收监控。
-catalog_file = "comfyui/server-catalog.toml"
+runtime_file = "runtime.toml"

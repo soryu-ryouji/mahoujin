@@ -45,7 +45,7 @@ func (c *Catalog) hasLock(ids []string) bool {
 	return err == nil && len(packs) == len(ids)
 }
 
-// Merge by name at the authority, never by trusting the agent's inventory.
+// Merge by name at the authority, never by trusting the client's inventory.
 // Include the entire previously confirmed lock in incremental plans so that
 // a new machine or an empty cache can reproduce the same build.
 func (c *Catalog) Merge(old map[string]string, add []bundle.Manifest) ([]bundle.Manifest, error) {

@@ -34,7 +34,7 @@ type commandOptions struct {
 	dataDir     string
 	database    string
 	webDir      string
-	catalogFile string
+	runtimeFile string
 	checkConfig bool
 }
 
@@ -85,8 +85,8 @@ func run(logger *slog.Logger, options commandOptions) error {
 		return fmt.Errorf("create data directory: %w", err)
 	}
 	var resources *catalog.Catalog
-	if options.catalogFile != "" {
-		resources, err = catalog.Load(options.catalogFile, absoluteDataDir, options.token, options.clientToken)
+	if options.runtimeFile != "" {
+		resources, err = catalog.Load(options.runtimeFile, options.token, options.clientToken)
 		if err != nil {
 			return fmt.Errorf("加载资源目录: %w", err)
 		}
@@ -125,7 +125,7 @@ func run(logger *slog.Logger, options commandOptions) error {
 		return fmt.Errorf("监听 %s 失败：%w", options.address, err)
 	}
 	defer listener.Close()
-	if err := database.ResetAgentRoutes(context.Background()); err != nil {
+	if err := database.ResetClientRoutes(context.Background()); err != nil {
 		return fmt.Errorf("隔离旧资源路由: %w", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -363,7 +363,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 		dataDir:     dataDir,
 		database:    database,
 		webDir:      webDir,
-		catalogFile: resolveConfigRelative(file.CatalogFile),
+		runtimeFile: resolveConfigRelative(file.RuntimeFile),
 		checkConfig: *checkConfig,
 	}, nil
 }

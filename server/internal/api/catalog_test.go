@@ -46,27 +46,27 @@ func TestOnlineClientDeploymentWithDependencies(t *testing.T) {
 	data := []byte("test-model")
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	config := fmt.Sprintf(`key_env='TEST_KEY'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='starter'
 version='1'
 depends_on=['model']
-[[assets]]
+[[runtime.comfyui.assets]]
 name='model'
 version='1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 url='https://huggingface.co/demo/repo/resolve/main/file.gguf'
 sha256='%s'
 path='models/vae/file.gguf'
 `, digest)
-	file := filepath.Join(root, "catalog.toml")
+	file := filepath.Join(root, "runtime.toml")
 	if err := os.WriteFile(file, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := catalog.Load(file, root)
+	c, err := catalog.Load(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "catalog/sha256", digest), data, 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(root, "assets/comfyui/downloads/sha256", digest), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(filepath.Join(root, "db"))

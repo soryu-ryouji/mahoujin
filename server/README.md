@@ -8,21 +8,21 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 
 ```powershell
 ./mahoujin.exe init-config --comfyui .
-# 按需裁剪 comfyui/server-catalog.toml，再离线检查；检查不启动服务、不开数据库、不下载。
+# 按需裁剪 runtime.toml，再离线检查；检查不启动服务、不开数据库、不下载。
 ./mahoujin.exe --check-config
 ./mahoujin.exe
 ```
 
 | 部署文件 | 修改时机 |
 |---|---|
-| [mahoujin.toml](deploy/mahoujin.toml) | 修改监听、日志、凭据、数据路径或 `catalog_file`。部署副本含随机的 `token` 和 `client_token` |
-| [comfyui/server-catalog.toml](deploy/comfyui/server-catalog.toml) | 修改 ComfyUI 策略、资源版本、依赖、安装入口和管线索引 |
-| [comfyui/pipelines/](deploy/comfyui/pipelines/) | 修改具体工作流和输入输出契约；同步更新目录中的管线版本 |
+| [mahoujin.toml](deploy/mahoujin.toml) | 修改监听、日志、凭据、数据路径或 `runtime_file`。部署副本含随机的 `token` 和 `client_token` |
+| [runtime.toml](deploy/runtime.toml) | 在 `[runtime.comfyui]` 下修改策略、资源版本、依赖、安装入口和管线索引 |
+| [assets/comfyui/pipelines/](deploy/assets/comfyui/pipelines/) | 修改具体工作流和输入输出契约；同步更新目录中的管线版本 |
 | `secrets/` | 同步密钥 `sync.key`、目录签名私钥 `catalog.ed25519` 和公钥 `catalog.pub`。与主配置一同妥善备份 |
 
 完整部署拒绝覆盖已有配置、资源目录或密钥。升级程序时保留这些文件，配置变更后重新检查并重启。不要向 Client 分发主配置或私钥。
 
-配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir`、`catalog_file` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
+配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir`、`runtime_file` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
@@ -55,7 +55,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-`init-config --comfyui` 已配置 `catalog_file`、上游链接、校验值和 `signing_key_file`。将 Server 的 `client_token` 填入 Client 的 `token`，配置同步密钥和 `server_public_key`，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
+`init-config --comfyui` 已配置 `runtime_file`、上游链接、校验值和 `signing_key_file`。将 Server 的 `client_token` 填入 Client 的 `token`，配置同步密钥和 `server_public_key`，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `runtime.toml` 旁的 `assets/comfyui/downloads/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
 
 ## Client 版本
 
@@ -66,13 +66,13 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 1. Client 通过 `POST /api/v1/client/heartbeat` 主动握手，获取签名执行配置。目录只配置资源和依赖，机器通过心跳动态接入。
 2. 管理员为在线 `clientId` 分配 Bundle。默认追加，精确替换需 `replace: true`。Server 在 SQLite 中同时保存完整计划和上次成功分配的清单锁，失败和取消不会提交新锁。
 3. 只有安装回执与中心分配完全一致时才按当前策略派单。Server 启动时清理临时路由，等待重新确认。分配、任务和不可变快照保留。节点 ID 由 `clientId + resourceId` 派生。
-4. Agent 负责检查本机环境、提交、轮询、取消和产物下载。心跳超过 15 秒时停止派单，超过 30 秒清理空闲节点；在途任务保留恢复路由。在线管理视图保留近期心跳。
+4. Client 负责检查本机环境、提交、轮询、取消和产物下载。心跳超过 15 秒时停止派单，超过 30 秒清理空闲节点；在途任务保留恢复路由。在线管理视图保留近期心跳。
 
 ## 首次配置
 
 ### 1. 在 Server 声明管线
 
-默认已声明 Qwen 文生图、Stable Audio 音效及两条 TRELLIS.2 管线。按[选包表](deploy/comfyui/README.md#给在线-client-部署)选择首次装机或复用已有环境。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
+默认已声明 Qwen 文生图、Stable Audio 音效及两条 TRELLIS.2 管线。按[选包表](deploy/assets/comfyui/README.md#给在线-client-部署)选择首次装机或复用已有环境。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
 
 ### 2. 读取目录
 
@@ -80,7 +80,7 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 curl.exe 'http://127.0.0.1:8080/api/v1/pipelines' -H 'Authorization: Bearer 你的token'
 ```
 
-Agent 和网页通过这一次只读请求取得全部管线说明、输入输出契约、版本、资源与可用数量。读取目录不会触发扫描。Server 不接受管线编辑或工作流写入请求。具体执行配置仅用于执行和任务快照。
+AI Agent 和网页通过这一次只读请求取得全部管线说明、输入输出契约、版本、资源与可用数量。读取目录不会触发扫描。Server 不接受管线编辑或工作流写入请求。具体执行配置仅用于执行和任务快照。
 
 ### 3. 确认客户端与资源上线
 
@@ -95,7 +95,7 @@ Web 控制台的“客户端”页按 `clientId` 显示在线状态、已分配�
 
 ### 4. 验证分配
 
-`GET /api/v1/clients` 的 `deployment.assigned` 是上次已确认的完整锁，`sync.installed` 是本次实际库存。`GET /api/v1/nodes` 的 `pipelines` 是有效调度集合。Agent 检查 ComfyUI `/object_info` 只验证 Server 下发的节点和模型，不导入任何本地工作流。
+`GET /api/v1/clients` 的 `deployment.assigned` 是上次已确认的完整锁，`sync.installed` 是本次实际库存。`GET /api/v1/nodes` 的 `pipelines` 是有效调度集合。Client 检查 ComfyUI `/object_info` 只验证 Server 下发的节点和模型，不导入任何本地工作流。
 
 ### UI Format 转换预览
 
@@ -112,7 +112,7 @@ go run ./cmd/workflow-convert `
 - 工具读取 ComfyUI 的 `/object_info` 过滤前端专用字段，支持新版 UI 的 `widgets_values_named`、`Reroute` 和 `PrimitiveNode`；旧版 UI 缺少 `widgets_values_named` 时会报错，请直接导出 API Format。
 - `mute`/`bypass` 节点会直接报错，不会生成可能错误的执行图。
 - `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
-- 将确认好的 API Format 对象写入中心管线 JSON 的 `config.workflow`，在 catalog 的 `[[pipelines]]` 块用 `file` 引用该 JSON。
+- 将确认好的 API Format 对象写入中心管线 JSON 的 `config.workflow`，在 `runtime.toml` 的 `[[runtime.comfyui.pipelines]]` 块用 `file` 引用该 JSON。
 
 ### 5. 提交任务
 

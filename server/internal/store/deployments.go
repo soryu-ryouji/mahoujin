@@ -9,10 +9,10 @@ import (
 	"mahoujin/contracts/bundle"
 )
 
-// ResetAgentRoutes invalidates the previous session’s routes before the
+// ResetClientRoutes invalidates the previous session’s routes before the
 // scheduler starts. Keep jobs, revisions, host locks, installed assignments
 // and routes needed to finish or cancel running jobs intact.
-func (s *Store) ResetAgentRoutes(ctx context.Context) error {
+func (s *Store) ResetClientRoutes(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

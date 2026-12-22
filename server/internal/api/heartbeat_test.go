@@ -17,12 +17,16 @@ import (
 	"mahoujin/server/internal/store"
 )
 
-func TestAgentAuthority(t *testing.T) {
+func TestClientAuthority(t *testing.T) {
 	key := strings.Repeat("k", 32)
-	t.Setenv("AGENT_KEY", key)
+	t.Setenv("TEST_CLIENT_KEY", key)
 	dir := t.TempDir()
-	cfg := `key_env='AGENT_KEY'
-[profile]
+	assets := filepath.Join(dir, "assets", "comfyui")
+	if err := os.MkdirAll(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `key_env='TEST_CLIENT_KEY'
+[runtime.comfyui]
 id='server-gpu'
 port=8855
 allow_file_upload=false
@@ -30,16 +34,16 @@ kinds=['image']
 `
 	for _, name := range []string{"first", "second"} {
 		body := `{"name":"` + name + `","description":"central","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"test","inputs":{}}}}}`
-		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(assets, name+".json"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		cfg += "[[pipelines]]\nname='" + name + "'\nversion='1'\nfile='" + name + ".json'\n"
+		cfg += "[[runtime.comfyui.pipelines]]\nname='" + name + "'\nversion='1'\nfile='" + name + ".json'\n"
 	}
-	path := filepath.Join(dir, "catalog.toml")
+	path := filepath.Join(dir, "runtime.toml")
 	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := catalog.Load(path, dir)
+	c, err := catalog.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +57,7 @@ kinds=['image']
 	defer db.Close()
 	start := func() *API {
 		t.Helper()
-		if err := db.ResetAgentRoutes(t.Context()); err != nil {
+		if err := db.ResetClientRoutes(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		a := New(db, scheduler.New(db, provider.NewRemoteRegistry("worker", db), dir, nil), "admin", "", nil)

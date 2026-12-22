@@ -68,22 +68,27 @@ type pack struct {
 	Files         []source
 }
 
-type config struct {
-	SigningKeyFile string         `toml:"signing_key_file"`
-	Profile        bundle.Profile `toml:"profile"`
-	KeyEnv         string         `toml:"key_env"`
-	KeyFile        string         `toml:"key_file"`
-	Pipelines      []pipelinePack `toml:"pipelines"`
-	Entries        []entryPack    `toml:"entries"`
-	Assets         []assetPack    `toml:"assets"`
+type runtimeFile struct {
+	SigningKeyFile string `toml:"signing_key_file"`
+	KeyEnv         string `toml:"key_env"`
+	KeyFile        string `toml:"key_file"`
+	Runtime        struct {
+		ComfyUI comfyUIConfig `toml:"comfyui"`
+	} `toml:"runtime"`
+}
 
-	bundles []pack
+type comfyUIConfig struct {
+	bundle.Profile
+	Pipelines []pipelinePack `toml:"pipelines"`
+	Entries   []entryPack    `toml:"entries"`
+	Assets    []assetPack    `toml:"assets"`
+	bundles   []pack
 }
 
 // flatten compiles the three authoring sections into one bundle list. Each
 // section has a single role; unknown fields are rejected by the TOML decoder
 // and missing role content is rejected here before dependency resolution.
-func (c *config) flatten() error {
+func (c *comfyUIConfig) flatten() error {
 	packs := make([]pack, 0, len(c.Pipelines)+len(c.Entries)+len(c.Assets))
 	for _, p := range c.Pipelines {
 		if p.File == "" {
@@ -99,7 +104,7 @@ func (c *config) flatten() error {
 	}
 	for _, a := range c.Assets {
 		if len(a.Files) == 0 {
-			return fmt.Errorf("资源 %q 至少需要一个 [[assets.files]]", a.Name)
+			return fmt.Errorf("资源 %q 至少需要一个 [[runtime.comfyui.assets.files]]", a.Name)
 		}
 		packs = append(packs, pack{Name: a.Name, Version: a.Version, DependsOn: a.DependsOn, RequiredNodes: a.RequiredNodes, Files: a.Files})
 	}
@@ -125,7 +130,7 @@ type Catalog struct {
 	signingKey ed25519.PrivateKey
 	dir        string
 	key        []byte
-	cfg        config
+	cfg        comfyUIConfig
 	pipelines  map[string]pipeline
 	templates  []bundle.Manifest
 	http       *http.Client
@@ -134,9 +139,9 @@ type Catalog struct {
 	pending    map[string]string
 }
 
-func readKeyFile(catalogFile, path string, limit int64) ([]byte, error) {
+func readKeyFile(file, path string, limit int64) ([]byte, error) {
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(filepath.Dir(catalogFile), path)
+		path = filepath.Join(filepath.Dir(file), path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -150,7 +155,7 @@ func readKeyFile(catalogFile, path string, limit int64) ([]byte, error) {
 	return b, err
 }
 
-func Load(file, data string, credentials ...string) (*Catalog, error) {
+func Load(file string, credentials ...string) (*Catalog, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
@@ -160,20 +165,23 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 	if err != nil || len(raw) > 2<<20 {
 		return nil, errors.New("无法读取资源目录或超过 2 MiB")
 	}
-	cfg := config{Profile: bundle.DefaultProfile()}
-	meta, err := toml.Decode(string(raw), &cfg)
+	var document runtimeFile
+	document.Runtime.ComfyUI.Profile = bundle.DefaultProfile()
+	meta, err := toml.Decode(string(raw), &document)
 	if err != nil {
 		return nil, fmt.Errorf("资源目录 TOML 无效: %w", err)
 	}
 	if keys := meta.Undecoded(); len(keys) > 0 {
 		return nil, fmt.Errorf("资源目录未知字段 %s", keys[0])
 	}
+	cfg := document.Runtime.ComfyUI
+	assetDir := filepath.Join(filepath.Dir(file), "assets", "comfyui")
 	if !cfg.Profile.Valid() {
-		return nil, errors.New("[profile] 需要有效的回环 ComfyUI 端口、类型和便携包相对路径")
+		return nil, errors.New("[runtime.comfyui] 需要有效的回环 ComfyUI 端口、类型和便携包相对路径")
 	}
-	key := os.Getenv(cfg.KeyEnv)
-	if key == "" && cfg.KeyFile != "" {
-		b, err := readKeyFile(file, cfg.KeyFile, 4096)
+	key := os.Getenv(document.KeyEnv)
+	if key == "" && document.KeyFile != "" {
+		b, err := readKeyFile(file, document.KeyFile, 4096)
 		if err != nil {
 			return nil, fmt.Errorf("读取 key_file: %w", err)
 		}
@@ -193,11 +201,11 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		return nil, err
 	}
 	c := &Catalog{
-		dir: filepath.Join(data, "catalog", "sha256"), cfg: cfg, key: []byte(key), http: downloadClient(),
+		dir: filepath.Join(assetDir, "downloads", "sha256"), cfg: cfg, key: []byte(key), http: downloadClient(),
 		pipelines: map[string]pipeline{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
 	}
-	if cfg.SigningKeyFile != "" {
-		seed, err := readKeyFile(file, cfg.SigningKeyFile, ed25519.SeedSize)
+	if document.SigningKeyFile != "" {
+		seed, err := readKeyFile(file, document.SigningKeyFile, ed25519.SeedSize)
 		if err != nil {
 			return nil, fmt.Errorf("读取 signing_key_file: %w", err)
 		}
@@ -217,9 +225,9 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		m.DependsOn, _ = b.dependencyIDs(provisional)
 		for _, p := range b.Pipelines {
 			if !filepath.IsLocal(p) {
-				return nil, fmt.Errorf("%s: 管线须在目录配置文件所在目录之下", b.Name)
+				return nil, fmt.Errorf("%s: 管线须在运行时资源目录之下", b.Name)
 			}
-			buf, err := readPipeline(filepath.Join(filepath.Dir(file), p))
+			buf, err := readPipeline(filepath.Join(assetDir, p))
 			if err != nil {
 				return nil, fmt.Errorf("%s 管线 %s: %w", b.Name, p, err)
 			}
@@ -230,7 +238,7 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 				return nil, fmt.Errorf("%s: 需要 ComfyUI 管线 JSON", p)
 			}
 			if !slices.Contains(cfg.Profile.Kinds, string(d.Kind)) {
-				return nil, fmt.Errorf("%s: 管线类型不在 profile.kinds 中", p)
+				return nil, fmt.Errorf("%s: 管线类型不在 runtime.comfyui.kinds 中", p)
 			}
 			if err := d.PrepareWorkflow(); err != nil {
 				return nil, fmt.Errorf("%s: %w", p, err)
@@ -250,7 +258,7 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		for _, s := range b.Files {
 			if s.TokenEnv != "" {
 				token := strings.TrimSpace(os.Getenv(s.TokenEnv))
-				if s.TokenEnv == cfg.KeyEnv || token != "" && (token == strings.TrimSpace(key) || slices.Contains(credentials, token)) {
+				if s.TokenEnv == document.KeyEnv || token != "" && (token == strings.TrimSpace(key) || slices.Contains(credentials, token)) {
 					return nil, fmt.Errorf("%s: 不得将内部凭据作为上游 token", b.Name)
 				}
 			}
@@ -259,7 +267,7 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 			}
 			if bundle.RuntimePath(s.Path) {
 				if s.Path != profile.Portable || profile.RuntimeSHA256 != "" && profile.RuntimeSHA256 != s.SHA256 {
-					return nil, fmt.Errorf("%s: 运行时必须与 profile.portable 一致且版本唯一", b.Name)
+					return nil, fmt.Errorf("%s: 运行时必须与 runtime.comfyui.portable 一致且版本唯一", b.Name)
 				}
 				profile.RuntimeSHA256 = s.SHA256
 			}

@@ -21,7 +21,7 @@ func TestInitConfigCreatesLoadableFile(t *testing.T) {
 	if file.ServerURL != "http://127.0.0.1:8080" || !strings.Contains(file.Token, "替换") {
 		t.Fatalf("generated config = %#v", file)
 	}
-	if file.Agent != nil || strings.Contains(clientConfigTemplate, "[[resources]]") {
+	if file.Client != nil || strings.Contains(clientConfigTemplate, "[[resources]]") {
 		t.Fatal("template must not publish local resources")
 	}
 

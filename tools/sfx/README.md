@@ -1,6 +1,6 @@
 # 音效管线（Stable Audio Open 1.0）
 
-`comfyui-stable-audio-sfx` 通过 ComfyUI 将文字转换为音效。Server 从[管线 JSON](../../server/deploy/comfyui/pipelines/audio/stable-audio-sfx.pipeline.json)读取定义。在 Web 为在线 Client 分配 `stable-audio-nvidia`，已有 ComfyUI 的机器可选 `stable-audio`。见[选包说明](../../server/deploy/comfyui/README.md)。
+`comfyui-stable-audio-sfx` 通过 ComfyUI 将文字转换为音效。Server 从[管线 JSON](../../server/deploy/assets/comfyui/pipelines/audio/stable-audio-sfx.pipeline.json)读取定义。在 Web 为在线 Client 分配 `stable-audio-nvidia`，已有 ComfyUI 的机器可选 `stable-audio`。见[选包说明](../../server/deploy/assets/comfyui/README.md)。
 
 ## 模型
 

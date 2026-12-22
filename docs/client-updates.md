@@ -11,7 +11,7 @@ $key = Join-Path $HOME 'mahoujin-signing.ed25519'
 go run ./cmd/client-release -init-key -key $key
 ```
 
-3. 将命令输出的整行 `update_public_key = "..."` 放进每台执行机 `mahoujin-client.toml` 的顶层，在 `[agent]` 之前。正常启动 Client，控制台“客户端”页会显示版本和平台。无需单独启动 updater。不配置公钥或使用 `--once` 时不会自动安装。
+3. 将命令输出的整行 `update_public_key = "..."` 放进每台执行机 `mahoujin-client.toml` 的顶层，在 `[client]` 之前。正常启动 Client，控制台“客户端”页会显示版本和平台。无需单独启动 updater。不配置公钥或使用 `--once` 时不会自动安装。
 4. Server 和 Client 之间使用可信网络或 HTTPS，下载和心跳都使用原来的 Client token。公钥固定在本机，Server 无法通过心跳修改它。
 
 ## 发布新版本

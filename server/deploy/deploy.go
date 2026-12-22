@@ -17,7 +17,10 @@ import (
 //go:embed mahoujin.toml
 var lanConfig string
 
-//go:embed comfyui/server-catalog.toml comfyui/models.sha256 comfyui/pipelines/*/*.pipeline.json
+//go:embed runtime.toml
+var runtimeConfig string
+
+//go:embed assets/comfyui/models.sha256 assets/comfyui/pipelines/*/*.pipeline.json
 var resources embed.FS
 
 const monitorConfig = `# Mahoujin Server · 仅监控。使用 init-config --comfyui 可在新目录创建完整部署。
@@ -52,8 +55,20 @@ func Init(path string, comfyUI, force bool) (err error) {
 	config := monitorConfig
 	if comfyUI {
 		config = lanConfig
-		for _, name := range []string{"comfyui", "secrets"} {
+		runtimePath := filepath.Join(root, "runtime.toml")
+		if err := writeConfig(runtimePath, runtimeConfig, false); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil {
+				os.Remove(runtimePath)
+			}
+		}()
+		for _, name := range []string{"secrets", "assets/comfyui"} {
 			dir := filepath.Join(root, name)
+			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+				return err
+			}
 			if err := os.Mkdir(dir, 0o700); err != nil {
 				return fmt.Errorf("需要全新的 %s 目录：%w", dir, err)
 			}

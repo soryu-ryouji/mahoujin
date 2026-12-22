@@ -166,7 +166,7 @@ func TestServerDeploymentTOMLParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.address != "0.0.0.0:8080" || got.token != "" || got.clientToken != "" ||
-		got.dataDir != filepath.Join(dir, "data") || got.catalogFile != filepath.Join(dir, "comfyui", "server-catalog.toml") {
+		got.dataDir != filepath.Join(dir, "data") || got.runtimeFile != filepath.Join(dir, "runtime.toml") {
 		t.Fatal("the embedded deployment config must reference its local catalog and contain no credentials")
 	}
 }

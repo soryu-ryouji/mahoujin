@@ -1,6 +1,6 @@
 # Mahoujin
 
-Server 管理资源、管线与每台执行机的版本分配。Client 作为执行 Agent，主动领取签名配置、安装依赖、核验并执行任务。AI Agent、DSH 和 Web 只访问 Server。
+Server 管理资源、管线与每台执行机的版本分配。Client 主动领取签名配置、安装依赖、核验并执行任务。AI Agent、DSH 和 Web 只访问 Server。
 
 ```text
 AI / DSH / Web  →  Server（目录、分配、调度、快照）
@@ -10,7 +10,7 @@ AI / DSH / Web  →  Server（目录、分配、调度、快照）
 
 ## 中心分配
 
-- 在 Server 指定 `catalog_file`，以 `[profile]`、`[[pipelines]]`、`[[entries]]`、`[[assets]]` 和正式管线 JSON 定义构建链。见[中心部署](docs/server-catalog.md)和[同步协议](contracts/README.md)。
+- Server 在 `mahoujin.toml` 用 `runtime_file` 指向 [runtime.toml](server/deploy/runtime.toml)。`[runtime.comfyui]` 管理 ComfyUI 策略，管线、安装入口和资源分别放在其 `pipelines`、`entries`、`assets` 下。见[中心部署](docs/server-catalog.md)和[同步协议](contracts/README.md)。
 - 在 Web 为在线 Client 追加、替换或清空分配。每个 Client 管理一个回环地址上的 ComfyUI。只有 Server 分配并确认启用的管线才参与调度。
 - `GET /api/v1/providers` 返回已启用的后端与能力。`GET /api/v1/pipelines` 一次返回全部管线的使用说明、输入契约、产物要求、版本和可用状态。无在线资源的管线置灰，最后一台执行机撤下管线后移除对应路由。任务入队后固定版本，调用方可以传 `pipelineRevision` 拒绝过期提交。
 
@@ -89,7 +89,7 @@ release/
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080` 且会下载全部资源（约 25.9 GiB）**，只在可信网络开放，按需先裁剪 `release/comfyui/server-catalog.toml`。初始化和检查均不下载。
+重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080` 且会下载全部资源（约 25.9 GiB）**，只在可信网络开放，按需先裁剪 `release/runtime.toml`。初始化和检查均不下载。
 
 ```powershell
 .\release\mahoujin.exe init-config --comfyui .\release
@@ -103,7 +103,7 @@ release/
 ./release/mahoujin --config ./release/mahoujin.toml
 ```
 
-`init-config` 接受文件路径或已有目录。`--comfyui` 生成带独立随机 token 的 `mahoujin.toml`、`comfyui/` 和 `secrets/`，上述任一目标已存在时拒绝覆盖，不支持 `--force`。升级时直接重新构建，不要重新初始化。只需本机监控时省略 `--comfyui`，默认 `127.0.0.1:8080`；基础配置用 `--force` 覆盖会重新生成 token。
+`init-config` 接受文件路径或已有目录。`--comfyui` 生成带独立随机 token 的 `mahoujin.toml`、`runtime.toml`、`assets/comfyui/` 和 `secrets/`，上述任一目标已存在时拒绝覆盖，不支持 `--force`。升级时直接重新构建，不要重新初始化。只需本机监控时省略 `--comfyui`，默认 `127.0.0.1:8080`；基础配置用 `--force` 覆盖会重新生成 token。
 
 配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
 
@@ -131,7 +131,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 | `log_format` | `MAHOUJIN_LOG_FORMAT` | `--log-format` | `console`、`json` |
 | `log_level` | `MAHOUJIN_LOG_LEVEL` | `--log-level` | `debug`、`info`、`warn`、`error` |
 
-命令行优先于环境变量，环境变量优先于 TOML。请将字段写在 `[agent]` 之前。`json` 每行输出一个对象，保留完整任务 ID 和数值型 `elapsed_ms`。例如在排查 Client 执行问题时运行以下命令。
+命令行优先于环境变量，环境变量优先于 TOML。请将字段写在 `[client]` 之前。`json` 每行输出一个对象，保留完整任务 ID 和数值型 `elapsed_ms`。例如在排查 Client 执行问题时运行以下命令。
 
 ```powershell
 .\mahoujin-client.exe --config .\mahoujin-client.toml --log-format json --log-level debug
@@ -139,7 +139,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 
 ## 局域网部署资源包
 
-在 Server 的 `catalog_file` 中指定 GitHub、Hugging Face 和 PyPI wheel 下载链接、SHA-256 和相对安装路径。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
+在 Server 的 `runtime.toml` 中指定上游下载链接、SHA-256 和相对安装路径。Server 在 `assets/comfyui/` 下管理 `pipelines/` 和 `downloads/sha256/`；Client 默认在 `<client.root>/assets/comfyui/` 下安装 `runtimes/`、`plugins/` 和 `models/`。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/assets/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
 
 ## 连接执行机
 
@@ -170,7 +170,7 @@ token = "节点 token"
 ./mahoujin-client --config ./mahoujin-client.toml
 ```
 
-资源端口、类型、上传权限、便携版启动策略和管线全部由 Server 目录决定。本机可设置数据根、缓存权限和中心签名公钥，见 [Agent 配置](client/README.md)。未获分配不会安装或启动运行时。
+资源端口、类型、上传权限、便携版启动策略和管线全部由 Server 目录决定。本机可设置数据根、缓存权限和中心签名公钥，见 [Client 配置](client/README.md)。未获分配不会安装或启动运行时。
 
 client 每 5 秒通过出站 HTTP 上报 `nvidia-smi` 核心利用率、整卡显存、温度、整机 CPU / 内存占用和安装状态，同时监听 `listen` 提供带鉴权的执行接口。超过 15 秒没有心跳时，GPU 监控会标记数据过期，超过 30 秒没有心跳时资源被移除。`--once` 可只上报一次并验证配置。
 
@@ -215,16 +215,16 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/comfyui/README.md)。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
+1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/assets/comfyui/README.md)。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
 2. 在 Client 设置与 Server 一致的 `MAHOUJIN_SYNC_KEY`，为安装可执行代码的机器配置 `MAHOUJIN_SERVER_PUBLIC_KEY`。启动 Client，确认其稳定的 `client_id` 和 `host_id`。
-3. 在“客户端”页选择在线 Agent，分配管线；确认依赖、版本及安装状态后检查可用资源。
+3. 在“客户端”页选择在线 Client，分配管线；确认依赖、版本及安装状态后检查可用资源。
 4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看执行结果。
 
 同一个 server 上的所有 client 共用一个 client token。完整配置、示例和 API 见 [server/README.md](server/README.md)；client 配置字段见 [client/README.md](client/README.md)。
 
 ## 当前 Provider 状态
 
-- **ComfyUI**：中心目录提供图像、3D 和音频管线。Agent 负责节点与模型校验、健康检查、提交、历史轮询、取消确认和产物回传。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
+- **ComfyUI**：中心目录提供图像、3D 和音频管线。Client 负责节点与模型校验、健康检查、提交、历史轮询、取消确认和产物回传。音效示例见 [tools/sfx/](tools/sfx/README.md)。任务 input 可以直接带参考图（`data:image/...;base64,...` 或 `POST /api/v1/files` 返回的 `file:<id>`），调度到节点后自动上传到该节点 ComfyUI 的 `input/` 目录。
 
 ## 验证
 

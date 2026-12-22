@@ -113,7 +113,7 @@ watch(() => nodes.items, () => {
         </table>
       </div>
       <EmptyState v-else-if="!nodes.error && nodes.items.length" title="没有匹配的资源" description="尝试调整搜索关键词或健康状态筛选。" :icon="Search"><button class="button button--secondary button--small" @click="search = ''; healthFilter = ''">清除筛选</button></EmptyState>
-      <EmptyState v-else-if="!nodes.error" title="等待 Agent 接入" description="在 Server 配置资源目录，启动执行 Agent，再到「客户端」分配管线。" :icon="Server" />
+      <EmptyState v-else-if="!nodes.error" title="等待 Client 接入" description="在 Server 配置运行时，启动 Client，再到「客户端」分配管线。" :icon="Server" />
     </section>
 
     <NodeDetailsModal :open="detailOpen" :node="detailNode" @close="detailOpen = false" />

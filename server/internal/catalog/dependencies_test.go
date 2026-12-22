@@ -19,20 +19,20 @@ func TestRejectInvalidDependencies(t *testing.T) {
 		{"'missing'", "未定义"}, {"'base','base'", "重复"}, {"'root'", "root → root"}, {"'child'", "root → child → root"},
 	} {
 		dir := t.TempDir()
-		path := filepath.Join(dir, "catalog.toml")
+		path := filepath.Join(dir, "runtime.toml")
 		raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='root'
 version='1'
 depends_on=[%s]
-[[entries]]
+[[runtime.comfyui.entries]]
 name='child'
 version='1'
 depends_on=['root']
-[[assets]]
+[[runtime.comfyui.assets]]
 name='base'
 version='1'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 path='models/vae/base.safetensors'
 url='https://huggingface.co/demo/test/resolve/main/base.safetensors'
 sha256='%s'
@@ -40,7 +40,7 @@ sha256='%s'
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(path, dir); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: %v", tc.deps, err)
 		}
 	}
@@ -53,28 +53,28 @@ func TestDependencyClosure(t *testing.T) {
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 	load := func(version string) *Catalog {
 		t.Helper()
-		path := filepath.Join(dir, "catalog.toml")
+		path := filepath.Join(dir, "runtime.toml")
 		raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='all'
 version='1'
 depends_on=['left','right']
-[[assets]]
+[[runtime.comfyui.assets]]
 name='left'
 version='1'
 depends_on=['base']
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 path='models/vae/left.gguf'
 url='https://huggingface.co/demo/test/resolve/main/left.gguf'
 sha256='%s'
-[[entries]]
+[[runtime.comfyui.entries]]
 name='right'
 version='1'
 depends_on=['base']
-[[assets]]
+[[runtime.comfyui.assets]]
 name='base'
 version='%s'
-[[assets.files]]
+[[runtime.comfyui.assets.files]]
 path='models/vae/base.gguf'
 url='https://huggingface.co/demo/test/resolve/main/base.gguf'
 sha256='%s'
@@ -82,7 +82,7 @@ sha256='%s'
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		c, err := Load(path, dir)
+		c, err := Load(path)
 		if err != nil {
 			t.Fatal(err)
 		}

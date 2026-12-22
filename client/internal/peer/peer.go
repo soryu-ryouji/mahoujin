@@ -62,14 +62,14 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 		s := r.Sync
 		key := os.Getenv(s.KeyEnv)
 		if len(strings.TrimSpace(key)) < 32 || strings.TrimSpace(key) == token {
-			return nil, errors.New("agent.key_env 需指定独立的至少 32 字节共享密钥环境变量")
+			return nil, errors.New("client.key_env 需指定独立的至少 32 字节共享密钥环境变量")
 		}
 		if err := os.MkdirAll(s.Root, 0700); err != nil {
 			return nil, err
 		}
 		root, err := os.OpenRoot(s.Root)
 		if err != nil {
-			return nil, fmt.Errorf("打开 agent.root: %w", err)
+			return nil, fmt.Errorf("打开 Client 的 ComfyUI 数据目录: %w", err)
 		}
 		m := &Manager{
 			id: id, base: resources, index: i, cfg: s, key: []byte(key), root: root, log: log, cache: map[string]fingerprint{},
@@ -87,7 +87,7 @@ func New(ctx context.Context, id, token string, resources []resource.Resource, l
 				root.Close()
 				return nil, fmt.Errorf("同步目录初始化失败: %w", err)
 			}
-			// Never run a partially verified cache. Keep the agent reachable
+			// Never run a partially verified cache. Keep the client reachable
 			// for a repair plan; the normal no-overwrite checks still apply.
 			m.log.Warn("缓存未通过复查，等待 Server 重新分配", "error", err)
 			m.active = nil

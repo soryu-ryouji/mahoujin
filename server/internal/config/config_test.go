@@ -15,6 +15,7 @@ client_token = "client-secret"
 data_dir = "./data"
 database = "./data/custom.db"
 web_dir = "./web"
+runtime_file = "runtime.toml"
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -29,7 +30,7 @@ web_dir = "./web"
 	if file.Token != "admin-secret" || file.ClientToken != "client-secret" {
 		t.Fatalf("tokens = %#v", file)
 	}
-	if file.DataDir != "./data" || file.Database != "./data/custom.db" || file.WebDir != "./web" {
+	if file.DataDir != "./data" || file.Database != "./data/custom.db" || file.WebDir != "./web" || file.RuntimeFile != "runtime.toml" {
 		t.Fatalf("paths = %#v", file)
 	}
 }
@@ -40,6 +41,7 @@ func TestLoadServerConfigRejectsUnknownAndInvalidFields(t *testing.T) {
 		content string
 	}{
 		{name: "unknown field", content: "port = 8080\nunknown = true\n"},
+		{name: "old catalog field", content: "catalog_file = 'old.toml'\n"},
 		{name: "port too low", content: "port = 0\n"},
 		{name: "port too high", content: "port = 70000\n"},
 	}

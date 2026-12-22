@@ -15,10 +15,11 @@ import (
 func TestRejectLocalWorkload(t *testing.T) {
 	for _, raw := range []string{
 		"[[resources]]\nid='gpu'\nprovider='comfyui'\nbase_url='http://127.0.0.1:8188'",
-		"[[resources]]\npipeline_files=['test.json']", "[agent]\npipeline_files=['local']", "[agent]\nstart_command=['run']",
-		"[agent]\nruntime_sha256='abc'", "[agent.plugin_pins]\ndemo='abc'", "[agent]\nbase_url='http://localhost'", "[agent]\naccept_server=false", "[agent]\nauto_pipelines=true", "[[agent.bundles]]\nname='local'",
+		"[[resources]]\npipeline_files=['test.json']", "[client]\npipeline_files=['local']", "[client]\nstart_command=['run']",
+		"[client]\nruntime_sha256='abc'", "[client.plugin_pins]\ndemo='abc'", "[client]\nbase_url='http://localhost'", "[client]\naccept_server=false", "[client]\nauto_pipelines=true", "[[client.bundles]]\nname='local'",
+		"[agent]\nroot='old'", "[agent]",
 	} {
-		path := filepath.Join(t.TempDir(), "agent.toml")
+		path := filepath.Join(t.TempDir(), "client.toml")
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +29,32 @@ func TestRejectLocalWorkload(t *testing.T) {
 	}
 }
 
-func TestAgentWithoutResourceFile(t *testing.T) {
+func TestClientDataLayout(t *testing.T) {
+	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
+	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.toml")
+	for _, test := range []struct{ raw, want string }{
+		{"", "assets/comfyui"},
+		{"[client]", "assets/comfyui"},
+		{"[client]\nroot='machine'", "machine/assets/comfyui"},
+		{"[client]\ncomfyui_dir='existing'", "existing"},
+	} {
+		if err := os.WriteFile(path, []byte(test.raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy, err := f.Policy()
+		if err != nil || policy == nil || policy.ComfyUIDir != filepath.Join(dir, test.want) {
+			t.Fatalf("%s: unexpected client data layout %#v: %v", test.raw, policy, err)
+		}
+	}
+}
+
+func TestClientWithoutResourceFile(t *testing.T) {
 	t.Setenv("MAHOUJIN_SYNC_KEY", "")
 	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
 	f := File{dir: t.TempDir()}
@@ -37,7 +63,7 @@ func TestAgentWithoutResourceFile(t *testing.T) {
 	}
 	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("s", 32))
 	a, err := f.Policy()
-	if err != nil || a.Root != filepath.Join(f.dir, "comfy-data") {
+	if err != nil || a.Root != f.dir || a.ComfyUIDir != filepath.Join(f.dir, "assets", "comfyui") {
 		t.Fatal(a, err)
 	}
 	p := bundle.DefaultProfile()
@@ -92,8 +118,11 @@ func TestSignedServerBootstrap(t *testing.T) {
 	if _, err := a.Resource(b, "gpu", nonce); err == nil {
 		t.Fatal("peer substituted a launch profile")
 	}
-	want := filepath.Join(a.Root, "runtimes", "comfyui-0.37.0", "ComfyUI_windows_portable", "python_embeded", "python.exe")
-	if r.Start.Command[0] != want || !slices.Contains(r.Start.Command, a.Root) {
+	if r.Sync.Root != a.ComfyUIDir {
+		t.Fatal("download and runtime roots differ", r.Sync.Root)
+	}
+	want := filepath.Join(a.ComfyUIDir, "runtimes", "comfyui-0.37.0", "ComfyUI_windows_portable", "python_embeded", "python.exe")
+	if r.Start.Command[0] != want || !slices.Contains(r.Start.Command, a.ComfyUIDir) {
 		t.Fatal(r.Start)
 	}
 	for _, bad := range []string{"runtimes/../../other.7z", "runtimes/dir/file.zip", "file.exe", "/bin/bash"} {
@@ -103,8 +132,8 @@ func TestSignedServerBootstrap(t *testing.T) {
 		}
 	}
 	t.Setenv("MAHOUJIN_SERVER_PUBLIC_KEY", "")
-	for _, bad := range []Agent{{PluginPython: "shell.exe"}, {PluginPython: "python -m pip"}, {ServerPublicKey: "bad"}, {AcceptFrom: []string{"../other"}}} {
-		if _, err := (File{Agent: &bad}).Policy(); err == nil {
+	for _, bad := range []Client{{PluginPython: "shell.exe"}, {PluginPython: "python -m pip"}, {ServerPublicKey: "bad"}, {AcceptFrom: []string{"../other"}}} {
+		if _, err := (File{Client: &bad}).Policy(); err == nil {
 			t.Fatal(bad)
 		}
 	}

@@ -63,7 +63,7 @@ useResourcePolling(pipelines.load)
         </table>
       </div>
       <EmptyState v-else-if="pipelines.items.length" title="没有匹配的管线" description="尝试调整搜索关键词或生成类型。" :icon="Search"><button class="button button--secondary button--small" @click="search = ''; kind = ''">清除筛选</button></EmptyState>
-      <EmptyState v-else-if="!pipelines.error" title="暂无已确认管线" description="请在 Server 目录中声明管线，再到「客户端」为在线 Agent 分配并等待验证。" :icon="Workflow" />
+      <EmptyState v-else-if="!pipelines.error" title="暂无已确认管线" description="请在 Server 的 runtime.toml 声明管线，再到「客户端」为在线 Client 分配并等待验证。" :icon="Workflow" />
     </section>
 
     <AppModal :open="!!current" :title="current ? (current.pipeline.alias || current.pipeline.name) : '使用说明'" :description="current?.pipeline.alias ? current.pipeline.name : undefined" @close="selected = ''">

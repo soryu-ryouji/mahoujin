@@ -18,7 +18,7 @@ type clientAggregate struct {
 }
 
 // listClientViews builds the per-client view used by the console. Online
-// clients include unassigned agents and monitor-only processes.
+// clients include unassigned workers and monitor-only processes.
 func (a *API) listClientViews(ctx context.Context, now time.Time) ([]model.ClientView, error) {
 	nodes, err := a.store.ListNodes(ctx)
 	if err != nil {

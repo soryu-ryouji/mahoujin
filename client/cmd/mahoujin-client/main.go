@@ -51,7 +51,7 @@ type clientConfig struct {
 	AdvertiseURL string
 	Interval     time.Duration
 	Once         bool
-	Agent        *config.Agent
+	Policy       *config.Client
 	Resources    []resource.Resource
 }
 
@@ -99,7 +99,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	if err != nil {
 		return clientConfig{}, err
 	}
-	agent, err := file.Policy()
+	policy, err := file.Policy()
 	if err != nil {
 		return clientConfig{}, err
 	}
@@ -167,10 +167,10 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 	}
 	serverURL := strings.TrimRight(parsedURL.String(), "/")
 	advertiseValue := ""
-	if agent != nil && !*once {
-		key := strings.TrimSpace(os.Getenv(agent.KeyEnv))
+	if policy != nil && !*once {
+		key := strings.TrimSpace(os.Getenv(policy.KeyEnv))
 		if len(key) < 32 || key == strings.TrimSpace(*token) {
-			return clientConfig{}, errors.New("Agent 需要独立的至少 32 字节同步密钥环境变量")
+			return clientConfig{}, errors.New("Client 需要独立的至少 32 字节同步密钥环境变量")
 		}
 		advertiseValue = strings.TrimSpace(*advertise)
 		if advertiseValue == "" {
@@ -192,7 +192,7 @@ func parseClientConfig(arguments []string) (clientConfig, error) {
 		logs: *logs, UpdateKey: strings.TrimSpace(file.UpdatePublicKey),
 		ServerURL: serverURL, ClientID: *clientID, HostID: *hostID, Token: strings.TrimSpace(*token),
 		NvidiaSMI: *nvidiaSMI, Listen: listenValue, AdvertiseURL: advertiseValue,
-		Interval: *interval, Once: *once, Agent: agent,
+		Interval: *interval, Once: *once, Policy: policy,
 	}, nil
 }
 
@@ -422,8 +422,8 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig)
 	lastSystemError := ""
 	lastHeartbeatError := ""
 	var key []byte
-	if options.Agent != nil {
-		key = []byte(os.Getenv(options.Agent.KeyEnv))
+	if options.Policy != nil {
+		key = []byte(os.Getenv(options.Policy.KeyEnv))
 	}
 	var lastStatusLog time.Time
 	var lastFailureLog time.Time
@@ -470,7 +470,7 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig)
 			ClientID: options.ClientID, HostID: options.HostID, WorkerURL: options.AdvertiseURL,
 			System: systemMetrics, GPUs: gpus, Software: updater.Status(),
 		}
-		if !options.Once && options.Agent != nil {
+		if !options.Once && options.Policy != nil {
 			var challenge [32]byte
 			rand.Read(challenge[:])
 			payload.Hello = fmt.Sprintf("%x", challenge)
@@ -486,14 +486,14 @@ func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig)
 		if heartbeatErr == nil && payload.Hello != "" {
 			switch {
 			case syncer == nil && result.Bootstrap != nil:
-				res, err := options.Agent.Resource(*result.Bootstrap, options.ClientID, payload.Hello)
+				res, err := options.Policy.Resource(*result.Bootstrap, options.ClientID, payload.Hello)
 				if err != nil {
 					heartbeatErr = err
 					break
 				}
 				options.Resources = []resource.Resource{res}
 				return errReconfigure
-			case syncer != nil && (result.Sync == nil || !result.Sync.Verify(key, options.ClientID, payload.Hello, options.Agent.TrustedKey)):
+			case syncer != nil && (result.Sync == nil || !result.Sync.Verify(key, options.ClientID, payload.Hello, options.Policy.TrustedKey)):
 				heartbeatErr = errors.New("Server 目录未配置或控制响应签名无效")
 			case syncer != nil && result.Sync.Reconfigure:
 				options.Resources = nil

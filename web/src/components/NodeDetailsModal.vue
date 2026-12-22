@@ -63,7 +63,7 @@ watch(() => props.open && props.node?.id, (id, _, onCleanup) => {
         <div v-if="current.publicationConflicts?.length" class="inline-alert inline-alert--warning"><TriangleAlert :size="16" />版本冲突：{{ current.publicationConflicts.join('、') }}</div>
       </section>
       <section class="detail-section">
-        <div class="detail-section__heading"><h3><Activity :size="16" />Agent 监控</h3><span v-if="monitor">接收于 {{ formatDate(monitor.receivedAt, true) }}</span></div>
+        <div class="detail-section__heading"><h3><Activity :size="16" />Client 监控</h3><span v-if="monitor">接收于 {{ formatDate(monitor.receivedAt, true) }}</span></div>
         <p v-if="error" role="alert">{{ error }}</p>
         <div v-if="monitor" class="monitor-content">
           <div v-if="monitor.stale" class="inline-alert inline-alert--warning"><TriangleAlert :size="16" />监控数据已过期</div>
@@ -84,7 +84,7 @@ watch(() => props.open && props.node?.id, (id, _, onCleanup) => {
             </article>
           </div>
         </div>
-        <p v-else-if="!error" class="subtle">等待 Agent 上报监控</p>
+        <p v-else-if="!error" class="subtle">等待 Client 上报监控</p>
       </section>
     </div>
     <template #footer><button class="button button--secondary" type="button" @click="emit('close')">关闭</button></template>

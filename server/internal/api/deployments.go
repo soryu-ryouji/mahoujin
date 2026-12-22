@@ -103,7 +103,7 @@ func newDeployment(req bundle.Request, inv *bundle.Inventory, selected []bundle.
 		for _, f := range m.Files {
 			if bundle.RuntimePath(f.Path) || bundle.PluginName(f.Path) != "" {
 				if !inv.TrustedCode {
-					return d, invalid("资源包 %s 包含可执行代码，须配置中心签名密钥和 Agent 的 server_public_key", m.Name)
+					return d, invalid("资源包 %s 包含可执行代码，须配置中心签名密钥和 Client 的 server_public_key", m.Name)
 				}
 				hasRuntime = hasRuntime || bundle.RuntimePath(f.Path)
 				needsPython = needsPython || strings.HasSuffix(f.Path, ".whl")

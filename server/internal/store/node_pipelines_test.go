@@ -35,7 +35,7 @@ func TestRestartRequiresConfirmedRoutes(t *testing.T) {
 	if err = db.BlockHost(ctx, "host", "job", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.ResetAgentRoutes(ctx); err != nil {
+	if err = db.ResetClientRoutes(ctx); err != nil {
 		t.Fatal(err)
 	}
 	node, err := db.GetNode(ctx, nodes[0].ID)

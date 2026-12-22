@@ -42,7 +42,7 @@ listen = "0.0.0.0:9100"
 advertise_url = "http://192.168.1.11:9100/"
 interval = "3s"
 
-[agent]
+[client]
 root = 'data'
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -56,10 +56,11 @@ root = 'data'
 		t.Fatalf("config = %#v", config)
 	}
 	if config.AdvertiseURL != "http://192.168.1.11:9100" || config.Listen != "0.0.0.0:9100" {
-		t.Fatalf("agent address = %#v", config)
+		t.Fatalf("client address = %#v", config)
 	}
-	if len(config.Resources) != 0 || config.Agent == nil || config.Agent.Root != filepath.Join(filepath.Dir(path), "data") {
-		t.Fatal("agent must wait for the Server profile")
+	if len(config.Resources) != 0 || config.Policy == nil || config.Policy.Root != filepath.Join(filepath.Dir(path), "data") ||
+		config.Policy.ComfyUIDir != filepath.Join(filepath.Dir(path), "data", "assets", "comfyui") {
+		t.Fatal("client must wait for the Server profile")
 	}
 
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "environment-secret")
@@ -149,7 +150,7 @@ func TestExampleTOMLParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Agent != nil {
+	if file.Client != nil {
 		t.Fatal("template should not require a local workload policy")
 	}
 }
