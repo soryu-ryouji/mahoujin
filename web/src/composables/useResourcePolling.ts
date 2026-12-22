@@ -17,4 +17,5 @@ export function useResourcePolling(load: (silent: boolean) => Promise<unknown>) 
     timer = window.setInterval(() => void refresh(true), 10000)
   })
   onBeforeUnmount(() => window.clearInterval(timer))
+  return refresh
 }

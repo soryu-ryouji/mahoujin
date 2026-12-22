@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Workflow } from 'lucide-vue-next'
+import { BookOpen, Search, Workflow } from 'lucide-vue-next'
 import AppModal from '../components/AppModal.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
+import PageHeading from '../components/PageHeading.vue'
+import PageSearch from '../components/PageSearch.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useResourcePolling } from '../composables/useResourcePolling'
 import { usePipelinesStore } from '../stores/pipelines'
@@ -26,23 +28,22 @@ const filtered = computed(() => {
     (!kind.value || p.kind === kind.value) &&
     [p.alias ?? '', p.name, p.description, p.provider, detail].some(value => value.toLowerCase().includes(keyword)))
 })
-useResourcePolling(pipelines.load)
+const refresh = useResourcePolling(pipelines.load)
 </script>
 
 <template>
   <div class="pipelines-page page">
+    <PageHeading title="管线目录" :count="pipelines.loaded ? `${filtered.length} 条管线` : undefined"
+      :loading="pipelines.loading" :updated-at="pipelines.updatedAt" @refresh="refresh()" />
+    <div class="filter-bar">
+      <select v-model="kind" class="select select--compact" aria-label="按生成类型筛选">
+        <option value="">全部类型</option>
+        <option v-for="item in kinds" :key="item" :value="item">{{ kindLabels[item] ?? item }}</option>
+      </select>
+      <PageSearch v-model="search" label="搜索管线" placeholder="搜索管线、别名、说明、客户端或资源…" />
+    </div>
     <section class="panel">
-      <div class="filter-bar">
-        <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线、别名、使用说明、客户端或资源…" aria-label="搜索管线" /></div>
-        <div class="filter-bar__right">
-          <span class="subtle">{{ filtered.length }} 条管线</span>
-          <select v-model="kind" class="select select--compact" aria-label="按生成类型筛选">
-            <option value="">全部类型</option>
-            <option v-for="item in kinds" :key="item" :value="item">{{ kindLabels[item] ?? item }}</option>
-          </select>
-        </div>
-      </div>
-      <ErrorState v-if="pipelines.error" :message="pipelines.error" @retry="pipelines.load" />
+      <ErrorState v-if="pipelines.error" :message="pipelines.error" @retry="refresh()" />
       <LoadingState v-if="pipelines.loading && !pipelines.loaded" label="正在读取中心管线目录…" />
       <div v-else-if="filtered.length" class="responsive-table-wrap">
         <table class="data-table responsive-table pipeline-table">
@@ -57,7 +58,7 @@ useResourcePolling(pipelines.load)
               </div></td>
               <td data-label="版本"><code :title="pipeline.revision">{{ pipeline.revision.slice(0, 10) }}</code></td>
               <td data-label="更新时间">{{ formatDate(pipeline.updatedAt) }}</td>
-              <td data-label="详情" class="align-right"><button class="text-button" @click="selected = pipeline.name">使用说明</button></td>
+              <td data-label="详情" class="align-right"><button class="text-button" aria-haspopup="dialog" @click="selected = pipeline.name"><BookOpen :size="15" />使用说明</button></td>
             </tr>
           </tbody>
         </table>

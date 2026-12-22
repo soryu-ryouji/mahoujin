@@ -127,7 +127,7 @@ async function submit(cancelId?: string) {
 </script>
 
 <template>
-  <section class="client-block bundles">
+  <section class="bundles">
     <div class="bundle-overview">
       <strong><Package :size="16" />{{ client.sync?.resource || '资源部署' }}</strong>
       <span>已分配 {{ assigned.length }} · 已安装 {{ client.sync?.installed?.length ?? 0 }}</span>
@@ -189,7 +189,7 @@ async function submit(cancelId?: string) {
 </template>
 
 <style scoped>
-.bundles { font-size: 13px; overflow-wrap: anywhere; gap: 12px; }
+.bundles { display: flex; flex-direction: column; font-size: 13px; overflow-wrap: anywhere; gap: 12px; }
 .bundle-overview, .bundle-overview strong { display: flex; align-items: center; gap: 6px; }
 .bundle-overview { flex-wrap: wrap; justify-content: space-between; }
 .bundle-overview span, small, .plan p, .assignment p, .bundles > p { font-size: 12px; color: var(--muted); }

@@ -9,6 +9,7 @@ export const usePipelinesStore = defineStore('pipelines', () => {
   const loading = ref(false)
   const error = ref('')
   const loaded = ref(false)
+  const updatedAt = ref<Date>()
 
   async function load() {
     if (loading.value) return
@@ -16,6 +17,7 @@ export const usePipelinesStore = defineStore('pipelines', () => {
     try {
       items.value = await pipelinesApi.catalog()
       loaded.value = true
+      updatedAt.value = new Date()
       error.value = ''
     } catch (cause) {
       error.value = errorMessage(cause)
@@ -23,5 +25,5 @@ export const usePipelinesStore = defineStore('pipelines', () => {
       loading.value = false
     }
   }
-  return { items, loading, error, loaded, load }
+  return { items, loading, error, loaded, updatedAt, load }
 })

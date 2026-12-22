@@ -48,10 +48,10 @@ onMounted(() => void checkHealth())
 <template>
   <main class="login-page">
     <section class="login-card">
-      <div class="login-brand"><BrandMark :size="26" /><strong>Mahoujin</strong></div>
+      <div class="login-brand"><BrandMark :size="32" /><strong>Mahoujin</strong></div>
       <div class="login-heading">
         <h1>登录控制台</h1>
-        <p>输入 server 的 API token 以访问调度接口</p>
+        <p>请输入服务器的管理令牌（API Token）</p>
       </div>
 
       <div v-if="route.query.reason === 'expired'" class="inline-alert inline-alert--warning">登录状态已失效，请重新输入 token。</div>
@@ -87,7 +87,7 @@ onMounted(() => void checkHealth())
         <span v-else-if="health === 'online'">API 服务可达</span>
         <span v-else>API 服务不可达，点击重试</span>
       </button>
-      <p class="login-footnote">Token 仅保存在当前浏览器</p>
+      <p class="login-footnote">令牌仅保存在当前浏览器</p>
     </section>
   </main>
 </template>

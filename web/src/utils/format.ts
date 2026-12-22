@@ -18,6 +18,13 @@ const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false })
+
+export function formatTime(value: string | Date): string {
+  const date = typeof value === 'string' ? new Date(value) : value
+  return Number.isNaN(date.getTime()) ? '—' : timeFormatter.format(date)
+}
+
 export function formatDate(value: string | null, full = false): string {
   if (!value) return '—'
   const date = new Date(value)

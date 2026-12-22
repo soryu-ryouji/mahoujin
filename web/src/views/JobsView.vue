@@ -29,6 +29,8 @@ import ArtifactItem from '../components/ArtifactItem.vue'
 import AudioProgress from '../components/AudioProgress.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import FilterTabs from '../components/FilterTabs.vue'
+import PageHeading from '../components/PageHeading.vue'
 import JobGridCard from '../components/JobGridCard.vue'
 import JobProgress from '../components/JobProgress.vue'
 import JobThumb from '../components/JobThumb.vue'
@@ -419,22 +421,23 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="jobs-page page">
-    <section class="panel jobs-panel">
-      <div class="job-filter-bar">
-        <div class="segmented-filter" aria-label="按任务状态筛选">
-          <button v-for="option in statusOptions" :key="option.value" type="button" :class="{ active: statusFilter === option.value }" :aria-pressed="statusFilter === option.value" @click="statusFilter = option.value">{{ option.label }}</button>
-        </div>
-        <div class="job-filter-bar__right">
-          <button type="button" class="button button--secondary button--small" :aria-pressed="selecting" :disabled="!selecting && (!eligibleJobs.length || jobs.loading)" @click="toggleSelection">
-            <X v-if="selecting" :size="15" /><SquareCheck v-else :size="15" />{{ selecting ? '退出多选' : '多选' }}
-          </button>
-          <button v-if="!selecting" type="button" class="button button--secondary button--small" @click="pruneOpen = true"><Trash2 :size="15" />清理历史</button>
-          <div class="view-toggle" role="group" aria-label="切换任务视图">
-            <button type="button" :class="{ active: viewMode === 'list' }" :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
-            <button type="button" :class="{ active: viewMode === 'grid' }" :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
-          </div>
+    <PageHeading title="任务中心" :count="jobs.loaded ? `本页 ${jobs.items.length} 个任务` : undefined"
+      :loading="jobs.loading" :updated-at="jobs.updatedAt" @refresh="refresh()">
+      <button type="button" class="button button--secondary" :disabled="selecting" aria-haspopup="dialog" @click="pruneOpen = true"><Trash2 :size="15" />清理历史</button>
+    </PageHeading>
+    <div class="filter-bar job-filter-bar">
+      <FilterTabs v-model="statusFilter" label="按任务状态筛选" :options="statusOptions" />
+      <div class="job-filter-bar__right">
+        <button type="button" class="button button--secondary" :aria-pressed="selecting" :disabled="!selecting && (!eligibleJobs.length || jobs.loading)" @click="toggleSelection">
+          <X v-if="selecting" :size="15" /><SquareCheck v-else :size="15" />{{ selecting ? '退出多选' : '多选' }}
+        </button>
+        <div class="view-toggle" role="group" aria-label="切换任务视图">
+          <button type="button" :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
+          <button type="button" :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
         </div>
       </div>
+    </div>
+    <section class="jobs-panel" :class="{ panel: viewMode === 'list' || !jobs.items.length }">
       <div v-if="selecting" class="selection-bar" role="group" aria-label="批量管理任务与产物">
         <label><input v-model="allJobs" type="checkbox" :indeterminate="!!selectedJobs.length && !allJobs" :disabled="!eligibleJobs.length" />全选本页可删除任务</label>
         <span aria-live="polite">已选 {{ selectedJobs.length }} 个任务 · {{ selectedFiles.length }} 个产物</span>
@@ -553,7 +556,7 @@ onBeforeUnmount(() => {
     </AppModal>
 
     <AppModal :open="pruneOpen" title="批量清理任务历史" width="small" @close="pruneOpen = false">
-      <div class="confirm-content"><span class="confirm-content__icon"><Trash2 :size="24" /></span><p>清理完成时间早于指定天数的终态任务。</p><span>排队、运行中和仍保留恢复名额的任务不会删除。每次最多清理 500 个任务，可重复执行。</span><label class="prune-days">保留最近 <input v-model.number="pruneDays" type="number" min="1" max="36500" /> 天的历史</label></div>
+      <div class="confirm-content"><span class="confirm-content__icon"><Trash2 :size="24" /></span><p>清理完成时间早于指定天数的终态任务。</p><span>排队、运行中和仍保留恢复名额的任务不会删除。每次最多清理 500 个任务，可重复执行。</span><label class="prune-days">保留最近 <input v-model.number="pruneDays" class="input" type="number" min="1" max="36500" /> 天的历史</label></div>
       <template #footer><button class="button button--secondary" :disabled="pruning" @click="pruneOpen = false">取消</button><button class="button button--danger" :disabled="pruning" @click="pruneHistory"><LoaderCircle v-if="pruning" class="spin" :size="16" />确认清理</button></template>
     </AppModal>
 
@@ -563,7 +566,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* Keep the selection actions visible when reviewing a long list of results. */
-.jobs-panel { overflow: clip; }
+.jobs-panel.panel { overflow: clip; }
+.jobs-panel:not(.panel) > .selection-bar { margin-bottom: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .jobs-panel > .selection-bar { position: sticky; top: 61px; z-index: 4; box-shadow: var(--shadow); }
 @media (max-width: 860px) { .jobs-panel > .selection-bar { top: 95px; } }
 .artifact-list > .selection-bar { position: sticky; top: 0; z-index: 1; border-radius: 8px; }

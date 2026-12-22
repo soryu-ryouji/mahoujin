@@ -40,7 +40,9 @@ describe('client monitoring and resource dialogs', () => {
       expect(el.textContent).not.toContain('8188')
       expect(el.textContent).not.toContain('waiting for weights')
       expect(el.querySelector('.bundles, select')).toBeNull()
-      el.querySelector<HTMLButtonElement>('.filter-bar button')!.click()
+      const catalogButton = el.querySelector<HTMLButtonElement>('.page-heading [aria-haspopup="dialog"]')!
+      catalogButton.focus()
+      catalogButton.click()
       await nextTick()
       expect(dialog()?.textContent).toContain('test-models')
       expect(dialog()?.textContent).toContain('waiting for weights')
@@ -54,8 +56,83 @@ describe('client monitoring and resource dialogs', () => {
       input.dispatchEvent(new Event('input'))
       await nextTick()
       expect(dialog()?.textContent).toContain('test-models')
+      input.focus()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))
+      expect(document.activeElement).toBe(input)
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
       await vi.waitFor(() => expect(dialog()).toBeNull())
+      expect(document.activeElement).toBe(catalogButton)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))
+      expect(document.activeElement).toBe(el.querySelector('[aria-label="搜索客户端"]'))
+    } finally { close() }
+  })
+
+  it('combines connection filters with IP and GPU searches, and clears both from an empty result', async () => {
+    const { el, store, close } = await mount()
+    try {
+      store.items[0].peerIp = '10.2.3.45'
+      store.items[0].runningJobs = 1
+      store.items[0].gpus = [{ index: 0, name: 'NVIDIA RTX 4090', utilization: 72, temperature: 55, memoryTotal: 100, memoryUsed: 85, memoryFree: 15 }]
+      store.items[1].online = false
+      await nextTick()
+      const cards = () => [...el.querySelectorAll('.client-card h2')].map(card => card.textContent)
+      const search = el.querySelector<HTMLInputElement>('[aria-label="搜索客户端"]')!
+      const filter = (name: string) => [...el.querySelectorAll<HTMLButtonElement>('.segmented-filter button')].find(btn => btn.textContent === name)!
+      search.value = '10.2.3'
+      search.dispatchEvent(new Event('input'))
+      await nextTick()
+      expect(cards()).toEqual(['A'])
+      search.value = 'rtx 4090'
+      search.dispatchEvent(new Event('input'))
+      await nextTick()
+      expect(cards()).toEqual(['A'])
+      expect(el.querySelector('.usage-bar--warn')?.getAttribute('aria-valuenow')).toBe('72')
+      expect(el.querySelector('.usage-bar--hot')?.getAttribute('aria-valuenow')).toBe('85')
+      expect(el.textContent).not.toContain('平均利用率')
+      filter('离线').click()
+      await nextTick()
+      expect(cards()).toEqual([])
+      el.querySelector<HTMLButtonElement>('.empty-state button')!.click()
+      await nextTick()
+      expect(search.value).toBe('')
+      expect(cards()).toEqual(['A', 'B'])
+      filter('执行中').click()
+      await nextTick()
+      expect(cards()).toEqual(['A'])
+      filter('离线').click()
+      await nextTick()
+      expect(cards()).toEqual(['B'])
+    } finally { close() }
+  })
+
+  it('deduplicates the resource name without hiding distinct IDs or unavailable states', async () => {
+    const { el, store, close } = await mount()
+    try {
+      store.items[0].resources = [{
+        name: 'ComfyUI', provider: 'comfyui', id: 'comfyui', capacity: 1, inUse: 0,
+        capability: { id: 'comfyui', label: 'ComfyUI', target: 'host', kinds: ['image'], fileUpload: true },
+        pipelines: [], enabled: true, blocked: true, health: 'online', busy: false, runningPipeline: '', statusMessage: '',
+      }]
+      await nextTick()
+      const resource = el.querySelector('.client-resource')!
+      expect(resource.textContent?.match(/comfyui/gi)).toHaveLength(1)
+      expect(resource.textContent).toContain('图像生成')
+      expect(resource.textContent).toContain('主机锁定')
+      store.items[0].resources[0].id = 'gpu-a'
+      await nextTick()
+      expect(el.querySelector('.client-resource')?.textContent).toContain('gpu-a')
+    } finally { close() }
+  })
+
+  it('refreshes on demand and does not mark a failed request as a new update', async () => {
+    const { el, store, close } = await mount()
+    try {
+      const updatedAt = store.updatedAt
+      vi.mocked(clientsApi.list).mockRejectedValueOnce(new Error('offline'))
+      el.querySelector<HTMLButtonElement>('[aria-label="刷新客户端监控"]')!.click()
+      await vi.waitFor(() => expect(store.error).toBe('offline'))
+      expect(store.updatedAt).toBe(updatedAt)
+      expect(el.querySelectorAll('.client-card')).toHaveLength(2)
     } finally { close() }
   })
 
@@ -67,6 +144,7 @@ describe('client monitoring and resource dialogs', () => {
       }
       await nextTick()
       expect(el.textContent).toContain('下载中 75%')
+      expect(el.querySelector<HTMLProgressElement>('progress[aria-label="部署下载进度"]')?.position).toBe(0.75)
       expect(el.textContent).not.toContain('test-models')
       expect(el.textContent).not.toContain('取消部署')
       el.querySelector<HTMLButtonElement>('button[aria-label="部署管理 · A"]')!.click()

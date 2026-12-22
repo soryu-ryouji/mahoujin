@@ -11,6 +11,7 @@ export const useJobsStore = defineStore('jobs', () => {
   const detailLoading = ref(false)
   const error = ref('')
   const loaded = ref(false)
+  const updatedAt = ref<Date>()
   const hasItems = computed(() => items.value.length > 0)
   let listRequest = 0
   let detailRequest = 0
@@ -34,6 +35,7 @@ export const useJobsStore = defineStore('jobs', () => {
         selected.value = items.value.find((job) => job.id === selected.value?.id) ?? selected.value
       }
       loaded.value = true
+      updatedAt.value = new Date()
     } catch (cause) {
       if (request !== listRequest) return
       error.value = errorMessage(cause)
@@ -102,6 +104,7 @@ export const useJobsStore = defineStore('jobs', () => {
     detailLoading,
     error,
     loaded,
+    updatedAt,
     hasItems,
     load,
     loadDetail,

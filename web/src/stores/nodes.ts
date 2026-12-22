@@ -9,6 +9,7 @@ export const useNodesStore = defineStore('nodes', () => {
   const loading = ref(false)
   const error = ref('')
   const loaded = ref(false)
+  const updatedAt = ref<Date>()
   const hasItems = computed(() => items.value.length > 0)
 
   async function load() {
@@ -17,6 +18,7 @@ export const useNodesStore = defineStore('nodes', () => {
     try {
       items.value = await nodesApi.list()
       loaded.value = true
+      updatedAt.value = new Date()
     } catch (cause) {
       error.value = errorMessage(cause)
     } finally {
@@ -42,5 +44,5 @@ export const useNodesStore = defineStore('nodes', () => {
     return updatedNodes
   }
 
-  return { items, loading, error, loaded, hasItems, load, check, unblock }
+  return { items, loading, error, loaded, updatedAt, hasItems, load, check, unblock }
 })

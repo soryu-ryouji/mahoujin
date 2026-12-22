@@ -1,4 +1,21 @@
-import type { ClusterNode, PipelineCatalogEntry } from '../types'
+import type { ClientResourceStatus, ClusterNode, PipelineCatalogEntry } from '../types'
+import { kindLabels, providerLabels } from './format'
+
+// A resource's name, ID and provider are often just different casings of “ComfyUI”.
+export function resourceDescription(resource: ClientResourceStatus | ClusterNode) {
+  const provider = resource.capability.label || providerLabels[resource.provider] || resource.provider
+  const id = 'resourceId' in resource ? resource.resourceId : resource.id
+  const seen = new Set([resource.name.toLowerCase()])
+  const parts: string[] = []
+  for (const name of [provider, id]) {
+    if (!name || seen.has(name.toLowerCase())) continue
+    seen.add(name.toLowerCase())
+    parts.push(name)
+  }
+  const kinds = resource.capability.kinds.map(kind => kindLabels[kind] ?? kind)
+  if (kinds.length) parts.push(kinds.join(' / '))
+  return parts.join(' · ')
+}
 
 export function resourceAvailable(resource: Pick<ClusterNode, 'enabled' | 'blocked' | 'health'>) {
   return resource.enabled && !resource.blocked && resource.health === 'online'

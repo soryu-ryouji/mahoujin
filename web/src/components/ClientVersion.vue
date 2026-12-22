@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Box, CircleCheck } from 'lucide-vue-next'
 import type { ClientSoftware } from '../types'
 
 const props = defineProps<{ software: ClientSoftware; latest?: string; online: boolean }>()
 const warning = computed(() => ['failed', 'rolled_back'].includes(props.software.state))
 const label = computed(() => {
-  const { software: s, latest, online } = props
-  if (!online) return '离线'
+  const { software: s, latest } = props
   switch (s.state) {
     case 'disabled': return '自动更新已关闭'
     case 'downloading': return `下载中 ${s.progress ?? 0}%`
@@ -25,9 +25,11 @@ const label = computed(() => {
 <template>
   <div class="client-version">
     <div class="version-row">
-      <span>{{ software.platform }} <strong>v{{ software.version }}</strong></span>
-      <span v-if="latest">最新 v{{ latest }}</span>
-      <span class="state" :class="{ warning: online && warning }">{{ label }}</span>
+      <span class="platform"><Box :size="14" />{{ software.platform }} <strong>v{{ software.version }}</strong></span>
+      <span v-if="latest && latest !== software.version">最新 v{{ latest }}</span>
+      <span v-if="online" class="state" :class="{ warning }">
+        <CircleCheck v-if="software.state === 'idle' && latest === software.version" :size="14" />{{ label }}
+      </span>
     </div>
     <div v-if="online && software.state === 'downloading'" class="progress" role="progressbar" aria-label="更新下载进度" :aria-valuenow="software.progress ?? 0">
       <span class="progress__bar" :style="{ width: (software.progress ?? 0) + '%', background: 'var(--accent)' }" />
@@ -37,9 +39,14 @@ const label = computed(() => {
 </template>
 
 <style scoped>
-.client-version { display: grid; gap: 6px; padding: 9px 15px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.client-version { display: grid; gap: 6px; margin-top: auto; padding: 11px var(--card-padding, 16px); font-size: 12px; color: var(--muted); background: var(--surface-hover); border-top: 1px solid var(--border-soft); overflow-wrap: anywhere; }
 .version-row { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; }
-strong { color: var(--text); font-weight: 600; margin-left: 4px; }
-.state { margin-left: auto; color: var(--text-2); }
+.platform, .state { display: inline-flex; align-items: center; gap: 6px; }
+strong { color: var(--text-2); font-weight: 500; }
+.state { margin-left: auto; }
+.state svg { color: var(--green); }
 .warning { color: var(--red); }
+@container (max-width: 510px) {
+  .client-version { padding-inline: 14px; }
+}
 </style>

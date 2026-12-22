@@ -11,9 +11,9 @@ export const useSummaryStore = defineStore('summary', () => {
 
   async function load(silent = false) {
     if (!silent) loading.value = true
-    error.value = ''
     try {
       data.value = await summaryApi.get()
+      error.value = ''
     } catch (cause) {
       error.value = errorMessage(cause)
       if (!silent) throw cause

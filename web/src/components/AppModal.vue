@@ -20,11 +20,15 @@ const props = withDefaults(
 const emit = defineEmits<{ close: [] }>()
 const closeButton = ref<HTMLButtonElement | null>(null)
 const modalId = Symbol('modal')
+let opener: HTMLElement | null = null
 
 function removeFromStack() {
+  const wasTop = openModals.at(-1) === modalId
   const index = openModals.indexOf(modalId)
   if (index >= 0) openModals.splice(index, 1)
   if (!openModals.length) document.body.classList.remove('modal-open')
+  if (wasTop && opener?.isConnected) opener.focus({ preventScroll: true })
+  opener = null
 }
 
 function close() {
@@ -32,13 +36,29 @@ function close() {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && props.open && openModals.at(-1) === modalId) close()
+  if (!props.open || openModals.at(-1) !== modalId) return
+  if (event.key === 'Escape') close()
+  if (event.key !== 'Tab' || event.defaultPrevented) return
+  const dialog = closeButton.value?.closest('[role="dialog"]')
+  if (!dialog) return
+  const controls = [...dialog.querySelectorAll<HTMLElement>(
+    'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex="0"], audio[controls], video[controls]',
+  )].filter(el => el.getClientRects().length)
+  const first = controls[0]
+  const last = controls.at(-1)
+  if (!first || !last) return
+  if (!dialog.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    const next = event.shiftKey ? last : first
+    next.focus()
+  }
 }
 
 watch(
   () => props.open,
   async (open) => {
     if (open) {
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
       if (!openModals.includes(modalId)) openModals.push(modalId)
       document.addEventListener('keydown', onKeydown)
       document.body.classList.add('modal-open')
