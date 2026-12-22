@@ -151,7 +151,7 @@ hf download Comfy-Org/Qwen-Image-2.1 `
 2. 打开设置，启用 Dev Mode（不同前端版本菜单名略有差异）。
 3. 在 `Workflow` 菜单选择 `Export (API)`，保存为临时文件。
 4. 用文本编辑器确认 JSON 是节点 ID 到 `class_type` 的映射；UI Format 会是 `nodes`、`links` 数组。
-5. 参考[正式管线](../server/examples/comfyui/pipelines/)，填写名称、说明、产物类型、输入契约和 `config.workflow`。将管线 JSON 放到 Server，写入 `pipeline_files`，在 Web 给在线 Client 分配对应的 Bundle。
+5. 参考[正式管线](../server/examples/comfyui/pipelines/)，填写名称、可选的显示别名 `alias`、必填的说明 `description`、产物类型、输入契约和 `config.workflow`。将管线 JSON 放到 Server，在 catalog 的 `[[pipelines]]` 块用 `file` 引用它，在 Web 给在线 Client 分配对应的 Bundle。
 
 ### 2.5 验收
 

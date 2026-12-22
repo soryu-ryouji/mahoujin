@@ -24,7 +24,7 @@ const filtered = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   return rows.value.filter(({ pipeline: p, detail }) =>
     (!kind.value || p.kind === kind.value) &&
-    [p.name, p.description, p.provider, detail].some(value => value.toLowerCase().includes(keyword)))
+    [p.alias ?? '', p.name, p.description, p.provider, detail].some(value => value.toLowerCase().includes(keyword)))
 })
 useResourcePolling(pipelines.load)
 </script>
@@ -33,7 +33,7 @@ useResourcePolling(pipelines.load)
   <div class="pipelines-page page">
     <section class="panel">
       <div class="filter-bar">
-        <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线、使用说明、客户端或资源…" aria-label="搜索管线" /></div>
+        <div class="search-input"><Search :size="16" /><input v-model="search" type="search" placeholder="搜索管线、别名、使用说明、客户端或资源…" aria-label="搜索管线" /></div>
         <div class="filter-bar__right">
           <span class="subtle">{{ filtered.length }} 条管线</span>
           <select v-model="kind" class="select select--compact" aria-label="按生成类型筛选">
@@ -49,7 +49,7 @@ useResourcePolling(pipelines.load)
           <thead><tr><th>管线 / 使用说明</th><th>类型</th><th>执行资源</th><th>版本</th><th>更新时间</th><th class="align-right">详情</th></tr></thead>
           <tbody>
             <tr v-for="{ pipeline, status, label, name, detail } in filtered" :key="pipeline.name" :class="{ 'pipeline-unavailable': status === 'disabled' }">
-              <td data-label="管线"><div class="pipeline-name"><strong>{{ pipeline.name }}</strong><span :title="pipeline.description">{{ pipeline.description }}</span></div></td>
+              <td data-label="管线"><div class="pipeline-name"><strong :class="{ 'pipeline-alias': pipeline.alias }">{{ pipeline.alias || pipeline.name }}</strong><code v-if="pipeline.alias">{{ pipeline.name }}</code><span :title="pipeline.description">{{ pipeline.description }}</span></div></td>
               <td data-label="类型"><div class="pipeline-meta"><span class="tag tag--accent">{{ kindLabels[pipeline.kind] ?? pipeline.kind }}</span><span class="tag">{{ providerLabels[pipeline.provider] ?? pipeline.provider }}</span></div></td>
               <td data-label="执行资源"><div class="pipeline-resources" :title="detail">
                 <StatusBadge :status="status" :label="label" />
@@ -66,7 +66,7 @@ useResourcePolling(pipelines.load)
       <EmptyState v-else-if="!pipelines.error" title="暂无已确认管线" description="请在 Server 目录中声明管线，再到「客户端」为在线 Agent 分配并等待验证。" :icon="Workflow" />
     </section>
 
-    <AppModal :open="!!current" :title="current?.pipeline.name ?? '使用说明'" @close="selected = ''">
+    <AppModal :open="!!current" :title="current ? (current.pipeline.alias || current.pipeline.name) : '使用说明'" :description="current?.pipeline.alias ? current.pipeline.name : undefined" @close="selected = ''">
       <div v-if="current" class="node-details pipeline-details">
         <section class="detail-section"><h3>使用说明</h3><p>{{ current.pipeline.description }}</p></section>
         <section class="detail-section"><h3>执行资源</h3><p>{{ current.detail || current.label }}</p></section>

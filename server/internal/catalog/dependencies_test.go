@@ -21,18 +21,22 @@ func TestRejectInvalidDependencies(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "catalog.toml")
 		raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[bundles]]
+[[entries]]
 name='root'
 version='1'
 depends_on=[%s]
-[[bundles]]
+[[entries]]
 name='child'
 version='1'
 depends_on=['root']
-[[bundles]]
+[[assets]]
 name='base'
 version='1'
-`, tc.deps)
+[[assets.files]]
+path='models/vae/base.safetensors'
+url='https://huggingface.co/demo/test/resolve/main/base.safetensors'
+sha256='%s'
+`, tc.deps, strings.Repeat("a", 64))
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -51,26 +55,26 @@ func TestDependencyClosure(t *testing.T) {
 		t.Helper()
 		path := filepath.Join(dir, "catalog.toml")
 		raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[bundles]]
+[[entries]]
 name='all'
 version='1'
 depends_on=['left','right']
-[[bundles]]
+[[assets]]
 name='left'
 version='1'
 depends_on=['base']
-[[bundles.files]]
+[[assets.files]]
 path='models/vae/left.gguf'
 url='https://huggingface.co/demo/test/resolve/main/left.gguf'
 sha256='%s'
-[[bundles]]
+[[entries]]
 name='right'
 version='1'
 depends_on=['base']
-[[bundles]]
+[[assets]]
 name='base'
 version='%s'
-[[bundles.files]]
+[[assets.files]]
 path='models/vae/base.gguf'
 url='https://huggingface.co/demo/test/resolve/main/base.gguf'
 sha256='%s'

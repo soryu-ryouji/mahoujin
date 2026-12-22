@@ -37,6 +37,7 @@ const HealthOffline = shared.HealthOffline
 // in the frequently refreshed Agent catalog.
 type CatalogEntry struct {
 	Name            string            `json:"name"`
+	Alias           string            `json:"alias,omitempty"`
 	Provider        Provider          `json:"provider"`
 	Kind            PipelineKind      `json:"kind"`
 	Description     string            `json:"description"`

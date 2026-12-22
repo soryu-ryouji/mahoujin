@@ -74,6 +74,7 @@ describe('Server assignments', () => {
         pack('game', ['models'], 'game-3d'), pack('detail', ['models'], 'detail-3d'),
         pack('starter', ['runtime', 'game']), pack('combo', ['game', 'detail'])],
       pipelineDescriptions: { game: '游戏模型。目标 2 万面。', detail: '高精模型。' },
+      pipelineAliases: { game: '游戏版 3D', detail: '高精版 3D' },
     }
     const deploy = vi.spyOn(clientsApi, 'deploy').mockResolvedValue({} as Deployment)
     const el = document.createElement('div')
@@ -96,6 +97,8 @@ describe('Server assignments', () => {
       await nextTick()
       expect(box('models').checked && box('models').disabled).toBe(true)
       expect(el.textContent).toContain('目标 2 万面')
+      expect(box('game').closest('label')!.textContent).toContain('游戏版 3D')
+      expect(el.textContent).toContain('高精版 3D')
       expect(el.textContent).toContain('文件合计 42 B，预计复用 42 B')
       expect(el.textContent).toContain('自动包含：models')
       box('game').click()

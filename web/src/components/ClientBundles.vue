@@ -16,6 +16,9 @@ function blockedBy(m: ResourceBundle) {
     ? '请在 Server 资源目录设置 signing_key_file'
     : '请在执行机配置中心签名公钥 server_public_key'
 }
+function pipelineLabel(p: ResourceBundle['pipelines'][number]) {
+  return props.catalog.pipelineAliases?.[p.sha256] || p.path
+}
 const selected = ref<string[]>([])
 const busy = ref(false)
 const error = ref('')
@@ -160,7 +163,7 @@ async function submit(cancelId?: string) {
               <b v-else-if="pipelines.length === 1 && installedPipelines.has(pipelines[0].sha256)">管线已装</b>
               <small v-if="included.has(m.id)">随所选资源包自动部署</small>
               <small v-if="description" :title="description">{{ selected.includes(m.id) ? description : description.split('。')[0] }}</small>
-              <small v-if="pipelines.length && (!description || selected.includes(m.id))">{{ pipelines.length > 1 && runtime ? '含运行时 · ' : '' }}{{ pipelines.map(p => p.path).join('、') }}</small>
+              <small v-if="pipelines.length && (!description || selected.includes(m.id))">{{ pipelines.length > 1 && runtime ? '含运行时 · ' : '' }}{{ pipelines.map(pipelineLabel).join('、') }}</small>
               <small v-if="!pipelines.length">{{ m.files?.map(f => f.path).join('、') || dependencies.map(d => d.name).join('、') }}</small>
               <small v-if="m.requiredNodes?.length">验证节点：{{ m.requiredNodes.join('、') }}</small>
               <small v-if="reason" class="blocked">{{ reason }}</small>

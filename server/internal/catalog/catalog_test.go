@@ -28,7 +28,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.cfg.Bundles) != 16 || len(c.pipelines) != 4 {
+	if len(c.cfg.bundles) != 16 || len(c.pipelines) != 4 {
 		t.Fatal("missing example packs")
 	}
 	pins := c.Profile().PluginPins
@@ -59,7 +59,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
-	for _, b := range c.cfg.Bundles {
+	for _, b := range c.cfg.bundles {
 		for _, s := range b.Files {
 			if strings.HasPrefix(s.Path, "models/") {
 				n++
@@ -98,7 +98,8 @@ func TestExamplePipelineSelections(t *testing.T) {
 	}
 	snapshot := c.Snapshot()
 	body, err := json.Marshal(snapshot)
-	if err != nil || len(snapshot.PipelineDescriptions) != 4 || strings.Contains(string(body), `"workflow"`) || strings.Contains(string(body), "https://") {
+	if err != nil || len(snapshot.PipelineDescriptions) != 4 || len(snapshot.PipelineAliases) != 4 ||
+		strings.Contains(string(body), `"workflow"`) || strings.Contains(string(body), "https://") {
 		t.Fatal("catalog should expose descriptions, not upstream URLs or workflows", err)
 	}
 	selectPacks := func(root string, wantNames string, files int, pipelines string) {
@@ -116,6 +117,9 @@ func TestExamplePipelineSelections(t *testing.T) {
 				paths = append(paths, p.Path)
 				if snapshot.PipelineDescriptions[p.SHA256] == "" {
 					t.Fatal("missing description", p.Path)
+				}
+				if snapshot.PipelineAliases[p.SHA256] == "" {
+					t.Fatal("missing alias", p.Path)
 				}
 			}
 		}
@@ -188,15 +192,15 @@ func TestCacheResumeAndAuthorization(t *testing.T) {
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 	file := filepath.Join(root, "resources.toml")
 	raw := fmt.Sprintf(`key_env='TEST_KEY'
-[[bundles]]
+[[assets]]
 name='demo'
 version='v1'
-[[bundles.files]]
+[[assets.files]]
 path='models/vae/a.safetensors'
 url='https://huggingface.co/org/repo/blob/main/a.safetensors'
 sha256='%s'
 token_env='HF_TOKEN'
-[[bundles.files]]
+[[assets.files]]
 path='models/vae/b.safetensors'
 url='https://huggingface.co/org/repo/resolve/main/b.safetensors'
 sha256='%s'
@@ -258,7 +262,7 @@ sha256='%s'
 			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
 	}
-	if _, err = c.cache(ctx, c.cfg.Bundles[0].Files[0]); err != nil || hits != 2 {
+	if _, err = c.cache(ctx, c.cfg.bundles[0].Files[0]); err != nil || hits != 2 {
 		t.Fatal("cache not reused", err)
 	}
 }
@@ -296,12 +300,12 @@ func TestCatalogSigningAndProfileValidation(t *testing.T) {
 	}
 	cfg := `key_env='TEST_CATALOG_KEY'
 signing_key_file='private.key'
-[resource]
+[profile]
 portable='runtimes/test.zip'
-[[bundles]]
+[[assets]]
 name='runtime'
 version='1'
-[[bundles.files]]
+[[assets.files]]
 url='https://github.com/org/repo/releases/download/test/portable.zip'
 path='runtimes/test.zip'
 sha256='` + strings.Repeat("a", 64) + `'
@@ -338,5 +342,153 @@ sha256='` + strings.Repeat("a", 64) + `'
 	}
 	if _, err := load(cfg); err == nil {
 		t.Fatal("accepted shared sync key as private key")
+	}
+}
+
+func TestCatalogGroups(t *testing.T) {
+	key := strings.Repeat("k", 32)
+	t.Setenv("TEST_KEY", key)
+	digest := strings.Repeat("a", 64)
+	dir := t.TempDir()
+	pipelineJSON := `{"name":"demo","description":"demo","kind":"image","provider":"comfyui","config":{"workflow":{"1":{"class_type":"test","inputs":{}}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "demo.json"), []byte(pipelineJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "catalog.toml")
+	load := func(raw string) (*Catalog, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path, dir)
+	}
+	c, err := load(`key_env='TEST_KEY'
+[profile]
+portable='runtimes/runtime.zip'
+
+[[pipelines]]
+name='demo'
+version='1'
+file='demo.json'
+depends_on=['model']
+
+[[entries]]
+name='starter'
+version='1'
+depends_on=['demo']
+
+[[assets]]
+name='model'
+version='1'
+depends_on=['runtime']
+[[assets.files]]
+url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
+path='models/vae/model.gguf'
+sha256='` + digest + `'
+
+[[assets]]
+name='runtime'
+version='1'
+[[assets.files]]
+url='https://github.com/demo/repo/releases/download/v1/runtime.zip'
+path='runtimes/runtime.zip'
+sha256='` + digest + `'
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.templates) != 4 {
+		t.Fatal(len(c.templates))
+	}
+	for _, m := range c.templates {
+		switch m.Name {
+		case "demo":
+			if len(m.Pipelines) != 1 || len(m.Files) != 0 || len(m.DependsOn) != 1 {
+				t.Fatal("pipeline group leaked into another role", m)
+			}
+		case "starter":
+			if len(m.Pipelines) != 0 || len(m.Files) != 0 || len(m.DependsOn) != 1 {
+				t.Fatal("entry group should only depend on other bundles", m)
+			}
+		case "model", "runtime":
+			if len(m.Pipelines) != 0 || len(m.Files) != 1 {
+				t.Fatal("asset group should only contribute files", m)
+			}
+		default:
+			t.Fatal("unexpected bundle", m.Name)
+		}
+	}
+
+	for _, tc := range []struct{ name, raw, want string }{
+		{"legacy bundles", `key_env='TEST_KEY'
+[[bundles]]
+name='old'
+version='1'
+[[bundles.files]]
+url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
+path='models/vae/model.gguf'
+sha256='` + digest + `'
+`, "未知字段"},
+		{"legacy pipeline_files", `key_env='TEST_KEY'
+[[pipelines]]
+name='demo'
+version='1'
+pipeline_files=['demo.json']
+`, "未知字段"},
+		{"legacy resource table", `key_env='TEST_KEY'
+[resource]
+id='old'
+`, "未知字段"},
+		{"pipeline without file", `key_env='TEST_KEY'
+[[pipelines]]
+name='demo'
+version='1'
+`, "需要 file"},
+		{"entry without dependencies", `key_env='TEST_KEY'
+[[entries]]
+name='starter'
+version='1'
+`, "depends_on"},
+		{"asset without files", `key_env='TEST_KEY'
+[[assets]]
+name='model'
+version='1'
+`, "assets.files"},
+		{"entry with files", `key_env='TEST_KEY'
+[[entries]]
+name='starter'
+version='1'
+depends_on=['model']
+[[entries.files]]
+url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
+path='models/vae/model.gguf'
+sha256='` + digest + `'
+[[assets]]
+name='model'
+version='1'
+[[assets.files]]
+url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
+path='models/vae/model.gguf'
+sha256='` + digest + `'
+`, "未知字段"},
+		{"duplicate name across groups", `key_env='TEST_KEY'
+[[entries]]
+name='same'
+version='1'
+depends_on=['model']
+[[assets]]
+name='same'
+version='1'
+[[assets.files]]
+url='https://huggingface.co/demo/repo/resolve/main/model.gguf'
+path='models/vae/model.gguf'
+sha256='` + digest + `'
+`, "重复"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := load(tc.raw); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want error containing %q, got %v", tc.want, err)
+			}
+		})
 	}
 }

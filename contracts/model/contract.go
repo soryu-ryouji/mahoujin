@@ -15,8 +15,9 @@ func (p PipelineInput) Revision() string {
 	return Pipeline{Name: p.Name, Provider: p.Provider, Kind: p.Kind, Config: p.Config, InputSchema: p.InputSchema, Outputs: p.Outputs}.Digest()
 }
 
-// Publication equality includes the usage description. Execution revisions
-// deliberately exclude it. Normalize object key order without rounding seeds.
+// Publication equality includes the display alias and usage description.
+// Execution revisions deliberately exclude both. Normalize object key order
+// without rounding seeds.
 func (p *PipelineInput) Publication() (Publication, error) {
 	var config map[string]any
 	d := json.NewDecoder(bytes.NewReader(p.Config))
@@ -28,6 +29,10 @@ func (p *PipelineInput) Publication() (Publication, error) {
 		return Publication{}, fmt.Errorf("config 不支持 source 字段")
 	}
 	p.Config, _ = json.Marshal(config)
+	p.Alias = strings.TrimSpace(p.Alias)
+	if len([]rune(p.Alias)) > 80 {
+		return Publication{}, fmt.Errorf("alias 最多 80 字")
+	}
 	p.Description = strings.TrimSpace(p.Description)
 	if p.Description == "" || len([]rune(p.Description)) > 500 {
 		return Publication{}, fmt.Errorf("请在 description 中提供 1-500 字的使用说明")
@@ -65,7 +70,8 @@ type Output struct {
 }
 
 func (p Pipeline) Digest() string {
-	// Deliberately exclude descriptions, timestamps and revision itself.
+	// Deliberately exclude the display alias, description, timestamps and
+	// revision itself.
 	if len(p.Outputs) == 0 {
 		p.Outputs = nil
 	}

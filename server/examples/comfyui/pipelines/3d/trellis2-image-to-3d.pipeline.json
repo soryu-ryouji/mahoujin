@@ -1,5 +1,6 @@
 {
   "name": "comfyui-trellis2-image-to-3d",
+  "alias": "TRELLIS 高精 3D",
   "provider": "comfyui",
   "kind": "3d",
   "description": "TRELLIS.2 单图转高精带贴图 GLB，适合离线加工的源模型：目标约 70 万面，基础色贴图 4096，耗时和文件体积较大。传 image（上传文件引用或内联图片）和 title。游戏运行时资产优先选游戏版。",

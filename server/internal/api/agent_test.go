@@ -22,7 +22,7 @@ func TestAgentAuthority(t *testing.T) {
 	t.Setenv("AGENT_KEY", key)
 	dir := t.TempDir()
 	cfg := `key_env='AGENT_KEY'
-[resource]
+[profile]
 id='server-gpu'
 port=8855
 allow_file_upload=false
@@ -33,7 +33,7 @@ kinds=['image']
 		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		cfg += "[[bundles]]\nname='" + name + "'\nversion='1'\npipeline_files=['" + name + ".json']\n"
+		cfg += "[[pipelines]]\nname='" + name + "'\nversion='1'\nfile='" + name + ".json'\n"
 	}
 	path := filepath.Join(dir, "catalog.toml")
 	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {

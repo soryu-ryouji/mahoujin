@@ -62,6 +62,7 @@ type Node struct {
 type Pipeline struct {
 	Revision    string          `json:"revision"`
 	Name        string          `json:"name"`
+	Alias       string          `json:"alias,omitempty"`
 	Kind        PipelineKind    `json:"kind"`
 	Provider    Provider        `json:"provider"`
 	Description string          `json:"description"`
@@ -81,6 +82,7 @@ type Publication struct {
 
 type PipelineInput struct {
 	Name        string          `json:"name"`
+	Alias       string          `json:"alias,omitempty"`
 	Kind        PipelineKind    `json:"kind"`
 	Provider    Provider        `json:"provider"`
 	Description string          `json:"description"`

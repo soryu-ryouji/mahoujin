@@ -14,7 +14,7 @@ import (
 // Neither the workflow graph nor job payloads are needed to list the catalog.
 func (s *Store) ListPipelines(ctx context.Context, staleBefore time.Time) ([]model.CatalogEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT p.name,p.provider,p.kind,p.description,p.input_schema,p.outputs_json,p.updated_at,
+SELECT p.name,p.alias,p.provider,p.kind,p.description,p.input_schema,p.outputs_json,p.updated_at,
        pp.revision,pp.client_id,COALESCE(n.name,pp.resource_id),n.last_heartbeat_at,
        COALESCE(n.enabled,0),COALESCE(n.health,'offline'),
        COALESCE(json_extract(n.capability_json,'$.fileUpload'),0),
@@ -38,7 +38,7 @@ ORDER BY p.name,pp.client_id,pp.resource_id`)
 		var schema, outputs, updated, health string
 		var heartbeat sql.NullString
 		var enabled, upload, blocked, active, busy bool
-		if err := rows.Scan(&p.Name, &p.Provider, &p.Kind, &p.Description, &schema, &outputs, &updated,
+		if err := rows.Scan(&p.Name, &p.Alias, &p.Provider, &p.Kind, &p.Description, &schema, &outputs, &updated,
 			&p.Revision, &r.ClientID, &r.Name, &heartbeat, &enabled, &health, &upload, &blocked, &active, &busy); err != nil {
 			return nil, err
 		}

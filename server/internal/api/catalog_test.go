@@ -46,14 +46,14 @@ func TestOnlineClientDeploymentWithDependencies(t *testing.T) {
 	data := []byte("test-model")
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	config := fmt.Sprintf(`key_env='TEST_KEY'
-[[bundles]]
+[[entries]]
 name='starter'
 version='1'
 depends_on=['model']
-[[bundles]]
+[[assets]]
 name='model'
 version='1'
-[[bundles.files]]
+[[assets.files]]
 url='https://huggingface.co/demo/repo/resolve/main/file.gguf'
 sha256='%s'
 path='models/vae/file.gguf'

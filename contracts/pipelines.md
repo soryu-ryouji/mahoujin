@@ -11,8 +11,8 @@
 
 ## 发布和调用
 
-1. 在 Server 为每条 ComfyUI 管线准备一份符合[管线契约](pipeline.v1.schema.json)的 JSON，把 API Format 工作流放入 `config.workflow`。在 Bundle 的 `pipeline_files` 引用该 JSON，按需添加 `depends_on`。参考[四条完整示例](../server/examples/comfyui/README.md)。在 Web 为在线 Client 分配管线，待节点和模型验证完成。
-2. 调用方携带中心 API token 请求 `GET /api/v1/pipelines`，一次获取 `items` 中的全部管线。根据 `description`、`kind` 和 `provider` 判断用途，查看 `resources` 与 `onlineResources`，需上传文件时确认 `uploadResources`。离线项保留，忙碌仍算在线。目录省略执行配置和内部地址。读取 `revision`、`inputSchema` 和 `outputs`。版本是管线名、后端、类型、配置和契约的 SHA-256 标识。仅修改管线描述不会改变版本。版本固定了执行定义，外部模型权重、第三方节点代码和服务实现仍由部署方维护。
+1. 在 Server 为每条 ComfyUI 管线准备一份符合[管线契约](pipeline.v1.schema.json)的 JSON，把 API Format 工作流放入 `config.workflow`。在 catalog 的 `[[pipelines]]` 块用 `file` 引用该 JSON，按需添加 `depends_on`。参考[四条完整示例](../server/examples/comfyui/README.md)。在 Web 为在线 Client 分配管线，待节点和模型验证完成。
+2. 调用方携带中心 API token 请求 `GET /api/v1/pipelines`，一次获取 `items` 中的全部管线。根据 `description`、`alias`、`kind` 和 `provider` 判断用途，查看 `resources` 与 `onlineResources`，需上传文件时确认 `uploadResources`。离线项保留，忙碌仍算在线。目录省略执行配置和内部地址。读取 `revision`、`inputSchema` 和 `outputs`。版本是管线名、后端、类型、配置和契约的 SHA-256 标识；`alias` 和 `description` 是展示元数据，修改它们会更新发布摘要并同步显示，但不改变执行版本。版本固定了执行定义，外部模型权重、第三方节点代码和服务实现仍由部署方维护。
 3. 为 `POST /api/v1/jobs` 设置唯一 `Idempotency-Key`，发送管线名 `pipeline` 和匹配输入契约的 `input`。可选传入顶层 `pipelineRevision`。它检查当前版本，不能请求任意历史版本。不传时采用 Server 本次读取到的版本。
 4. 用 `GET /api/v1/jobs/{id}?wait=30` 等待终态。`GET /api/v1/jobs/{id}/pipeline` 返回该任务使用的定义。完成后按 `artifacts[].url` 鉴权下载。
 
@@ -37,6 +37,6 @@ Server 在读取目录时检查 API Format 节点的 `class_type` 和 `inputs`�
 
 ## 多机共享
 
-每个 JSON 文件定义一条管线。`name` 是对外调用名，`description` 用 1–500 字说明用途、输入方式和产物。Server 加载目录时检查同名管线的定义是否一致。多台机器可以分配同一条管线，只有完整安装了指定版本并通过校验的机器可以接单。
+每个 JSON 文件定义一条管线。`name` 是对外调用名，`alias` 是可选的显示别名（最多 80 字，可写中文），`description` 用 1–500 字说明用途、输入方式和产物，供网页和 AI 理解。界面显示 `alias`，没有时回退到 `name`；提交任务和查询节点只能用 `name`。Server 加载目录时检查同名管线的定义是否一致（含 `alias` 和 `description`）。多台机器可以分配同一条管线，只有完整安装了指定版本并通过校验的机器可以接单。
 
 管理员可以在 Web 追加、替换或清空分配。撤下管线不会删除本地模型、历史产物或任务快照。Server 重启后等待执行机重新确认路由。排队中的任务保留原版本，需要仍提供该版本的资源才能执行。更改工作流前应先处理相关队列。

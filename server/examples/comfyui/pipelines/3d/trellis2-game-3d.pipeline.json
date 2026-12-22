@@ -1,5 +1,6 @@
 {
   "name": "comfyui-trellis2-game-3d",
+  "alias": "TRELLIS 游戏 3D",
   "provider": "comfyui",
   "kind": "3d",
   "description": "TRELLIS.2 单图转游戏用带贴图 GLB。优先用于游戏道具和实时渲染：目标约 2 万面，基础色贴图 1024。传 image（上传文件引用或内联图片）和 title。需更精细的源模型时选高精版。",

@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS host_blocks (
 );
 CREATE TABLE IF NOT EXISTS pipelines (
     name TEXT PRIMARY KEY,
+    alias TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL,
     provider TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
@@ -148,7 +149,44 @@ CREATE INDEX IF NOT EXISTS artifacts_job_id_idx ON artifacts(job_id);
 	if err != nil {
 		return fmt.Errorf("create database: %w", err)
 	}
+	if err := ensurePipelineAlias(tx); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
 	return tx.Commit()
+}
+
+// ensurePipelineAlias upgrades databases created before pipelines carried a
+// display alias. New databases already have the column.
+func ensurePipelineAlias(tx *sql.Tx) error {
+	rows, err := tx.Query(`PRAGMA table_info(pipelines)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "alias" {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = tx.Exec(`ALTER TABLE pipelines ADD COLUMN alias TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 var timeFormat = time.RFC3339Nano

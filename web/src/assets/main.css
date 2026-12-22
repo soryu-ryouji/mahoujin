@@ -281,6 +281,8 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 /* Pipelines */
 .pipeline-table .pipeline-name { display: flex; flex-direction: column; min-width: 180px; }
 .pipeline-table .pipeline-name strong { color: var(--text); font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; font-weight: 500; }
+.pipeline-table .pipeline-name strong.pipeline-alias { font-family: inherit; font-size: 13px; font-weight: 600; }
+.pipeline-table .pipeline-name code { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .pipeline-table .pipeline-name span { color: var(--muted); font-size: 11px; margin-top: 1px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pipeline-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .pipeline-resources .table-subline { color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

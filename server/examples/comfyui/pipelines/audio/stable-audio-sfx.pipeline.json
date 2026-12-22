@@ -1,5 +1,6 @@
 {
   "name": "comfyui-stable-audio-sfx",
+  "alias": "Stable Audio 音效",
   "provider": "comfyui",
   "kind": "audio",
   "description": "Stable Audio Open 1.0 文生音效，适用于游戏交互、碰撞和环境声，不用于歌词歌曲。用英文 prompt 描述材质和动作，传 negative（可为空）、seconds（1–47 秒）、seed 和 title。输出 320 kbps MP3，实际长度可能略有偏差。",

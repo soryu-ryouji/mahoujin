@@ -12,7 +12,7 @@ import (
 
 func (c *Catalog) SignsCode() bool { return len(c.signingKey) != 0 }
 
-func (c *Catalog) Profile() bundle.Profile { return c.cfg.Resource }
+func (c *Catalog) Profile() bundle.Profile { return c.cfg.Profile }
 
 func (c *Catalog) VerifyReport(client, host, worker, nonce string, inv *bundle.Inventory, proof string) bool {
 	return hmac.Equal([]byte(proof), []byte(bundle.ReportProof(c.key, client, host, worker, nonce, inv)))

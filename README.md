@@ -10,7 +10,7 @@ AI / DSH / Web  →  Server（目录、分配、调度、快照）
 
 ## 中心分配
 
-- 在 Server 指定 `catalog_file`，以 `[resource]`、`[[bundles]]` 和正式管线 JSON 定义构建链。见[中心部署](docs/server-catalog.md)和[同步协议](contracts/README.md)。
+- 在 Server 指定 `catalog_file`，以 `[profile]`、`[[pipelines]]`、`[[entries]]`、`[[assets]]` 和正式管线 JSON 定义构建链。见[中心部署](docs/server-catalog.md)和[同步协议](contracts/README.md)。
 - 在 Web 为在线 Client 追加、替换或清空分配。每个 Client 管理一个回环地址上的 ComfyUI。只有 Server 分配并确认启用的管线才参与调度。
 - `GET /api/v1/providers` 返回已启用的后端与能力。`GET /api/v1/pipelines` 一次返回全部管线的使用说明、输入契约、产物要求、版本和可用状态。无在线资源的管线置灰，最后一台执行机撤下管线后移除对应路由。任务入队后固定版本，调用方可以传 `pipelineRevision` 拒绝过期提交。
 

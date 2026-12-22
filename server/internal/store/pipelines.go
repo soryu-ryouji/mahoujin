@@ -9,12 +9,12 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-const pipelineColumns = `name, kind, provider, description, config_json, input_schema, outputs_json, created_at, updated_at`
+const pipelineColumns = `name, alias, kind, provider, description, config_json, input_schema, outputs_json, created_at, updated_at`
 
 func scanPipeline(scanner interface{ Scan(...any) error }) (model.Pipeline, error) {
 	var pipeline model.Pipeline
 	var config, schema, outputs, createdAt, updatedAt string
-	err := scanner.Scan(&pipeline.Name, &pipeline.Kind, &pipeline.Provider, &pipeline.Description,
+	err := scanner.Scan(&pipeline.Name, &pipeline.Alias, &pipeline.Kind, &pipeline.Provider, &pipeline.Description,
 		&config, &schema, &outputs, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pipeline, ErrNotFound
@@ -41,8 +41,8 @@ func (s *Store) GetPipeline(ctx context.Context, name string) (model.Pipeline, e
 
 func (s *Store) CreatePipeline(ctx context.Context, pipeline model.Pipeline) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO pipelines
-(name, kind, provider, description, config_json, input_schema, outputs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		pipeline.Name, pipeline.Kind, pipeline.Provider, pipeline.Description, string(pipeline.Config), encode(pipeline.InputSchema), encode(pipeline.Outputs),
+(name, alias, kind, provider, description, config_json, input_schema, outputs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		pipeline.Name, pipeline.Alias, pipeline.Kind, pipeline.Provider, pipeline.Description, string(pipeline.Config), encode(pipeline.InputSchema), encode(pipeline.Outputs),
 		formatTime(pipeline.CreatedAt), formatTime(pipeline.UpdatedAt))
 	return err
 }

@@ -1,5 +1,6 @@
 {
   "name": "comfyui-qwen-image-2-1-t2i-gguf-prompt",
+  "alias": "Qwen 文生图",
   "provider": "comfyui",
   "kind": "image",
   "description": "Qwen Image 2.1 GGUF 文生图，适合角色、道具、场景和 3D 参考图。传 prompt、negative（可为空）、width、height 和 seed。建议 1024×1024 或 1280×720，单张 PNG，不接收参考图。",

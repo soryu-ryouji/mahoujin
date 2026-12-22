@@ -110,10 +110,10 @@ FROM pipeline_routes WHERE name=? LIMIT 1`, p.Name, client, p.Name).Scan(&curren
 			status = "updated"
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO pipelines
-(name,kind,provider,description,config_json,input_schema,outputs_json,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET kind=excluded.kind,provider=excluded.provider,
+(name,alias,kind,provider,description,config_json,input_schema,outputs_json,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET alias=excluded.alias,kind=excluded.kind,provider=excluded.provider,
 description=excluded.description,config_json=excluded.config_json,input_schema=excluded.input_schema,
-outputs_json=excluded.outputs_json,updated_at=excluded.updated_at`, p.Name, p.Kind, p.Provider, p.Description,
+outputs_json=excluded.outputs_json,updated_at=excluded.updated_at`, p.Name, p.Alias, p.Kind, p.Provider, p.Description,
 			string(p.Config), encode(p.InputSchema), encode(p.Outputs), formatTime(now), formatTime(now))
 		if err != nil {
 			return "", err

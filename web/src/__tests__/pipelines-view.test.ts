@@ -8,7 +8,7 @@ import { usePipelinesStore } from '../stores/pipelines'
 import PipelinesView from '../views/PipelinesView.vue'
 
 const audio: PipelineCatalogEntry = {
-  revision: 'abc123', name: 'sfx', provider: 'comfyui', kind: 'audio', description: '输入提示词，返回 MP3', inputSchema: { required: ['prompt'] }, outputs: [{ mediaType: 'audio/mpeg' }],
+  revision: 'abc123', name: 'sfx', alias: '音效生成', provider: 'comfyui', kind: 'audio', description: '输入提示词，返回 MP3', inputSchema: { required: ['prompt'] }, outputs: [{ mediaType: 'audio/mpeg' }],
   resources: [], onlineResources: 0, uploadResources: 0, updatedAt: '2026-01-01T00:00:00Z',
 }
 
@@ -37,7 +37,17 @@ describe('pipeline resources', () => {
       expect(row.textContent).toContain('客户端离线')
       expect(row.classList.contains('pipeline-unavailable')).toBe(true)
       expect(row.textContent).toContain(audio.description)
+      expect(row.textContent).toContain('音效生成')
+      expect(row.textContent).toContain(audio.name)
       expect(row.querySelectorAll('button')).toHaveLength(1)
+      const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+      search.value = '音效生成'
+      search.dispatchEvent(new Event('input'))
+      await nextTick()
+      expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
+      search.value = ''
+      search.dispatchEvent(new Event('input'))
+      await nextTick()
       vi.mocked(pipelinesApi.catalog).mockResolvedValue([{ ...audio, resources: [offline, online], onlineResources: 1, uploadResources: 1 }])
       await usePipelinesStore().load()
       await nextTick()

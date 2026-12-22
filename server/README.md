@@ -73,7 +73,7 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 
 ### 1. 在 Server 声明管线
 
-将正式 JSON 和 `server-catalog.toml` 放到中心，配置 `catalog_file`，在两端设置 `MAHOUJIN_SYNC_KEY`。参考[执行策略和分配](../docs/server-catalog.md)。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
+将正式 JSON 和 `server-catalog.toml` 放到中心，配置 `catalog_file`，在两端设置 `MAHOUJIN_SYNC_KEY`。参考[执行配置和分配](../docs/server-catalog.md)。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
 
 ### 2. 读取目录
 
@@ -113,7 +113,7 @@ go run ./cmd/workflow-convert `
 - 工具读取 ComfyUI 的 `/object_info` 过滤前端专用字段，支持新版 UI 的 `widgets_values_named`、`Reroute` 和 `PrimitiveNode`；旧版 UI 缺少 `widgets_values_named` 时会报错，请直接导出 API Format。
 - `mute`/`bypass` 节点会直接报错，不会生成可能错误的执行图。
 - `--expected another-api.json` 可以和已有 API Format 文件逐字段对比，输出 `match` 或具体差异路径。
-- 将确认好的 API Format 对象写入中心管线 JSON 的 `config.workflow`，在 `pipeline_files` 中引用该 JSON。
+- 将确认好的 API Format 对象写入中心管线 JSON 的 `config.workflow`，在 catalog 的 `[[pipelines]]` 块用 `file` 引用该 JSON。
 
 ### 5. 提交任务
 
@@ -149,12 +149,12 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/nodes/{id}/check` | 立即通过 Client 执行接口 健康检查并返回最新资源 |
 | `GET /api/v1/nodes/{id}/monitor` | 获取该资源所属 clientId 最近一次 GPU 监控快照 |
 | `GET /api/v1/client/updates/{platform}/{sha256}` | 下载对应平台当前发布的 Client，仅接受 Client token |
-| `GET /api/v1/catalog` | 获取 Server 缓存的资源包、按管线摘要索引的用途说明 `pipelineDescriptions` 及未就绪原因 |
+| `GET /api/v1/catalog` | 获取 Server 缓存的资源包、按管线摘要索引的用途说明 `pipelineDescriptions`、显示别名 `pipelineAliases` 及未就绪原因 |
 | `POST /api/v1/deployments` | 向在线 Client 追加或替换中心分配。`replace: true` 配合 `bundles: []` 清空分配 |
 | `POST /api/v1/deployments/{id}/cancel` | 取消尚未开始激活的资源包部署 |
 | `POST /api/v1/client/heartbeat` | Client 握手、回报实际状态、领取签名配置及分配计划 |
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
-| `GET /api/v1/pipelines` | 中心已确认的只读管线目录，含说明、版本、输入输出契约与资源状态 |
+| `GET /api/v1/pipelines` | 中心已确认的只读管线目录，含别名、说明、版本、输入输出契约与资源状态 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
 | `GET /api/v1/jobs?status=queued&limit=100` | 查询任务，limit 为 1-500 |
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |

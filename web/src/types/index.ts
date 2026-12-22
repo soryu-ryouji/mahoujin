@@ -116,6 +116,7 @@ export interface ServerCatalog {
   profile?: { id: string; name: string; provider: string; port: number; kinds: string[]; allowFileUpload: boolean; portable?: string }
   offers: ResourceBundle[]
   pipelineDescriptions?: Record<string, string>
+  pipelineAliases?: Record<string, string>
   pending?: string[]
 }
 
@@ -169,6 +170,7 @@ export interface NodeMonitorResponse {
 export interface PipelineCatalogEntry extends PipelineContract {
   revision: string
   name: string
+  alias?: string
   kind: PipelineKind
   provider: Provider
   description: string

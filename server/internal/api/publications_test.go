@@ -64,7 +64,7 @@ func TestPublishedPipelineLifecycle(t *testing.T) {
 		}
 		return slices.Contains(node.Pipelines, name)
 	}
-	p := model.PipelineInput{Name: "voice", Provider: "http-job", Kind: "audio", Description: "提供 text，返回 MP3",
+	p := model.PipelineInput{Name: "voice", Alias: "语音合成", Provider: "http-job", Kind: "audio", Description: "提供 text，返回 MP3",
 		Config:      json.RawMessage(`{"model":"private-model","parameters":{"speed":1}}`),
 		InputSchema: &model.InputSchema{Type: "object", Required: []string{"text"}}, Outputs: []model.Output{{MediaType: "audio/mpeg"}}}
 	beat("a", p, false, 200)
@@ -94,7 +94,7 @@ func TestPublishedPipelineLifecycle(t *testing.T) {
 		return r.Body.String()
 	}
 	body := catalog()
-	for _, want := range []string{p.Description, "inputSchema", "audio/mpeg", original.Revision, `"onlineResources":1`} {
+	for _, want := range []string{p.Alias, p.Description, "inputSchema", "audio/mpeg", original.Revision, `"onlineResources":1`} {
 		if !strings.Contains(body, want) {
 			t.Fatal(body)
 		}
@@ -162,10 +162,17 @@ func TestPublishedPipelineLifecycle(t *testing.T) {
 		t.Fatal("snapshot lost")
 	}
 	beat("b", model.PipelineInput{}, false, 200)
-	diff.Name = "spoken"
-	beat("a", diff, false, 200)
-	if get("spoken").Description != diff.Description || !supports("a", "spoken") {
+	before := get("spoken").Revision
+	display := renamed
+	display.Name = "spoken"
+	display.Alias = "语音合成 Pro"
+	display.Description = "另一个说明"
+	beat("a", display, false, 200)
+	if get("spoken").Alias != display.Alias || get("spoken").Description != display.Description || !supports("a", "spoken") {
 		t.Fatal("sole publisher cannot update")
+	}
+	if get("spoken").Revision != before {
+		t.Fatal("alias and description changed the execution revision")
 	}
 	beat("a", model.PipelineInput{}, false, 200)
 	if _, err = db.GetPipeline(ctx, "spoken"); !errors.Is(err, store.ErrNotFound) {

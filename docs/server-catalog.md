@@ -19,14 +19,14 @@ go -C client run ./cmd/client-release -init-catalog-key -key $key
 
 将生成的私钥路径填到 `server-catalog.toml` **顶层**的 `signing_key_file`。相对路径按目录 TOML 所在目录解析。只把命令输出的 `server_public_key` 公钥交给执行机。省略签名私钥时可以分发模型和管线，不能分发可执行代码。不要将私钥提交到仓库、放入 Web 目录或复制给 Client。
 
-在目录的 `[resource]` 设置执行策略。省略时默认使用下列值，`portable` 默认为空。
+在目录的 `[profile]` 设置执行配置（profile）：每台 Client 上一个 ComfyUI 的 id、名称、端口、允许类型和上传策略。省略时默认使用下列值，`portable` 默认为空。
 
 ```toml
 key_env = 'MAHOUJIN_SYNC_KEY'
 # 改为刚生成的私钥的实际路径，只发模型和管线时可省略本行
 signing_key_file = 'D:\Keys\mahoujin-catalog.ed25519'
 
-[resource]
+[profile]
 id = 'comfyui-main'
 name = 'ComfyUI'
 provider = 'comfyui'
@@ -36,44 +36,54 @@ allow_file_upload = true
 portable = 'runtimes/comfyui-0.37.0.7z'  # 与运行时包的 path 一致
 ```
 
-策略适用于接入该中心的 Agent，不接受任意命令、URL、环境变量或本机绝对路径。修改后重启 Server，Agent 在任务结束后重新握手。没有 `catalog_file` 时 Server 只接受监控。**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例共 16 个包：Windows NVIDIA 便携包、ComfyUI-GGUF 插件包、三个模型包、四个独立管线包，以及七个只引用依赖的组合包。仍只有 14 个上游文件和 4 份管线 JSON，Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+该配置适用于接入该中心的 Agent，不接受任意命令、URL、环境变量或本机绝对路径。修改后重启 Server，Agent 在任务结束后重新握手。没有 `catalog_file` 时 Server 只接受监控。**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例按三组编写：`[[pipelines]]` 4 条、`[[entries]]` 7 个安装入口、`[[assets]]` 5 个基础资源（Windows NVIDIA 便携运行时、ComfyUI-GGUF 插件包和三个模型包）。仍只有 14 个上游文件和 4 份管线 JSON，Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
 
 [完整清单](../server/examples/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，可以省略 `pipelines/`。
 
 ```toml
 key_env = 'MAHOUJIN_SYNC_KEY'
 
-[[bundles]]
+[[assets]]
 name = 'audio-encoder'
 version = '1.0.0'
-[[bundles.files]]
+[[assets.files]]
 url = 'https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/3b4fe6ab1442ee7c2325de799d52608b74d287cd/t5-base.safetensors'
 path = 'models/text_encoders/t5-base.safetensors'
 sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 # token_env = 'HF_TOKEN'
 ```
 
+目录按角色分三组，三组的 `name` 共用同一名称空间，`depends_on` 可按 `name` 引用任意一组：
+
+- `[[pipelines]]`：`name`、`version`、`file` 和可选的 `depends_on`。每个块声明一条 ComfyUI 管线；`file` 相对**资源目录 TOML** 所在目录，Server 读取、校验、规范化后写入 manifest 的 `pipelines` 并分发，不扫描任意工作流目录。块的 `name` 是 bundle 名，JSON 内的 `name` 才是对外发布的管线名；两者可以不同。管线 JSON 的 `description` 必填（1–500 字），说明用途并供 Web 和 AI 选择管线；`alias` 可选（最多 80 字），是显示用别名（例如中文短名），缺省时界面显示 `name`。调用和提交任务始终使用 `name`。
+- `[[entries]]`：`name`、`version` 和非空 `depends_on`。只组合其他包，自身不含文件或管线，用于一次选中整套依赖。
+- `[[assets]]`：`name`、`version`、可选 `depends_on`、可选 `required_nodes` 和一个以上 `[[assets.files]]`。它贡献要下载并安装到 Client 的文件：运行时、插件或模型。
+
+`[[pipelines]]` 和 `[[entries]]` 不接受 `files`、`required_nodes` 等其它组字段；`[[assets]]` 也不发布管线。未知字段或放错组的字段会在加载时直接报错。目录不再识别旧的 `[[bundles]]` / `pipeline_files` 写法，不做兼容。
+
+`depends_on` 可在 `[[pipelines]]`、`[[assets]]` 中使用（`[[entries]]` 必填），按 `name` 引用同一目录中任意一组的包，支持前向引用和多层依赖。
+
+`[[assets.files]]` 的字段：
+
 - `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。Python wheel 只接受 PyPI 的 `https://files.pythonhosted.org/packages/.../<原文件名>.whl` 直链，不接受 `token_env`、查询参数或重定向。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
 - `sha256` 必填，64 位小写十六进制。GitHub Release API 可查看 `assets[].digest`；HF LFS 文件可查 `https://huggingface.co/api/models/<组织>/<仓库>?blobs=true` 中的 `siblings[].lfs.sha256`。普通 Git `blobId` 不是文件 SHA-256。也可用 `Get-FileHash -Algorithm SHA256` 核对可信本地副本。
 - `path` 使用 `/`，相对**目标 Agent 的 `agent.root`**，不是 Server 路径。支持[允许的模型和输入目录](lan-deployment.md#2-可共享内容)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
-- `pipeline_files` 可选，放在对应 `[[bundles]]` 下、首个 `[[bundles.files]]` 之前。明确列出相对于**资源目录 TOML** 的 ComfyUI 管线 JSON。Server 校验、规范化后分发，不扫描任意工作流目录。纯运行时或纯模型包不发布管线。
 - 上游鉴权只在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
-- `depends_on` 在 `[[bundles]]` 内按名称引用同一目录的其他包。可以与文件和管线一起使用，也可以只声明依赖，组成一个整套安装包。
 
 ### 资源包依赖
 
 在 Web「客户端 → 资源部署」中，Server 目录按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../server/examples/comfyui/README.md#给在线-client-部署)。
 
-例如，目录中已有 `comfyui-nvidia`、`comfyui-gguf` 和 `qwen-image-2.1-models`。用 `pipeline_files` 单独声明工作流，`depends_on` 指向模型包；再加一个首次装机入口。已有环境和插件的 Client 选 `qwen-image-2.1`，空白 Windows NVIDIA 机器选 `qwen-image-2.1-nvidia`：
+例如，目录中已有 `comfyui-nvidia`、`comfyui-gguf` 和 `qwen-image-2.1-models`。在 `[[pipelines]]` 声明工作流并用 `depends_on` 指向模型包，在 `[[entries]]` 加一个首次装机入口。已有环境和插件的 Client 选 `qwen-image-2.1`，空白 Windows NVIDIA 机器选 `qwen-image-2.1-nvidia`：
 
 ```toml
-[[bundles]]
+[[pipelines]]
 name = 'qwen-image-2.1'
 version = '1.0.0'
+file = 'pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json'
 depends_on = ['qwen-image-2.1-models']
-pipeline_files = ['pipelines/image/qwen-image-2-1-t2i-gguf-prompt.pipeline.json']
 
-[[bundles]]
+[[entries]]
 name = 'qwen-image-2.1-nvidia'
 version = '1.0.0'
 depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
@@ -106,7 +116,7 @@ comfy-data/                              # agent.root，不存在时创建
   .mahoujin/                             # 激活记录、文件索引和下载分片
 ```
 
-Server 从 `[[bundles.files]]` 的路径和 SHA-256 生成运行时与插件清单。Client 校验中心签名与文件摘要，仅在分配包含该运行时时启用固定启动器。运行时必须与 `resource.portable` 一致。Client 在隔离目录解压，拒绝路径越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，不覆盖已有安装。仅支持样例的 Windows 便携目录布局。内置启动器复核安装标记、`python_embeded/python.exe` 和 `ComfyUI/main.py`，固定 `--base-directory` 到本机数据根。
+Server 从 `[[assets.files]]` 的路径和 SHA-256 生成运行时与插件清单。Client 校验中心签名与文件摘要，仅在分配包含该运行时时启用固定启动器。运行时必须与 `profile.portable` 一致。Client 在隔离目录解压，拒绝路径越界、链接、超过 30 万项或总展开大小超过 64 GiB 的包，不覆盖已有安装。仅支持样例的 Windows 便携目录布局。内置启动器复核安装标记、`python_embeded/python.exe` 和 `ComfyUI/main.py`，固定 `--base-directory` 到本机数据根。
 
 使用已有 ComfyUI 时，由外部管理该进程，端口须与中心策略相同。只选不含运行时的包，并在 Client 设置本机数据根。
 
@@ -129,7 +139,7 @@ root = 'D:\Tools\ComfyUI\ComfyUI'
 
 ### 添加其他插件
 
-1. 参考示例的 `[[bundles]]`，声明 `name`、`version`、`required_nodes = ['节点的 class_type']`。同一包中用 `[[bundles.files]]` 列出 `plugins/<插件名>/plugin.zip` 和每个 `plugins/<插件名>/<原文件名>.whl`。每个文件均需 `url` 和 `sha256`。GitHub 源码 ZIP 允许一层仓库顶层目录，插件根必须有 `__init__.py`。不接受链接、越界路径、自带 `prestartup_script.py` 或 `.mahoujin-*` 安装保留项。插件 ZIP 最多展开 1 GiB，每个插件的 wheel 合计最多展开 4 GiB。
+1. 参考示例的 `[[assets]]`，声明 `name`、`version`、`required_nodes = ['节点的 class_type']`。同一资源块中用 `[[assets.files]]` 列出 `plugins/<插件名>/plugin.zip` 和每个 `plugins/<插件名>/<原文件名>.whl`。每个文件均需 `url` 和 `sha256`。GitHub 源码 ZIP 允许一层仓库顶层目录，插件根必须有 `__init__.py`。不接受链接、越界路径、自带 `prestartup_script.py` 或 `.mahoujin-*` 安装保留项。插件 ZIP 最多展开 1 GiB，每个插件的 wheel 合计最多展开 4 GiB。
 2. 以目标平台、Python 版本和运行时已有包为基准，在隔离环境确认缺少的直接及间接依赖。可从 `https://pypi.org/pypi/<包名>/<版本>/json` 的 `urls[]` 核对 `filename`、`url`、`digests.sha256`。**不会自动解析远端 requirements、运行 install.py、从源码构建或联网补依赖**。没有兼容 wheel、需要额外启动脚本或自定义安装器的插件，请先手工准备环境。
 3. 将插件、离线依赖和所需节点一起写入中心目录。Client 复核文件后用本机 Python 调用隔离模式的 pip，固定 `--no-index --no-deps --only-binary=:all: --require-hashes --target`，锁文件由 Client 生成。安装在暂存目录完成后再移入 `custom_nodes/`，不写入便携版 `site-packages`，不覆盖手工安装。固定的本地启动钩子将 `.mahoujin-deps` 追加到搜索路径，优先使用运行时已有包，不处理 `.pth`。**这是磁盘隔离，不是进程沙箱**：插件会在 ComfyUI 进程内运行，多插件的同名依赖可能冲突。只授权审查过的代码。
 

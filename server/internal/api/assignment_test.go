@@ -23,7 +23,7 @@ func testCatalog(t *testing.T, resource string, defs ...model.PipelineInput) *ca
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("TEST_CATALOG_KEY", testSyncKey)
-	config := "key_env='TEST_CATALOG_KEY'\n[resource]\nid='" + resource + "'\n"
+	config := "key_env='TEST_CATALOG_KEY'\n[profile]\nid='" + resource + "'\n"
 	for _, def := range defs {
 		filename := def.Name + ".json"
 		data, err := json.Marshal(def)
@@ -33,7 +33,7 @@ func testCatalog(t *testing.T, resource string, defs ...model.PipelineInput) *ca
 		if err := os.WriteFile(filepath.Join(dir, filename), data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		config += "[[bundles]]\nname='" + def.Name + "'\nversion='1'\npipeline_files=['" + filename + "']\n"
+		config += "[[pipelines]]\nname='" + def.Name + "'\nversion='1'\nfile='" + filename + "'\n"
 	}
 	path := filepath.Join(dir, "catalog.toml")
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
