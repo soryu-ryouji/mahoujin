@@ -34,13 +34,44 @@ func (s *Scheduler) SetHistoryRetentionDays(days int) {
 }
 
 func (s *Scheduler) DeleteJob(ctx context.Context, id string) (CleanupResult, error) {
+	return s.DeleteJobs(ctx, []string{id})
+}
+
+func (s *Scheduler) DeleteJobs(ctx context.Context, ids []string) (CleanupResult, error) {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
-	candidate, err := s.store.JobCleanup(ctx, id)
+	candidates, err := s.store.JobCleanups(ctx, ids)
 	if err != nil {
 		return CleanupResult{}, err
 	}
-	return s.deleteJobCandidates(ctx, []store.JobCleanup{candidate})
+	return s.deleteJobCandidates(ctx, candidates)
+}
+
+func (s *Scheduler) DeleteArtifacts(ctx context.Context, ids []string) (CleanupResult, error) {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
+	if len(ids) == 0 {
+		return CleanupResult{}, nil
+	}
+	items, err := s.store.ArtifactCleanups(ctx, ids)
+	if err != nil {
+		return CleanupResult{}, err
+	}
+	var manifest cleanupManifest
+	for _, item := range items {
+		if err := s.validateArtifactPath(item.JobID, item.StoragePath); err != nil {
+			return CleanupResult{}, err
+		}
+		relative, err := filepath.Rel(s.dataDir, item.StoragePath)
+		if err != nil {
+			return CleanupResult{}, err
+		}
+		manifest.Artifacts = append(manifest.Artifacts, item.ID)
+		manifest.Files = append(manifest.Files, relative)
+	}
+	return s.commitCleanup(manifest, nil, CleanupResult{Artifacts: len(items)}, func() error {
+		return s.store.DeleteArtifacts(ctx, items)
+	})
 }
 
 func (s *Scheduler) PruneJobs(ctx context.Context, cutoff time.Time, limit int) (CleanupResult, error) {
@@ -56,8 +87,9 @@ func (s *Scheduler) PruneJobs(ctx context.Context, cutoff time.Time, limit int) 
 const cleanupManifestName = "manifest.json"
 
 type cleanupManifest struct {
-	Jobs  []string `json:"jobs"`
-	Files []string `json:"files"`
+	Jobs      []string `json:"jobs,omitempty"`
+	Artifacts []string `json:"artifacts,omitempty"` // mutually exclusive with Jobs; one ID per file
+	Files     []string `json:"files"`
 }
 
 type stagedCleanupFile struct {
@@ -65,7 +97,8 @@ type stagedCleanupFile struct {
 	staged   string
 }
 
-func (s *Scheduler) deleteJobCandidates(ctx context.Context, candidates []store.JobCleanup) (result CleanupResult, returnErr error) {
+func (s *Scheduler) deleteJobCandidates(ctx context.Context, candidates []store.JobCleanup) (CleanupResult, error) {
+	var result CleanupResult
 	if len(candidates) == 0 {
 		return result, nil
 	}
@@ -110,7 +143,6 @@ func (s *Scheduler) deleteJobCandidates(ctx context.Context, candidates []store.
 		originalPaths = append(originalPaths, path, path+".json")
 		inputContentPaths[path] = true
 	}
-	batchDir := filepath.Join(s.dataDir, ".cleanup", ids.New("history"))
 	manifest := cleanupManifest{Jobs: jobIDs, Files: make([]string, 0, len(originalPaths))}
 	for _, original := range originalPaths {
 		relative, err := filepath.Rel(s.dataDir, original)
@@ -119,6 +151,15 @@ func (s *Scheduler) deleteJobCandidates(ctx context.Context, candidates []store.
 		}
 		manifest.Files = append(manifest.Files, relative)
 	}
+	result.Jobs = len(jobIDs)
+	return s.commitCleanup(manifest, inputContentPaths, result, func() error {
+		return s.store.DeleteJobs(ctx, jobIDs)
+	})
+}
+
+// Stage both kinds of cleanup using the same durable manifest and rollback.
+func (s *Scheduler) commitCleanup(manifest cleanupManifest, inputContentPaths map[string]bool, counts CleanupResult, commit func() error) (result CleanupResult, returnErr error) {
+	batchDir := filepath.Join(s.dataDir, ".cleanup", ids.New("history"))
 	entries, err := s.cleanupEntries(batchDir, manifest)
 	if err != nil {
 		return CleanupResult{}, err
@@ -155,25 +196,29 @@ func (s *Scheduler) deleteJobCandidates(ctx context.Context, candidates []store.
 		if err != nil {
 			return CleanupResult{}, err
 		}
+		if len(manifest.Artifacts) > 0 && !info.Mode().IsRegular() {
+			return CleanupResult{}, errors.New("产物不是普通文件，拒绝删除")
+		}
 		if err := os.Rename(entry.original, entry.staged); err != nil {
 			return CleanupResult{}, fmt.Errorf("暂存历史文件 %s 失败: %w", entry.original, err)
 		}
 		staged = append(staged, entry)
-		if info.Mode().IsRegular() && inputContentPaths[entry.original] {
-			result.InputFiles++
-			result.ReclaimedBytes += info.Size()
+		if len(manifest.Artifacts) > 0 {
+			counts.ReclaimedBytes += info.Size()
+		} else if info.Mode().IsRegular() && inputContentPaths[entry.original] {
+			counts.InputFiles++
+			counts.ReclaimedBytes += info.Size()
 		}
 	}
 
-	if err := s.store.DeleteJobs(ctx, jobIDs); err != nil {
+	if err := commit(); err != nil {
 		return CleanupResult{}, err
 	}
 	committed = true
-	result.Jobs = len(jobIDs)
 	if err := discardCleanupBatch(batchDir, entries); err != nil {
 		s.logger.Warn("清除已提交的历史暂存文件失败", "path", batchDir, "error", err)
 	}
-	return result, nil
+	return counts, nil
 }
 
 func writeCleanupManifest(batchDir string, manifest cleanupManifest) error {
@@ -243,8 +288,8 @@ func discardCleanupBatch(batchDir string, entries []stagedCleanupFile) error {
 }
 
 // RecoverHistoryCleanup resolves batches interrupted by a process crash. The
-// SQLite transaction is authoritative: existing jobs need their files back;
-// absent jobs mean the deletion committed and staged files can be discarded.
+// SQLite transaction is authoritative. For artifact-only cleanup the job
+// deliberately survives, so only the selected artifact rows indicate commit.
 func (s *Scheduler) RecoverHistoryCleanup(ctx context.Context) error {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
@@ -280,8 +325,22 @@ func (s *Scheduler) RecoverHistoryCleanup(ctx context.Context) error {
 			return err
 		}
 		present := 0
-		for _, id := range manifest.Jobs {
-			if _, err := s.store.GetJob(ctx, id); err == nil {
+		targets := manifest.Jobs
+		if len(manifest.Artifacts) > 0 {
+			targets = manifest.Artifacts
+		}
+		for i, id := range targets {
+			var err error
+			if len(manifest.Artifacts) > 0 {
+				var item store.StoredArtifact
+				item, err = s.store.GetArtifact(ctx, id)
+				if err == nil && filepath.Clean(item.StoragePath) != entries[i].original {
+					return errors.New("待恢复的产物路径与数据库不一致")
+				}
+			} else {
+				_, err = s.store.GetJob(ctx, id)
+			}
+			if err == nil {
 				present++
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
@@ -292,7 +351,7 @@ func (s *Scheduler) RecoverHistoryCleanup(ctx context.Context) error {
 			if err := discardCleanupBatch(batchDir, entries); err != nil {
 				return err
 			}
-		case present == len(manifest.Jobs):
+		case present == len(targets):
 			if err := restoreCleanupFiles(entries); err != nil {
 				return err
 			}
@@ -324,7 +383,12 @@ func removeIncompleteCleanupBatch(batchDir string) error {
 }
 
 func (s *Scheduler) cleanupEntries(batchDir string, manifest cleanupManifest) ([]stagedCleanupFile, error) {
-	if len(manifest.Jobs) == 0 {
+	artifactsOnly := len(manifest.Artifacts) > 0
+	if artifactsOnly {
+		if len(manifest.Jobs) != 0 || len(manifest.Artifacts) != len(manifest.Files) {
+			return nil, errors.New("产物清理 manifest 不得混入任务，产物与文件必须一一对应")
+		}
+	} else if len(manifest.Jobs) == 0 {
 		return nil, errors.New("历史清理 manifest 没有任务 ID")
 	}
 	jobDirectories := map[string]bool{}
@@ -342,7 +406,9 @@ func (s *Scheduler) cleanupEntries(batchDir string, manifest cleanupManifest) ([
 		}
 		original := filepath.Join(s.dataDir, clean)
 		allowed := jobDirectories[original]
-		if !allowed && filepath.Dir(original) == filepath.Join(s.dataDir, "job-files") {
+		if artifactsOnly {
+			allowed = s.validArtifactEntry(original, manifest.Artifacts[index])
+		} else if !allowed && filepath.Dir(original) == filepath.Join(s.dataDir, "job-files") {
 			name := filepath.Base(original)
 			id := strings.TrimSuffix(name, ".json")
 			allowed = jobfiles.ValidID(id) && (name == id || name == id+".json")
@@ -353,6 +419,27 @@ func (s *Scheduler) cleanupEntries(batchDir string, manifest cleanupManifest) ([
 		entries = append(entries, stagedCleanupFile{original: original, staged: filepath.Join(batchDir, fmt.Sprintf("file-%06d", index))})
 	}
 	return entries, nil
+}
+
+// saveArtifact writes jobs/<jobID>/<artifactID>[.<ext>]. Reject directory
+// substitutions, links and any attempt to stage a job directory or an input.
+func (s *Scheduler) validArtifactEntry(path, id string) bool {
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	jobs := filepath.Join(s.dataDir, "jobs")
+	if !validJobPathElement(id) || filepath.Dir(dir) != jobs || !validJobPathElement(filepath.Base(dir)) ||
+		(name != id && strings.TrimSuffix(name, filepath.Ext(name)) != id) {
+		return false
+	}
+	for _, parent := range []string{jobs, dir} {
+		info, err := os.Lstat(parent)
+		if os.IsNotExist(err) {
+			return true
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func validJobPathElement(id string) bool {

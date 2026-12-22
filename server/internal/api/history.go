@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
 )
 
@@ -21,6 +22,49 @@ func (a *API) handleDeleteJob(writer http.ResponseWriter, request *http.Request)
 	}
 	a.logger.Info("任务历史已删除", "job_id", id, "artifacts", result.Artifacts, "input_files", result.InputFiles, "reclaimed_bytes", result.ReclaimedBytes)
 	writer.WriteHeader(http.StatusNoContent)
+}
+
+// Separate routes keep artifact-only cleanup from ever defaulting to deleting
+// job records, even if a caller omits a field or sends an empty selection.
+func (a *API) handleBatchDelete(artifactsOnly bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.scheduler == nil {
+			writeError(w, http.StatusServiceUnavailable, "cleanup_unavailable", "任务清理服务不可用")
+			return
+		}
+		var input struct {
+			IDs []string `json:"ids"`
+		}
+		if err := decodeJSON(w, r, &input); err != nil {
+			a.handleError(w, err)
+			return
+		}
+		if len(input.IDs) < 1 || len(input.IDs) > 500 {
+			a.handleError(w, invalid("每批请选择 1–500 项"))
+			return
+		}
+		seen := make(map[string]bool, len(input.IDs))
+		for _, id := range input.IDs {
+			if !namePattern.MatchString(id) || seen[id] {
+				a.handleError(w, invalid("选择中包含无效或重复的 ID"))
+				return
+			}
+			seen[id] = true
+		}
+		var result scheduler.CleanupResult
+		var err error
+		if artifactsOnly {
+			result, err = a.scheduler.DeleteArtifacts(r.Context(), input.IDs)
+		} else {
+			result, err = a.scheduler.DeleteJobs(r.Context(), input.IDs)
+		}
+		if err != nil {
+			a.handleJobCleanupError(w, err)
+			return
+		}
+		a.logger.Info("已删除所选历史", "jobs", result.Jobs, "artifacts", result.Artifacts, "input_files", result.InputFiles, "reclaimed_bytes", result.ReclaimedBytes)
+		writeJSON(w, http.StatusOK, result)
+	}
 }
 
 func (a *API) handlePruneJobs(writer http.ResponseWriter, request *http.Request) {

@@ -14,6 +14,7 @@ const previewOpen = ref(false)
 const previewLoading = ref(false)
 const previewError = ref('')
 const downloading = ref(false)
+let disposed = false
 
 const isImage = computed(() => props.artifact.mediaType.startsWith('image/'))
 const isAudio = computed(() => props.artifact.mediaType.startsWith('audio/'))
@@ -33,8 +34,10 @@ async function loadPreview() {
   previewLoading.value = true
   previewError.value = ''
   try {
-    blob.value = await fetchArtifact(props.artifact.url)
-    objectUrl.value = URL.createObjectURL(blob.value)
+    const content = await fetchArtifact(props.artifact.url)
+    if (disposed) return
+    blob.value = content
+    objectUrl.value = URL.createObjectURL(content)
   } catch (error) {
     previewError.value = errorMessage(error)
   } finally {
@@ -62,6 +65,7 @@ async function download() {
 }
 
 onBeforeUnmount(() => {
+  disposed = true
   if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
 })
 </script>
@@ -69,6 +73,7 @@ onBeforeUnmount(() => {
 <template>
   <article class="artifact-item">
     <div class="artifact-item__summary">
+      <slot name="selection" />
       <div class="artifact-item__icon"><component :is="icon" :size="21" /></div>
       <div class="artifact-item__meta">
         <strong :title="artifact.name">{{ artifact.name }}</strong>

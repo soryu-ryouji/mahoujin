@@ -71,6 +71,12 @@ export const jobsApi = {
   get: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}`),
   cancel: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   remove: (id: string) => request<void>(`/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  removeMany: (ids: string[]) => request<CleanupResult>('/jobs/batch-delete', {
+    method: 'POST', body: JSON.stringify({ ids }),
+  }),
+  removeArtifacts: (ids: string[]) => request<CleanupResult>('/artifacts/batch-delete', {
+    method: 'POST', body: JSON.stringify({ ids }),
+  }),
   prune: (olderThanDays: number) => request<CleanupResult>('/jobs/prune', {
     method: 'POST', body: JSON.stringify({ olderThanDays }),
   }),

@@ -165,6 +165,8 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
 | `DELETE /api/v1/jobs/{id}` | 永久删除终态任务、产物及不再被引用的输入文件；保留恢复名额时返回 `409` |
+| `POST /api/v1/artifacts/batch-delete` | 按 `{"ids":["<产物 ID>","<产物 ID>"]}` 仅删除所选产物，保留任务与输入文件 |
+| `POST /api/v1/jobs/batch-delete` | 按 `{"ids":["<任务 ID>","<任务 ID>"]}` 删除指定终态任务、产物与不再引用的输入文件 |
 | `POST /api/v1/jobs/prune` | 按 `{"olderThanDays":30,"limit":500}` 批量清理终态历史；天数 1-36500，limit 1-1000 |
 | `GET /api/v1/artifacts/{id}/content` | 下载产物，支持 Range |
 
@@ -205,10 +207,11 @@ ComfyUI 取消会先检查 `/queue`：仅删除目标 pending prompt；只有目
 
 ### 历史清理
 
-- Web 的“客户端”页可删除离线 Client；“任务”页可删除单个终态任务，或按保留天数批量清理。删除均不可撤销。
+- Web 的“客户端”页可删除离线 Client；“任务”页可按任务多选或按保留天数批量清理。仅清理文件时选择「仅删除产物」，也可在任务详情勾选个别产物。删除均不可撤销。
+- 两个 `batch-delete` 接口仅接受 1–500 个不重复的 ID，返回 `jobs`、`artifacts`、`inputFiles`、`reclaimedBytes`。任一目标不存在（404）、对应任务未结束或仍持有恢复名额（409）时整批不删除。仅删产物不会重置幂等键，同一键再次提交仍返回原任务。
 - 自动清理默认关闭。设置 `history_retention_days = 30` 后，Server 每小时清理一批完成时间超过 30 天的终态任务，每批最多 500 个。
 - 清理会同时删除 `data/jobs/<jobId>/` 下的产物和不再被其他任务引用的 `job-files` 输入文件，不会删除仍被引用的共享输入。
-- 文件先移入带 manifest 的 `data/.cleanup/` 暂存批次，SQLite 删除成功后逐个清除，最后移除 manifest；暂存或数据库操作失败会恢复文件。Server 启动时会自动恢复崩溃前未提交的批次，或继续清除已提交的批次。清理不解除 `host_blocks`，也不能删除排队、运行中或仍持有恢复名额的任务。
+- 文件先移入带 manifest 的 `data/.cleanup/` 暂存批次，SQLite 删除成功后逐个清除，最后移除 manifest；暂存或数据库操作失败会恢复文件。只删产物时，恢复以产物记录而非任务记录为准。Server 启动时会自动恢复崩溃前未提交的批次，或继续清除已提交的批次。清理不解除 `host_blocks`，也不能删除排队、运行中或仍持有恢复名额的任务。
 
 ## 日志
 

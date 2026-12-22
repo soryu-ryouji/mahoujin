@@ -110,6 +110,16 @@ describe('API client', () => {
     expect(headers.get('Authorization')).toBe('Bearer artifact-token')
   })
 
+  it('keeps job and artifact batch deletions on distinct authenticated routes', async () => {
+    storeToken('admin-token')
+    fetchMock.mockImplementation(async () => jsonResponse({ jobs: 0, artifacts: 2, inputFiles: 0, reclaimedBytes: 80 }))
+    await jobsApi.removeArtifacts(['a', 'b'])
+    await jobsApi.removeMany(['one', 'two'])
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/v1/artifacts/batch-delete', expect.objectContaining({ method: 'POST', body: '{"ids":["a","b"]}' }))
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/jobs/batch-delete', expect.objectContaining({ method: 'POST', body: '{"ids":["one","two"]}' }))
+    expect(fetchMock.mock.calls[0][1].headers.get('Authorization')).toBe('Bearer admin-token')
+  })
+
   it('encodes cleanup endpoint identities and prune options', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
     await clientsApi.remove('client/a')

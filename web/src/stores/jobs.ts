@@ -12,6 +12,8 @@ export const useJobsStore = defineStore('jobs', () => {
   const error = ref('')
   const loaded = ref(false)
   const hasItems = computed(() => items.value.length > 0)
+  let listRequest = 0
+  let detailRequest = 0
 
   function replace(job: Job) {
     const index = items.value.findIndex((item) => item.id === job.id)
@@ -21,28 +23,36 @@ export const useJobsStore = defineStore('jobs', () => {
   }
 
   async function load(status?: JobStatus, silent = false) {
+    const request = ++listRequest
     if (!silent) loading.value = true
     error.value = ''
     try {
-      items.value = await jobsApi.list(status)
+      const result = await jobsApi.list(status)
+      if (request !== listRequest) return
+      items.value = result
       if (selected.value) {
         selected.value = items.value.find((job) => job.id === selected.value?.id) ?? selected.value
       }
       loaded.value = true
     } catch (cause) {
+      if (request !== listRequest) return
       error.value = errorMessage(cause)
       if (!silent) throw cause
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
   async function loadDetail(id: string) {
+    const request = ++detailRequest
     detailLoading.value = true
     try {
-      selected.value = await jobsApi.get(id)
+      const job = await jobsApi.get(id)
+      if (request === detailRequest) selected.value = job
+    } catch (cause) {
+      if (request === detailRequest) throw cause
     } finally {
-      detailLoading.value = false
+      if (request === detailRequest) detailLoading.value = false
     }
   }
 
@@ -52,13 +62,36 @@ export const useJobsStore = defineStore('jobs', () => {
     return job
   }
 
-  async function remove(id: string) {
-    await jobsApi.remove(id)
-    items.value = items.value.filter((job) => job.id !== id)
-    if (selected.value?.id === id) selected.value = null
+  // Discard polls that started before the deletion committed. They can arrive
+  // after the confirmation and otherwise put deleted thumbnails back on screen.
+  function invalidateReads() {
+    listRequest++
+    detailRequest++
+    loading.value = detailLoading.value = false
+  }
+
+  async function removeJobs(ids: string[]) {
+    if (ids.length === 1) await jobsApi.remove(ids[0])
+    else await jobsApi.removeMany(ids)
+    invalidateReads()
+    const removed = new Set(ids)
+    items.value = items.value.filter(job => !removed.has(job.id))
+    if (selected.value && removed.has(selected.value.id)) selected.value = null
+  }
+
+  async function removeArtifacts(ids: string[]) {
+    const result = await jobsApi.removeArtifacts(ids)
+    invalidateReads()
+    const removed = new Set(ids)
+    const withoutRemoved = (job: Job) => ({ ...job, artifacts: job.artifacts.filter(a => !removed.has(a.id)) })
+    items.value = items.value.map(withoutRemoved)
+    if (selected.value) selected.value = withoutRemoved(selected.value)
+    return result
   }
 
   function clearSelected() {
+    detailRequest++
+    detailLoading.value = false
     selected.value = null
   }
 
@@ -73,7 +106,8 @@ export const useJobsStore = defineStore('jobs', () => {
     load,
     loadDetail,
     cancel,
-    remove,
+    removeJobs,
+    removeArtifacts,
     replace,
     clearSelected,
   }

@@ -87,6 +87,8 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", a.handleCancelJob)
 	mux.HandleFunc("DELETE /api/v1/jobs/{id}", a.handleDeleteJob)
 	mux.HandleFunc("POST /api/v1/jobs/prune", a.handlePruneJobs)
+	mux.HandleFunc("POST /api/v1/jobs/batch-delete", a.handleBatchDelete(false))
+	mux.HandleFunc("POST /api/v1/artifacts/batch-delete", a.handleBatchDelete(true))
 	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", a.handleArtifact)
 	mux.HandleFunc("POST /api/v1/files", a.handleUploadFile)
 	if webDir != "" {

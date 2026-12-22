@@ -1,8 +1,12 @@
+<script lang="ts">
+// A confirmation can open on top of the job detail. Escape must only close
+// the topmost dialog, and scrolling stays locked until both have closed.
+const openModals: symbol[] = []
+</script>
+
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
-
-const openModals: symbol[] = []
 
 const props = withDefaults(
   defineProps<{

@@ -18,7 +18,7 @@ type JobCleanup struct {
 }
 
 func (s *Store) JobCleanup(ctx context.Context, id string) (JobCleanup, error) {
-	job, err := s.GetJob(ctx, id)
+	job, err := scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id = ?`, id))
 	if err != nil {
 		return JobCleanup{}, err
 	}
@@ -61,6 +61,10 @@ ORDER BY finished_at, id`
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	return s.JobCleanups(ctx, ids)
+}
+
+func (s *Store) JobCleanups(ctx context.Context, ids []string) ([]JobCleanup, error) {
 	candidates := make([]JobCleanup, 0, len(ids))
 	for _, id := range ids {
 		candidate, err := s.JobCleanup(ctx, id)
@@ -70,6 +74,74 @@ ORDER BY finished_at, id`
 		candidates = append(candidates, candidate)
 	}
 	return candidates, nil
+}
+
+// ArtifactCleanup contains only information resolved from SQLite, never a
+// client-supplied filename or path.
+type ArtifactCleanup struct {
+	ID, JobID, StoragePath string
+}
+
+func (s *Store) ArtifactCleanups(ctx context.Context, ids []string) ([]ArtifactCleanup, error) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.job_id, a.storage_path, j.status, j.slot_held
+FROM artifacts a JOIN jobs j ON j.id=a.job_id WHERE a.id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ArtifactCleanup, 0, len(ids))
+	for rows.Next() {
+		var item ArtifactCleanup
+		var status model.JobStatus
+		var held bool
+		if err := rows.Scan(&item.ID, &item.JobID, &item.StoragePath, &status, &held); err != nil {
+			return nil, err
+		}
+		if !status.Terminal() {
+			return nil, ErrJobActive
+		}
+		if held {
+			return nil, ErrJobSlotHeld
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != len(ids) {
+		return nil, ErrNotFound
+	}
+	return items, nil
+}
+
+// Recheck both ownership and eligibility at commit. Any changed or missing
+// row rolls back the entire selection; job records and inputs are untouched.
+func (s *Store) DeleteArtifacts(ctx context.Context, items []ArtifactCleanup) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `DELETE FROM artifacts WHERE id=? AND job_id=? AND storage_path=?
+AND EXISTS (SELECT 1 FROM jobs WHERE id=artifacts.job_id AND slot_held=0 AND status IN ('succeeded','failed','cancelled'))`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, item := range items {
+		result, err := stmt.ExecContext(ctx, item.ID, item.JobID, item.StoragePath)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(result); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // DeleteJobs deletes a validated batch and cascades artifact rows. The caller

@@ -10,7 +10,7 @@ import type { Artifact, Job } from '../types'
 import { coverArt } from '../utils/coverArt'
 import { formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 
-const props = defineProps<{ job: Job; audioPlaying?: boolean; audioLoading?: boolean; audioActive?: boolean; audioCurrent?: number; audioDuration?: number }>()
+const props = defineProps<{ job: Job; selecting?: boolean; audioPlaying?: boolean; audioLoading?: boolean; audioActive?: boolean; audioCurrent?: number; audioDuration?: number }>()
 const emit = defineEmits<{ open: [job: Job]; preview: [job: Job]; toggleAudio: [job: Job]; seekAudio: [seconds: number] }>()
 const { downloading, download } = useArtifactDownload()
 
@@ -27,7 +27,7 @@ const audioArtifact = computed<Artifact | undefined>(() =>
 )
 const previewArtifact = computed(() => imageArtifact.value ?? videoArtifact.value)
 const audioOnly = computed(() => Boolean(audioArtifact.value) && !previewArtifact.value)
-const mediaInteractive = computed(() => Boolean(previewArtifact.value || audioOnly.value))
+const mediaInteractive = computed(() => !props.selecting && Boolean(previewArtifact.value || audioOnly.value))
 const hasAudio = computed(() => Boolean(audioArtifact.value))
 const artifactCount = computed(() => props.job.artifacts.length)
 const extraCount = computed(() => Math.max(0, artifactCount.value - 1))
@@ -83,8 +83,8 @@ function downloadPrimary() {
       :tabindex="mediaInteractive ? 0 : undefined"
       :aria-label="mediaInteractive ? mediaLabel : undefined"
       @click="mediaInteractive && activateMedia()"
-      @keydown.enter="mediaInteractive && activateMedia()"
-      @keydown.space.prevent="mediaInteractive && activateMedia()"
+      @keydown.enter.self="mediaInteractive && activateMedia()"
+      @keydown.space.self.prevent="mediaInteractive && activateMedia()"
     >
       <img v-if="objectUrl" :src="objectUrl" :alt="imageArtifact?.name || job.pipeline" loading="lazy" />
       <div v-else-if="audioOnly" class="job-card__audio">
@@ -107,7 +107,8 @@ function downloadPrimary() {
       </div>
       <StatusBadge class="job-card__status" :status="job.status" :label="jobStatusLabels[job.status]" />
       <span v-if="extraCount" class="job-card__count">+{{ extraCount }}</span>
-      <span v-if="previewArtifact" class="job-card__zoom"><Maximize2 :size="13" /></span>
+      <slot v-if="selecting" name="selection" />
+      <span v-else-if="previewArtifact" class="job-card__zoom"><Maximize2 :size="13" /></span>
     </div>
     <div class="job-card__body">
       <div v-if="hasAudio" class="job-card__progress-slot">
