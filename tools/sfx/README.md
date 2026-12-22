@@ -13,12 +13,7 @@
 
 ## 提交
 
-```powershell
-python skills/mahoujin/scripts/mahoujin.py generate `
-  --pipeline comfyui-stable-audio-sfx `
-  --input tools/sfx/test.input.json `
-  --output-dir output/sfx
-```
+通过 [Mahoujin HTTP API](../../skills/mahoujin/references/api.md) 提交 `POST /api/v1/jobs`。`pipeline` 为 `comfyui-stable-audio-sfx`，`input` 可用 [test.input.json](test.input.json) 的内容。参见[完整请求体示例](../../skills/mahoujin/references/comfyui.md#stable-audio-音效--mp3)。
 
 input 字段：
 
@@ -26,7 +21,7 @@ input 字段：
 |---|---|
 | `prompt` | 英文音效描述，写材质和动作，例如 `glass bottle breaking on concrete, close mic` |
 | `negative` | 排除项，可空字符串 |
-| `seconds` | 目标时长（1～47 秒），短音效常用 0.5～2 |
+| `seconds` | 目标时长（1～47 秒），短音效可用 1～2 秒 |
 | `seed` | 随机种子，数字 |
 | `title` | 产物文件名前缀 |
 

@@ -190,6 +190,17 @@ class MahoujinCliTest(unittest.TestCase):
         self.assertEqual(job["pipelineRevision"], "abc")
         self.assertEqual(job["input"]["audio"], "data:audio/wav;base64,UklGRg==")
 
+    def test_qwen_example_uses_prompt_only_schema(self) -> None:
+        example = SCRIPT.parent.parent / "examples" / "comfyui-txt2img.input.json"
+        code, out, err = self.run_cli(
+            "submit", "--pipeline", "comfyui-qwen-image-2-1-t2i-gguf-prompt", "--input", str(example),
+        )
+        self.assertEqual(code, 0, err)
+        fields = json.loads(out)["input"]
+        self.assertEqual(set(fields), {"prompt", "negative", "width", "height", "seed"})
+        self.assertTrue(fields["prompt"])
+        self.assertIsInstance(fields["seed"], int)
+
     def test_generate_waits_and_downloads(self) -> None:
         code, stdout, _stderr = self.run_cli(
             "generate", "--pipeline", "comfyui-stable-audio-sfx",
@@ -234,17 +245,26 @@ class MahoujinCliTest(unittest.TestCase):
     def test_cli_embeds_reference_image(self) -> None:
         reference = Path(self.temp.name) / "reference.png"
         reference.write_bytes(b"\x89PNG\r\n\x1a\nfake")
-        code, _stdout, _stderr = self.run_cli(
-            "submit", "--pipeline", "comfyui-trellis2-game-3d",
-            "--input-json", '{"note":"keep"}',
-            "--image", str(reference), "--title", "axe",
-            "--idempotency-key", "image-test-key",
+        for pipeline in ("comfyui-trellis2-game-3d", "comfyui-trellis2-image-to-3d"):
+            with self.subTest(pipeline=pipeline):
+                code, out, err = self.run_cli(
+                    "submit", "--pipeline", pipeline, "--image", str(reference), "--title", "axe",
+                )
+                self.assertEqual(code, 0, err)
+                job = json.loads(out)
+                self.assertEqual(job["pipeline"], pipeline)
+                self.assertEqual(set(job["input"]), {"image", "title"})
+                self.assertTrue(job["input"]["image"].startswith("data:image/png;base64,"))
+                self.assertEqual(job["input"]["title"], "axe")
+
+    def test_reference_image_preserves_other_input_fields(self) -> None:
+        reference = Path(self.temp.name) / "reference.png"
+        reference.write_bytes(b"fake")
+        code, out, err = self.run_cli(
+            "submit", "--pipeline", "mock-image", "--input-json", '{"note":"keep"}', "--image", str(reference),
         )
-        self.assertEqual(code, 0)
-        job = self.server.state.jobs["job-test"]
-        self.assertTrue(job["input"]["image"].startswith("data:image/png;base64,"))
-        self.assertEqual(job["input"]["title"], "axe")
-        self.assertEqual(job["input"]["note"], "keep")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["input"]["note"], "keep")
 
     def test_file_data_url_rejects_missing_and_oversize(self) -> None:
         with self.assertRaises(mahoujin.MahoujinError):

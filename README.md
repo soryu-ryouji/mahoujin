@@ -32,12 +32,18 @@ client/     独立 Go module，目标机器资源配置、GPU 心跳与执行驱
 contracts/  server/client 跨语言心跳协议、执行协议与契约测试样例
 logging/    Server 和 Client 共用的日志格式与级别配置
 web/        Vue 3 + TypeScript 响应式控制台
-skills/     可复制给其他 AI Agent 的 Mahoujin 调用技能、示例与脚本
+skills/     可独立分发给 AI Agent 的 HTTP 接口说明和请求示例
 ```
 
 ## AI Agent Skill
 
-[skills/mahoujin/](skills/mahoujin/SKILL.md) 面向不使用 MCP 的 AI Agent：通过中心 HTTP API 发现节点和管线、提交 ComfyUI 任务、等待并下载产物。整个 `skills/mahoujin/` 目录可以单独复制，附带 Python 标准库调用脚本、示例和本地模拟 Server 测试。
+[试用指南](skills/mahoujin/README.md) · [Agent 指令](skills/mahoujin/SKILL.md) · [HTTP 接口](skills/mahoujin/references/api.md) · [四条管线示例](skills/mahoujin/references/comfyui.md)
+
+`skills/mahoujin/` 只包含 Markdown。AI 可以自行选择 PowerShell、curl 或内置 HTTP 工具，不要求 Python、MCP 或专用客户端。固定 Server URL 和认证信息以 `SKILL.md` 为准，参考文档不使用另一套环境变量配置。更新安装时完整同步整个技能目录，避免入口与参考文档版本混用。
+
+分发时只压缩仓库中的 `mahoujin` 技能文件夹并保留 `references/`，不要打包个人安装目录。当前目录包含固定内网连接配置，仅限已授权的内网用户，不要公开发布。原生管理接口没有按试用者隔离权限，联机试用请使用隔离环境或受限网关。
+
+[可选 Python 命令行工具](tools/mahoujin-cli/README.md) 供手动调用和本地模拟测试使用，不属于 Skill。
 
 ## 组件准备与一键部署
 

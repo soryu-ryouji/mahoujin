@@ -1,144 +1,82 @@
-# Mahoujin HTTP API
+# Mahoujin HTTP 接口参考
 
-Base URL 为 `MAHOUJIN_URL`，例如 `http://192.168.1.10:8080`。除 `GET /api/v1/health` 外，下列管理接口都需要：
+Server URL 和认证信息统一使用 [Skill 入口](../SKILL.md#连接) 中的固定配置，不读取 `MAHOUJIN_URL` 或其他环境变量，也不改用生成节点地址。除健康检查外，受保护的请求（包括文件上传和下载）使用 `Authorization: Bearer <token>`。原生 Server 也接受 `X-API-Key`，二者选一。只向固定 Server 发送凭据，不跟随跨源重定向。JSON 使用 UTF-8；上传和下载的文件内容按二进制处理。
 
-```http
-Authorization: Bearer <MAHOUJIN_API_TOKEN>
+## 查询能力
+
+`GET /api/v1/pipelines` 返回 `{ "items": [...] }`。按需在结果中筛选 `kind`、`provider`，无需对每条管线单独请求。只保留候选管线的必要字段，不要向对话中转储无关目录。
+
+| 字段 | 含义 |
+|---|---|
+| `name`、`alias`、`description` | 调用名、可选显示名、用途说明。任务提交用 `name`。 |
+| `kind`、`provider` | 产物类型（如 `image`、`3d`、`audio`）及执行后端。 |
+| `inputSchema`、`outputs` | 输入契约、预期输出。核对必填项、类型、范围及是否接受额外字段。目录不提供工作流配置。 |
+| `revision` | 调用版本，可传给 `pipelineRevision`。 |
+| `onlineResources`、`uploadResources` | 在线资源数、可接收文件的在线资源数。忙碌的机器可能仍需排队。 |
+
+其他只读接口：`GET /api/v1/health` 检查服务，`GET /api/v1/summary` 查看统计，`GET /api/v1/providers` 查看后端能力，`GET /api/v1/clients` 查看客户端与 GPU，`GET /api/v1/nodes` 查看资源，`GET /api/v1/nodes/{id}/monitor` 查看节点监控。只在有权限且用户需要时查看。
+
+## 参考文件
+
+`POST /api/v1/files` 支持两种请求体：
+
+- `multipart/form-data`：字段名 `file`，附文件名和实际文件内容。
+- 原始文件字节：`Content-Type` 设为实际媒体类型，例如 `image/png`，`X-File-Name` 传文件名。
+
+成功返回 `201`，例如：
+
+```json
+{"id":"file_abc","name":"reference.png","mediaType":"image/png","size":1106832,"reference":"file:file_abc"}
 ```
 
-也支持 `X-API-Key`，但 Skill 脚本固定使用 Bearer。不要把 client token 当作管理 token。
-
-## 常用接口
-
-| 方法与路径 | 用途 |
-|---|---|
-| `GET /api/v1/health` | 无需鉴权的健康检查 |
-| `GET /api/v1/summary` | 客户端、主机、节点和任务统计 |
-| `GET /api/v1/clients` | 客户端在线状态、资源和 GPU 快照 |
-| `GET /api/v1/nodes` | 节点列表，返回 `{ "items": [...] }` |
-| `POST /api/v1/nodes/{id}/check` | 立即检查一个节点 |
-| `GET /api/v1/nodes/{id}/monitor` | 节点所属 client 的 GPU 快照 |
-| `GET /api/v1/providers` | Client 上报的后端及能力并集。派单需同一资源匹配，检查节点的 `capability` |
-| `GET /api/v1/jobs/{id}/pipeline` | 入队时固定的管线定义 |
-| `GET /api/v1/pipelines` | 一次返回Server 已确认的全部 `items`，包括调用名 `name`、可选的显示别名 `alias`、用途说明 `description`、输入输出契约、版本、资源状态、`onlineResources` 和 `uploadResources`，不含执行配置。提交任务使用 `name`，`alias` 仅用于显示 |
-| `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
-| `GET /api/v1/jobs?status=queued&limit=100` | 任务列表，limit 为 1～500 |
-| `GET /api/v1/jobs/{id}` | 任务详情和产物；加 `?wait=<秒>` 可等待终态 |
-| `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
-| `GET /api/v1/artifacts/{id}/content` | 下载已集中保存的产物，支持 Range |
-| `POST /api/v1/files` | 上传参考图等任务输入文件，返回 `file:<id>` |
-
-节点是否可调度同时取决于：`enabled=true`、`health="online"`、`blocked=false`，以及 `pipelines` 包含目标管线。不要只看 client 在线就提交未知管线。
+将完整 `reference` 用作输入值，不是 `id`、本地路径或网络 URL。也可在创建任务时直接传 `data:<媒体类型>;base64,<内容>`。两种方式的单文件上限均为 16 MiB；创建任务的整个 JSON 请求体上限为 32 MiB，内联编码会增加体积。只传管线允许且用户授权的文件。
 
 ## 创建任务
 
-请求头：
-
 ```http
+POST /api/v1/jobs HTTP/1.1
+Authorization: Bearer <token>
 Content-Type: application/json
-Idempotency-Key: <本次任务唯一且不超过 128 字符的键>
+Idempotency-Key: <本次请求的唯一键>
 ```
 
-请求体：
+请求体见 [四条管线示例](comfyui.md)。顶层字段：
+
+- `pipeline`：当前目录的 `name`。`input`：符合该管线契约的 JSON 对象，不是字符串或工作流定义。
+- `pipelineRevision`：可选，取自同一条管线的 `revision`；不填则按提交时的当前版本入队。
+- `maxAttempts`：可选，整数 1–5，默认 1。只有后端能确认任务未被远端接受时才可能重试，不是失败后自动重跑的次数。
+
+幂等键必填，建议使用不超过 128 字节的随机 ASCII 标识。首次创建返回 `202` 和任务对象；相同键、相同请求返回 `200` 和原任务。提交结果不确定时，保留原始请求体（包括原文件引用或原内联数据）、版本和幂等键，不要重传文件换引用后再重试。不同任务不得共用键。
+
+## 查询、等待、取消
+
+- `GET /api/v1/jobs/{id}` 返回任务对象。`?wait=30` 最多等 30 秒或到达终态；`wait` 为非负整数秒，上限 60。HTTP 超时应大于等待时间。若仍未结束，可继续查询同一 ID。
+- `GET /api/v1/jobs?status=running&limit=100` 返回 `items[]`，`limit` 为 1–500。原生列表可能包含他人的任务，仅在获准查看整个队列时使用。
+- `POST /api/v1/jobs/{id}/cancel` 无需请求体，仅在用户明确要求时取消指定任务，以返回状态为准。
+
+任务对象包含 `id`、`status`、`pipeline`、`pipelineRevision`、`nodeId`、`error`、`artifacts` 等字段。`queued`、`running` 是非终态；`succeeded`、`failed`、`cancelled` 是终态。HTTP 请求成功不代表推理成功。
+
+## 下载产物
+
+仅从 `succeeded` 任务的 `artifacts[]` 选取所需产物。单条记录示意：
 
 ```json
-{
-  "pipeline": "comfyui-stable-audio-sfx",
-  "input": {
-    "prompt": "bright metallic chime",
-    "negative": "",
-    "seconds": 2,
-    "seed": 12345,
-    "title": "sfx-test"
-  },
-  "maxAttempts": 1
-}
+{"id":"artifact_xyz","jobId":"job_abc","name":"coin.mp3","mediaType":"audio/mpeg","size":123456,"url":"/api/v1/artifacts/artifact_xyz/content"}
 ```
 
-`input` 必须是 JSON 对象；省略时等价于 `{}`。`maxAttempts` 默认 1，允许 1～5，但只有 Provider 确定远端未接受工作的错误才可能重试，不是通用失败重跑次数。
+`GET /api/v1/artifacts/{id}/content` 使用产物 ID，返回文件字节，支持 HTTP Range。也可使用服务返回的同源相对路径 `url`。不要向外部地址发送凭据。文件名不可作为路径直接拼接；拒绝目录穿越和未授权覆盖。核对完整文件大小与 `size`，中断时重新下载原产物，不重复创建任务。
 
-新任务返回 HTTP `202`。使用同一个幂等键和相同语义 JSON 重试返回 HTTP `200` 及原任务，不会重复生成；同一个键用于不同参数返回 `409 idempotency_conflict`。对象键顺序和空白不影响语义比较。
+## 错误
 
-```bash
-curl --fail-with-body \
-  -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: project-sfx-0001' \
-  --data-binary '{"pipeline":"comfyui-stable-audio-sfx","input":{"prompt":"bright metallic chime","negative":"","seconds":2,"seed":12345,"title":"sfx-test"},"maxAttempts":1}' \
-  "$MAHOUJIN_URL/api/v1/jobs"
-```
+错误体通常为 `{"error":{"code":"validation","message":"具体原因"}}`。
 
-Windows 使用 `curl.exe`，或者优先用 Skill 自带脚本避免 JSON 转义差异。
-
-## 参考图与文件输入
-
-图像/3D 管线可以吃参考图。两种传法：
-
-```json
-// 内联：创建任务时自动落盘，适合 2 MB 以内的图
-{"pipeline": "comfyui-trellis2-game-3d", "input": {"image": "data:image/png;base64,iVBORw0...", "title": "axe"}}
-
-// 先上传再引用：适合大图，返回的 reference 直接放进 input
-{"pipeline": "comfyui-trellis2-game-3d", "input": {"image": "file:file_4ca080943bc0cd58", "title": "axe"}}
-```
-
-上传接口接收 multipart 字段 `file`，或直接发原始字节并带 `X-File-Name`，单文件上限 16 MiB：
-
-```bash
-curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
-  -F "file=@./reference.png" "$MAHOUJIN_URL/api/v1/files"
-# => {"id":"file_...","name":"reference.png","mediaType":"image/png","size":1106832,"reference":"file:file_..."}
-```
-
-`file:<id>` 在任务调度到具体节点后才上传进该节点的 ComfyUI `input/` 目录，文件名是 `mj_<jobId>_<序号>.<ext>`，工作流里的 `{{image}}` 会被替换成它。任务详情返回的 `input.image` 保留 `file:<id>` 形式。
-
-## 等待与下载
-
-提交是异步的：`POST /api/v1/jobs` 立即返回 `202`，任务在中心队列里按主机排队，不会占用调用方连接。等待用长轮询：
-
-```bash
-# 阻塞到终态，或最多等 30 秒后返回当前状态；上限 60 秒
-curl --fail-with-body -H "Authorization: Bearer $MAHOUJIN_API_TOKEN" \
-  "$MAHOUJIN_URL/api/v1/jobs/$JOB_ID?wait=30"
-```
-
-返回仍是普通任务对象，`status` 为 `succeeded`、`failed`、`cancelled` 时说明已经结束；拿不到终态就再调一次，不要重复提交同一个任务。Skill 脚本的 `wait` / `generate` 已经封装这个循环，手写 HTTP 时才需要自己轮。
-
-终态之外不要当成失败，也不要因为等待超时就重新提交。成功任务的 `artifacts[]` 包含：
-
-```json
-{
-  "id": "artifact_...",
-  "jobId": "job_...",
-  "name": "sfx-test.mp3",
-  "mediaType": "audio/mpeg",
-  "size": 123456,
-  "url": "/api/v1/artifacts/artifact_.../content",
-  "createdAt": "..."
-}
-```
-
-`url` 是同源相对地址。用管理 token 请求该 URL 即可下载，原生成节点离线也不影响。为防止 token 泄漏，不要接受任务响应中指向其他主机的绝对产物 URL。
-
-## 错误格式
-
-```json
-{
-  "error": {
-    "code": "validation",
-    "message": "具体原因"
-  }
-}
-```
-
-常见情况：
-
-- `401`：token 错误或缺失。
-- `404 not_found`：管线、任务或节点不存在。
-- `409 revision_conflict` 表示请求的 `pipelineRevision` 已过期。重新获取管线并确认变更后再提交。
-- `409 provider_unavailable` 表示后端未启用，请检查部署配置。
-- `409 idempotency_conflict`：同一个幂等键对应了不同参数。
-- `409 cancel_unconfirmed`：远端取消未确认。主机独占任务锁定主机，并发资源任务保留一个槽位，禁止自动解锁或释放槽位。
-- `400 validation`：修正请求字段，不要重复发送相同错误请求。
-
-`POST /hosts/{hostId}/unblock` 是人工安全操作，不属于普通生成流程。只有实际检查整台主机空闲且用户明确要求后才能调用。
+| 响应 | 处理 |
+|---|---|
+| `400 validation` / `idempotency_required` | 检查契约、JSON 类型及幂等键。 |
+| `401` / `403` | 核对连接和授权，不能要求用户回传密钥。 |
+| `404` | 核对管线名、任务 ID 或产物 ID。 |
+| `409 revision_conflict` | 重新读取目录并核对变更，不静默改用新版本。 |
+| `409 provider_unavailable` | 没有同时满足管线、类型和文件权限的可用资源。 |
+| `409 idempotency_conflict` | 键已用于不同请求；先查原任务，不自动换键重投。 |
+| `409 cancel_unconfirmed` | 远端取消未确认；告知用户，不解锁或释放名额。 |
+| `413` | 减小输入体积；必要时先单独上传而非内联。 |

@@ -53,21 +53,9 @@
 
 ### 实机验收：生成一次短音效
 
-1. 按 [音效说明](../tools/sfx/README.md) 安装模型，把 [API Format 示例](../tools/sfx/comfyui-stable-audio-sfx.workflow.json) 保存到生成机 `ComfyUI/user/default/workflows/stable-audio-sfx.json`。开启自动发现，等同步或从 Web 手动发现。
-2. 按 [Skill 连接说明](../skills/mahoujin/SKILL.md) 设置 `MAHOUJIN_URL` 和 `MAHOUJIN_API_TOKEN`，使用测试环境的管理凭据。以下 PowerShell 命令通过中心提交一次真实任务；若发现名称带后缀，请使用实际名称。
-
-```powershell
-$cli = 'skills/mahoujin/scripts/mahoujin.py'
-python $cli pipelines --kind audio --provider comfyui
-$pipeline = 'comfyui-stable-audio-sfx'
-python $cli nodes --pipeline $pipeline
-# 确认至少有一个在线、启用且未锁定的匹配节点后再执行
-python $cli generate --pipeline $pipeline --input tools/sfx/test.input.json `
-  --output-dir "output/sfx-check-$(Get-Date -Format yyyyMMdd-HHmmss)"
-```
-
+1. 按 [音效说明](../tools/sfx/README.md) 在中心分配音效管线，确认 `GET /api/v1/pipelines` 中对应的 `onlineResources > 0`。
+2. 使用测试环境凭据，按 [HTTP 接口说明](../skills/mahoujin/references/api.md) 提交一次真实音效任务，将 [test.input.json](../tools/sfx/test.input.json) 作为 `input`，使用独立的幂等键。
 3. 验收：任务为 `succeeded`，`kind=audio`，示例产物为非空 `sfx-test.mp3`、`audio/mpeg`，Web 可以播放，下载文件可以打开。记录任务 ID 和产物 ID。不要用绕过中心的 `run_workflow.py` 代替验收。
-4. 在 Web 另建手动管线进行编辑测试：`config` 填 `{"workflow": <示例 JSON 对象>}`（将占位部分换成实际对象），选择音频（提供者固定为 ComfyUI）。创建后仅改描述再次保存，刷新后确认生效。若要调度手动管线，还需在 Client 资源 `pipelines` 中声明它。
 
 ## 4. C — 判断是否可以下线 YuE2（P1）
 
@@ -134,7 +122,8 @@ go -C server test ./...
 go -C client test ./...
 npm --prefix web test
 npm --prefix web run build
-python skills/mahoujin/scripts/test_mahoujin.py
+# 可选：仅在验证独立 Python CLI 时运行，不是 Skill 的依赖
+python -B tools/mahoujin-cli/scripts/test_mahoujin.py
 ```
 
 自动化测试使用模拟服务，不能代替真实 GPU 生成、远端取消确认或历史库升级演练。每次验收记录提交号和结果，不记录 token。

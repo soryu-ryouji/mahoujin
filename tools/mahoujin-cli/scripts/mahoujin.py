@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mahoujin HTTP client for agents. Python standard library only."""
+"""Optional Mahoujin command-line client. Python standard library only."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ class Mahoujin:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
-            "User-Agent": "mahoujin-agent-skill/1",
+            "User-Agent": "mahoujin-cli/1",
         }
         data = None
         if payload is not None:
@@ -169,7 +169,7 @@ class Mahoujin:
             url,
             headers={
                 "Authorization": f"Bearer {self.token}",
-                "User-Agent": "mahoujin-agent-skill/1",
+                "User-Agent": "mahoujin-cli/1",
             },
             method="GET",
         )

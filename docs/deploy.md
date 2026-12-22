@@ -280,16 +280,8 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 
 1. 在中心目录保留 `stable-audio-models`、`stable-audio` 和所需运行时。见[音效说明](../tools/sfx/README.md)。
 2. 在 Web 分配 `stable-audio-nvidia`，已有运行环境可选 `stable-audio`。Client 会验证模型和节点。
-3. 按 [Skill 说明](../skills/mahoujin/SKILL.md) 配置中心地址和管理 token。在仓库根目录执行下列命令；请以目录中的实际名称和说明为准。
-
-```powershell
-$cli = 'skills/mahoujin/scripts/mahoujin.py'
-python $cli pipelines --kind audio
-python $cli nodes --pipeline comfyui-stable-audio-sfx
-# 确认存在在线、启用且未锁定的匹配节点后再提交
-python $cli generate --pipeline comfyui-stable-audio-sfx --input tools/sfx/test.input.json `
-  --output-dir "output/sfx-check-$(Get-Date -Format yyyyMMdd-HHmmss)"
-```
+3. 按 [HTTP 接口说明](../skills/mahoujin/references/api.md) 查询 `GET /api/v1/pipelines`，确认音效管线在线。用任意 HTTP 工具将[音效示例](../skills/mahoujin/references/comfyui.md#stable-audio-音效--mp3)提交到 `POST /api/v1/jobs`，带上新的 `Idempotency-Key`。若使用 [test.input.json](../tools/sfx/test.input.json)，只将其内容放在请求的 `input` 字段中。
+4. 使用返回的任务 ID 查询 `GET /api/v1/jobs/{id}?wait=30`，成功后下载 `artifacts` 中的 MP3。
 
 若控制台没有节点，请检查 Server 地址、client token、`advertise_url` 及防火墙的 TCP 9100 端口。
 
