@@ -35,6 +35,7 @@ type commandOptions struct {
 	database    string
 	webDir      string
 	catalogFile string
+	checkConfig bool
 }
 
 func main() {
@@ -83,6 +84,20 @@ func run(logger *slog.Logger, options commandOptions) error {
 	if err := os.MkdirAll(absoluteDataDir, 0o750); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
+	var resources *catalog.Catalog
+	if options.catalogFile != "" {
+		resources, err = catalog.Load(options.catalogFile, absoluteDataDir, options.token, options.clientToken)
+		if err != nil {
+			return fmt.Errorf("加载资源目录: %w", err)
+		}
+	}
+	if options.clientToken == "" {
+		logger.Warn("未配置 client token", "hint", "未启用 Client 心跳，无法接收执行能力")
+	}
+	if options.checkConfig {
+		logger.Info("配置检查通过，未启动服务或下载资源", "catalog_enabled", resources != nil, "bundles", len(resources.Snapshot().Pending))
+		return nil
+	}
 	databasePath := strings.TrimSpace(options.database)
 	if databasePath == "" {
 		databasePath = filepath.Join(absoluteDataDir, "mahoujin.db")
@@ -98,16 +113,8 @@ func run(logger *slog.Logger, options commandOptions) error {
 	application := api.New(database, jobs, options.token, webDir, logger)
 	application.SetClientToken(options.clientToken)
 	application.SetUpdateDir(filepath.Join(absoluteDataDir, "client-updates"))
-	var resources *catalog.Catalog
-	if options.catalogFile != "" {
-		resources, err = catalog.Load(options.catalogFile, absoluteDataDir, options.token, options.clientToken)
-		if err != nil {
-			return fmt.Errorf("加载资源目录: %w", err)
-		}
+	if resources != nil {
 		application.SetCatalog(resources)
-	}
-	if options.clientToken == "" {
-		logger.Warn("未配置 client token", "hint", "未启用 Client 心跳，无法接收执行能力")
 	}
 	server := &http.Server{
 		Addr: options.address, Handler: application, ReadHeaderTimeout: 10 * time.Second,
@@ -326,10 +333,11 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	flags := flag.NewFlagSet("mahoujin", flag.ContinueOnError)
 	flags.Usage = func() {
 		fmt.Fprintf(flags.Output(), "用法：mahoujin [选项]\n")
-		fmt.Fprintf(flags.Output(), "      mahoujin init-config [--force] <配置文件路径或目录>\n\n")
+		fmt.Fprintf(flags.Output(), "      %s\n\n", initConfigUsage)
 		flags.PrintDefaults()
 	}
 	flags.String("config", "", "Server TOML 配置文件路径（默认读取当前目录或程序目录的 "+defaultConfigName+"）")
+	checkConfig := flags.Bool("check-config", false, "检查本地配置、资源目录和管线后退出，不监听或下载")
 	host := flags.String("host", defaultHost, "HTTP 监听地址")
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
 	token := flags.String("token", defaultToken, "API Bearer token（默认使用配置文件或 MAHOUJIN_API_TOKEN）")
@@ -356,6 +364,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 		database:    database,
 		webDir:      webDir,
 		catalogFile: resolveConfigRelative(file.CatalogFile),
+		checkConfig: *checkConfig,
 	}, nil
 }
 

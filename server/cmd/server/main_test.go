@@ -154,8 +154,9 @@ web_dir = "./config-web"
 	}
 }
 
-func TestServerExampleTOMLParses(t *testing.T) {
-	t.Setenv("MAHOUJIN_CONFIG", filepath.Join("..", "..", "mahoujin.example.toml"))
+func TestServerDeploymentTOMLParses(t *testing.T) {
+	dir := filepath.Join("..", "..", "deploy")
+	t.Setenv("MAHOUJIN_CONFIG", filepath.Join(dir, "mahoujin.toml"))
 	t.Setenv("MAHOUJIN_ADDR", "")
 	t.Setenv("MAHOUJIN_API_TOKEN", "")
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
@@ -164,8 +165,9 @@ func TestServerExampleTOMLParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.address != "0.0.0.0:8080" || got.token == "" || got.clientToken == "" || got.dataDir == "" {
-		t.Fatalf("example options = %#v", got)
+	if got.address != "0.0.0.0:8080" || got.token != "" || got.clientToken != "" ||
+		got.dataDir != filepath.Join(dir, "data") || got.catalogFile != filepath.Join(dir, "comfyui", "server-catalog.toml") {
+		t.Fatal("the embedded deployment config must reference its local catalog and contain no credentials")
 	}
 }
 

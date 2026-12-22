@@ -89,21 +89,21 @@ release/
 └── web/                        # Server 可直接托管的前端静态文件
 ```
 
-重复构建只替换所选组件（`web/`、`mahoujin`、`mahoujin-client`、`updater` 中实际构建的部分），保留输出目录中的其他文件。配置文件不再由构建生成，需要时用子命令创建：
+重复构建只替换所选组件，保留已有配置、密钥和数据。首次部署局域网 Server 时，用以下命令将[内置配置](server/deploy/)写入发布目录。**启动后监听 `0.0.0.0:8080` 且会下载全部资源（约 25.9 GiB）**，只在可信网络开放，按需先裁剪 `release/comfyui/server-catalog.toml`。初始化和检查均不下载。
 
 ```powershell
-.\release\mahoujin.exe init-config .\release\mahoujin.toml
-# 编辑 .\release\mahoujin.toml 里的 host、token、client_token
+.\release\mahoujin.exe init-config --comfyui .\release
+.\release\mahoujin.exe --check-config --config .\release\mahoujin.toml
 .\release\mahoujin.exe --config .\release\mahoujin.toml
 ```
 
 ```bash
-./release/mahoujin init-config ./release/mahoujin.toml
-# 编辑 ./release/mahoujin.toml
+./release/mahoujin init-config --comfyui ./release
+./release/mahoujin --check-config --config ./release/mahoujin.toml
 ./release/mahoujin --config ./release/mahoujin.toml
 ```
 
-`init-config` 接受文件路径或目录：传目录时在目录下创建 `mahoujin.toml`。目标文件已存在时拒绝覆盖，确认覆盖加 `--force`。
+`init-config` 接受文件路径或已有目录。`--comfyui` 生成带独立随机 token 的 `mahoujin.toml`、`comfyui/` 和 `secrets/`，上述任一目标已存在时拒绝覆盖，不支持 `--force`。升级时直接重新构建，不要重新初始化。只需本机监控时省略 `--comfyui`，默认 `127.0.0.1:8080`；基础配置用 `--force` 覆盖会重新生成 token。
 
 配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
 
@@ -139,7 +139,7 @@ Server 和 Client 默认向标准输出写入 `console` 格式的 `info` 日志�
 
 ## 局域网部署资源包
 
-在 Server 的 `catalog_file` 中指定 GitHub、Hugging Face 和 PyPI wheel 下载链接、SHA-256 和相对安装路径。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[ComfyUI 样例](server/examples/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
+在 Server 的 `catalog_file` 中指定 GitHub、Hugging Face 和 PyPI wheel 下载链接、SHA-256 和相对安装路径。目录用 `depends_on` 声明包依赖，不预设机器。Server 自动缓存，在 Web 给在线 Client 选包后，Client 主动拉取并安装所需的 ComfyUI、插件及离线 Python 依赖、模型和管线；其他 Client 的可信副本只作可选加速。[内置 ComfyUI 目录](server/deploy/comfyui/README.md#给在线-client-部署)可按单条管线安装，游戏版和高精版 3D 管线共用一套模型。支持断点续传、校验和空闲切换。未配置目录时仅监控。见[首次部署](docs/server-catalog.md)和[可选缓存加速](docs/lan-deployment.md)。
 
 ## 连接执行机
 
@@ -153,7 +153,7 @@ Server 必须配置 client token：写在 `mahoujin.toml` 的 `client_token`，�
 ./mahoujin-client init-config ./mahoujin-client.toml
 ```
 
-修改 `server_url` 和 `token`，在两端设置相同的独立 `MAHOUJIN_SYNC_KEY` 环境变量。安装运行时、插件和 wheel 时还要设置[目录签名和公钥](docs/server-catalog.md#1-server-配置)。
+将 `server_url` 改为 Server 的实际地址，`token` 填 Server 的 `client_token`。完整部署时，Client 的 `MAHOUJIN_SYNC_KEY` 取 Server `secrets/sync.key` 的内容（若 Server 已设置同名环境变量，则用该环境变量的值），`MAHOUJIN_SERVER_PUBLIC_KEY` 取 `secrets/catalog.pub` 的内容。**不要把整个发布目录、管理 token 或 `catalog.ed25519` 私钥交给 Client**。见[接入说明](docs/server-catalog.md#2-client-配置)。
 
 ```toml
 server_url = "http://192.168.0.10:8080"
@@ -215,8 +215,8 @@ go run ./cmd/server
 
 ### 3. 配置生成资源
 
-1. 在中心部署[资源目录及管线 JSON](server/examples/comfyui/README.md)，指定 `catalog_file`。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
-2. 在两端设置 `MAHOUJIN_SYNC_KEY`，为安装可执行代码的机器配置 `MAHOUJIN_SERVER_PUBLIC_KEY`。启动 Client，确认其稳定的 `client_id` 和 `host_id`。
+1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/comfyui/README.md)。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
+2. 在 Client 设置与 Server 一致的 `MAHOUJIN_SYNC_KEY`，为安装可执行代码的机器配置 `MAHOUJIN_SERVER_PUBLIC_KEY`。启动 Client，确认其稳定的 `client_id` 和 `host_id`。
 3. 在“客户端”页选择在线 Agent，分配管线；确认依赖、版本及安装状态后检查可用资源。
 4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看执行结果。
 

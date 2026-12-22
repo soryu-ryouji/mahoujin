@@ -172,7 +172,8 @@ if ($BuildWeb) {
 if ($BuildServer -or $BuildClient) {
     Write-Host '配置文件不再随构建生成，需要时运行：'
     if ($BuildServer) {
-        Write-Host "  $MahoujinPath init-config <路径>"
+        Write-Host "  $MahoujinPath init-config --comfyui <目录>  # 局域网部署，启动后缓存约 25.9 GiB"
+        Write-Host "  $MahoujinPath init-config <路径>           # 仅监控"
     }
     if ($BuildClient) {
         Write-Host "  $ClientPath init-config <路径>"

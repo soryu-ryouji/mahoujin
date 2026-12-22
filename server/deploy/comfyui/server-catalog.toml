@@ -1,10 +1,12 @@
-# 由 Server 读取。将本文件和 pipelines/ 一起放在 Server 上，在 mahoujin.toml 设置 catalog_file。
+# Mahoujin Server · ComfyUI 资源目录。相对路径按本文件所在目录解析。
 # 顶层分三组：[[pipelines]] 管线、[[entries]] 安装入口、[[assets]] 基础资源。
 # 三组共用同一个名称空间，depends_on 按 name 引用。
 # 启用后会后台下载所有列出的文件（约 25.9 GiB）；只保留需要且允许分发的包。
+# init-config --comfyui 生成下列文件。同步密钥优先使用非空环境变量，Client 必须使用相同的值。
 key_env = 'MAHOUJIN_SYNC_KEY'
-# 分发运行时或插件前，在这里填写 Server 持有的目录签名私钥文件。见 docs/server-catalog.md。
-# signing_key_file = 'D:\Keys\mahoujin-catalog.ed25519'
+key_file = '../secrets/sync.key'
+# 目录私钥仅由 Server 持有。只分发模型与管线、不签发可执行代码时可注释此行。
+signing_key_file = '../secrets/catalog.ed25519'
 
 # 所有 Agent 通过签名握手取得资源策略。不绑定 Client，不下发任意 URL 或命令。
 # portable 仅在实际分配该归档、且 Agent 信任中心签名公钥时使用内置启动器。

@@ -180,7 +180,8 @@ fi
 if (( BUILD_SERVER || BUILD_CLIENT )); then
     printf '配置文件不再随构建生成，需要时运行：\n'
     if (( BUILD_SERVER )); then
-        printf '  %s init-config <路径>\n' "$OUTPUT_DIR/mahoujin"
+        printf '  %s init-config --comfyui <目录>  # 局域网部署，启动后缓存约 25.9 GiB\n' "$OUTPUT_DIR/mahoujin"
+        printf '  %s init-config <路径>           # 仅监控\n' "$OUTPUT_DIR/mahoujin"
     fi
     if (( BUILD_CLIENT )); then
         printf '  %s init-config <路径>\n' "$OUTPUT_DIR/mahoujin-client"

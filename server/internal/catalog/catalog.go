@@ -72,6 +72,7 @@ type config struct {
 	SigningKeyFile string         `toml:"signing_key_file"`
 	Profile        bundle.Profile `toml:"profile"`
 	KeyEnv         string         `toml:"key_env"`
+	KeyFile        string         `toml:"key_file"`
 	Pipelines      []pipelinePack `toml:"pipelines"`
 	Entries        []entryPack    `toml:"entries"`
 	Assets         []assetPack    `toml:"assets"`
@@ -133,6 +134,22 @@ type Catalog struct {
 	pending    map[string]string
 }
 
+func readKeyFile(catalogFile, path string, limit int64) ([]byte, error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(catalogFile), path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("密钥文件超过 %d 字节", limit)
+	}
+	return b, err
+}
+
 func Load(file, data string, credentials ...string) (*Catalog, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -155,8 +172,15 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		return nil, errors.New("[profile] 需要有效的回环 ComfyUI 端口、类型和便携包相对路径")
 	}
 	key := os.Getenv(cfg.KeyEnv)
+	if key == "" && cfg.KeyFile != "" {
+		b, err := readKeyFile(file, cfg.KeyFile, 4096)
+		if err != nil {
+			return nil, fmt.Errorf("读取 key_file: %w", err)
+		}
+		key = strings.TrimSpace(string(b))
+	}
 	if len(strings.TrimSpace(key)) < 32 || slices.Contains(credentials, strings.TrimSpace(key)) {
-		return nil, errors.New("资源目录 key_env 必须指定独立的至少 32 字节同步密钥")
+		return nil, errors.New("资源目录 key_env 或 key_file 必须指定独立的至少 32 字节同步密钥")
 	}
 	if err := cfg.flatten(); err != nil {
 		return nil, err
@@ -173,17 +197,11 @@ func Load(file, data string, credentials ...string) (*Catalog, error) {
 		pipelines: map[string]pipeline{}, ready: map[string]bundle.Manifest{}, pending: map[string]string{},
 	}
 	if cfg.SigningKeyFile != "" {
-		path := cfg.SigningKeyFile
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(filepath.Dir(file), path)
-		}
-		keyFile, err := os.Open(path)
+		seed, err := readKeyFile(file, cfg.SigningKeyFile, ed25519.SeedSize)
 		if err != nil {
-			return nil, fmt.Errorf("打开 signing_key_file: %w", err)
+			return nil, fmt.Errorf("读取 signing_key_file: %w", err)
 		}
-		seed, err := io.ReadAll(io.LimitReader(keyFile, ed25519.SeedSize+1))
-		keyFile.Close()
-		if err != nil || len(seed) != ed25519.SeedSize || bytes.Equal(seed, c.key) {
+		if len(seed) != ed25519.SeedSize || bytes.Equal(seed, c.key) {
 			return nil, errors.New("signing_key_file 需要独立的 Ed25519 私钥种子文件")
 		}
 		c.signingKey = ed25519.NewKeyFromSeed(seed)

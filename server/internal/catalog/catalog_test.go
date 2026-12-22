@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,27 +17,73 @@ import (
 	"testing"
 
 	"mahoujin/contracts/bundle"
+	"mahoujin/server/deploy"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestCatalogExampleAndOrigins(t *testing.T) {
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
-	c, err := Load("../../examples/comfyui/server-catalog.toml", t.TempDir())
+func loadDeployment(t *testing.T) (*Catalog, string) {
+	t.Helper()
+	t.Setenv("MAHOUJIN_SYNC_KEY", "")
+	dir := t.TempDir()
+	if err := deploy.Init(filepath.Join(dir, "mahoujin.toml"), true, false); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(filepath.Join(dir, "comfyui", "server-catalog.toml"), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return c, dir
+}
+
+func TestDeploymentKeys(t *testing.T) {
+	c, dir := loadDeployment(t)
+	keyFile := filepath.Join(dir, "secrets", "sync.key")
+	key, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := os.ReadFile(filepath.Join(dir, "secrets", "catalog.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := base64.StdEncoding.DecodeString(string(encoded))
+	nonce := strings.Repeat("f", 64)
+	boot := c.Bootstrap("target", nonce, bundle.Deployment{})
+	if err != nil || !c.SignsCode() || !boot.Verify(key, "target", nonce, pub) {
+		t.Fatal("generated Client credentials did not verify the Server bootstrap")
+	}
+	file := filepath.Join(dir, "comfyui", "server-catalog.toml")
+	if _, err := Load(file, dir, string(key)); err == nil {
+		t.Fatal("accepted token reuse in key_file")
+	}
+	if err := os.Remove(keyFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(file, dir); err == nil || !strings.Contains(err.Error(), "key_file") {
+		t.Fatal("missing sync key was not reported", err)
+	}
+	override := strings.Repeat("x", 32)
+	t.Setenv("MAHOUJIN_SYNC_KEY", override)
+	c, err = Load(file, dir)
+	if err != nil || string(c.key) != override {
+		t.Fatal("environment must take precedence over key_file", err)
+	}
+}
+
+func TestDeploymentCatalogAndOrigins(t *testing.T) {
+	c, dir := loadDeployment(t)
 	if len(c.cfg.bundles) != 16 || len(c.pipelines) != 4 {
-		t.Fatal("missing example packs")
+		t.Fatal("missing deployment packs")
 	}
 	pins := c.Profile().PluginPins
 	if c.Profile().Portable == "" || !bundle.Digest.MatchString(c.Profile().RuntimeSHA256) {
 		t.Fatal("missing portable authorization")
 	}
 	if !pins.Valid() || len(pins) != 3 {
-		t.Fatal("missing example pins")
+		t.Fatal("missing deployment pins")
 	}
 	var plugins int
 	for _, m := range c.templates {
@@ -54,7 +101,7 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 		t.Fatal("unmatched plugin pins")
 	}
 
-	list, err := os.ReadFile("../../examples/comfyui/models.sha256")
+	list, err := os.ReadFile(filepath.Join(dir, "comfyui", "models.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,12 +126,8 @@ func TestCatalogExampleAndOrigins(t *testing.T) {
 	}
 }
 
-func TestExamplePipelineSelections(t *testing.T) {
-	t.Setenv("MAHOUJIN_SYNC_KEY", strings.Repeat("k", 32))
-	c, err := Load("../../examples/comfyui/server-catalog.toml", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDeploymentPipelineSelections(t *testing.T) {
+	c, _ := loadDeployment(t)
 	if len(c.Snapshot().PipelineDescriptions) != 0 {
 		t.Fatal("pending pipeline exposed")
 	}

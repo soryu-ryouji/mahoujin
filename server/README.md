@@ -4,27 +4,25 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 
 ## 运行配置
 
-最简单的方式是使用 TOML 配置文件。运行子命令生成到指定路径：
+在新的发布目录中运行一次初始化。程序内置[正式部署配置](deploy/)，无需复制示例或手填 token。使用 `--comfyui` 生成的配置启动服务时监听 `0.0.0.0:8080`，请限制在可信网络；**启动后将缓存全部资源，约 25.9 GiB**。只需本机监控时省略 `--comfyui`，默认监听 `127.0.0.1:8080`。
 
 ```powershell
-./mahoujin.exe init-config ./mahoujin.toml
+./mahoujin.exe init-config --comfyui .
+# 按需裁剪 comfyui/server-catalog.toml，再离线检查；检查不启动服务、不开数据库、不下载。
+./mahoujin.exe --check-config
+./mahoujin.exe
 ```
 
-生成内容：
+| 部署文件 | 修改时机 |
+|---|---|
+| [mahoujin.toml](deploy/mahoujin.toml) | 修改监听、日志、凭据、数据路径或 `catalog_file`。部署副本含随机的 `token` 和 `client_token` |
+| [comfyui/server-catalog.toml](deploy/comfyui/server-catalog.toml) | 修改 ComfyUI 策略、资源版本、依赖、安装入口和管线索引 |
+| [comfyui/pipelines/](deploy/comfyui/pipelines/) | 修改具体工作流和输入输出契约；同步更新目录中的管线版本 |
+| `secrets/` | 同步密钥 `sync.key`、目录签名私钥 `catalog.ed25519` 和公钥 `catalog.pub`。与主配置一同妥善备份 |
 
-```toml
-host = "127.0.0.1"
-port = 8080
-token = "替换为管理 token"
-client_token = "替换为节点 token"
-data_dir = "./data"
-```
+完整部署拒绝覆盖已有配置、资源目录或密钥。升级程序时保留这些文件，配置变更后重新检查并重启。不要向 Client 分发主配置或私钥。
 
-```powershell
-./mahoujin.exe --config ./mahoujin.toml
-```
-
-配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
+配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir`、`catalog_file` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
@@ -32,6 +30,7 @@ data_dir = "./data"
 | `MAHOUJIN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址；非回环地址必须配置 token |
 | `MAHOUJIN_API_TOKEN` | 空 | 管理 API Bearer token；空值仅允许回环监听 |
 | `MAHOUJIN_CLIENT_TOKEN` | 空 | client 心跳与执行接口访问专用 token；空值关闭心跳接口，调度器不会获得资源 |
+| `MAHOUJIN_SYNC_KEY` | 目录指定的 `key_file` | 独立同步密钥，非空环境变量优先；Client 使用相同的值 |
 | `MAHOUJIN_DATA_DIR` | `./data` | SQLite、生成产物和主机锁数据目录 |
 | `MAHOUJIN_DATABASE` | `<data>/mahoujin.db` | 可选的独立 SQLite 路径 |
 | `MAHOUJIN_WEB_DIR` | 程序旁的 `web/` | 可选的 Vue `dist` 目录；未设置时自动加载包含 `index.html` 的程序旁 `web/`，没有则不托管前端 |
@@ -56,7 +55,7 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 
 ## 局域网部署
 
-在 Server TOML 顶层配置 `catalog_file = 'comfyui/server-catalog.toml'`，按[中心目录与首次部署](../docs/server-catalog.md)填写 GitHub、Hugging Face、PyPI wheel 文件链接和相对安装路径。分发运行时、插件和 Python 依赖须设置目录的 `signing_key_file`，并在 Client 配置对应的 `server_public_key`。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
+`init-config --comfyui` 已配置 `catalog_file`、上游链接、校验值和 `signing_key_file`。将 Server 的 `client_token` 填入 Client 的 `token`，配置同步密钥和 `server_public_key`，见[中心目录与首次部署](../docs/server-catalog.md)。启用后 Server 预先下载并校验所列文件，保存在 `<data_dir>/catalog/sha256/`，由管理员在 Web 选择在线 Client 并分配资源包。目录仅用 `depends_on` 声明包之间的依赖，不配置机器；Client 通过心跳获取包含全部依赖的计划。首台 Client 无需其他源，后续可用 Client 副本加速。不开启目录时仅接收监控。节点之间只允许[缓存加速](../docs/lan-deployment.md)。
 
 ## Client 版本
 
@@ -73,7 +72,7 @@ Server 在心跳时读取 `data_dir/client-updates/<系统>-<架构>/latest.json
 
 ### 1. 在 Server 声明管线
 
-将正式 JSON 和 `server-catalog.toml` 放到中心，配置 `catalog_file`，在两端设置 `MAHOUJIN_SYNC_KEY`。参考[执行配置和分配](../docs/server-catalog.md)。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
+默认已声明 Qwen 文生图、Stable Audio 音效及两条 TRELLIS.2 管线。按[选包表](deploy/comfyui/README.md#给在线-client-部署)选择首次装机或复用已有环境。每个 Client 管理一个回环 ComfyUI。首次上线后在 Web 选择 Client 和管线，等待分配完成。
 
 ### 2. 读取目录
 
@@ -117,14 +116,16 @@ go run ./cmd/workflow-convert `
 
 ### 5. 提交任务
 
-修改 `examples/comfyui-txt2img.job.json` 中的 checkpoint 和参数，然后执行：
+确认 Qwen 文生图管线已上线后，可用下列命令验证。`$token` 是 Server 的管理 token，不是 `client_token`。模型由中心目录指定，提交时无需填写 checkpoint。
 
 ```powershell
-curl.exe -X POST 'http://127.0.0.1:8080/api/v1/jobs' `
-  -H 'Authorization: Bearer 你的token' `
-  -H 'Idempotency-Key: dsh-project-a-0001' `
-  -H 'Content-Type: application/json' `
-  --data-binary '@examples/comfyui-txt2img.job.json'
+$job = @{
+    pipeline = 'comfyui-qwen-image-2-1-t2i-gguf-prompt'
+    input = @{ prompt = 'a crystal magic circle'; negative = 'blurry'; width = 1024; height = 1024; seed = 42 }
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8080/api/v1/jobs' `
+  -Headers @{ Authorization = "Bearer $token"; 'Idempotency-Key' = 'qwen-check-0001' } `
+  -ContentType 'application/json' -Body $job
 ```
 
 新任务返回 HTTP `202`。使用相同幂等键和相同语义 JSON 重试返回原任务及 HTTP `200`，不会重复生成。对象键顺序和空白不影响幂等比较；同一键对应不同参数返回 `409`。

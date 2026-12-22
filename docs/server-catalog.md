@@ -4,13 +4,26 @@
 
 ## 1. Server 配置
 
-把 [comfyui 示例](../server/examples/comfyui/) 的 `server-catalog.toml` 和 `pipelines/` 一起放在 Server 的 `mahoujin.toml` 旁的 `comfyui/` 目录中。在 `mahoujin.toml` **顶层**设置 `catalog_file`。
+### 首次部署
 
-```toml
-catalog_file = 'comfyui/server-catalog.toml'
+在包含 `mahoujin.exe` 的发布目录执行。Windows 上新文件继承目录权限，初始化前请确保只有服务账号和管理员可以访问发布目录。初始化仅写入本地文件；检查会解析配置、验证密钥格式、资源依赖和工作流，创建必要的缓存目录，不会连接上游、打开数据库或监听端口。
+
+```powershell
+.\mahoujin.exe init-config --comfyui .
+# 启动前按需裁剪 comfyui/server-catalog.toml
+.\mahoujin.exe --check-config
+# 确认检查通过、磁盘空间及分发授权后再启动
+.\mahoujin.exe
 ```
 
-两端使用同一个独立的同步密钥，见[Client 配置](#2-client-配置)。如果要由中心安装 ComfyUI、插件或 wheel，先在仓库根目录执行一次以下命令。私钥文件应放在 Server 的受保护目录，和 Client 程序更新密钥分开保存。
+- [mahoujin.toml](../server/deploy/mahoujin.toml) 管理监听、日志、数据目录和 `catalog_file = 'comfyui/server-catalog.toml'`。初始化会在本地副本追加独立随机的管理 `token` 和节点 `client_token`。默认监听所有 IPv4 网卡的 8080 端口，请限制在可信网络；仅本机使用时改为 `127.0.0.1`。
+- [comfyui/](../server/deploy/comfyui/) 已包含资源目录、模型校验表和正式管线。修改部署副本即可，不用重新编译。构建或更新程序不会覆盖既有目录。
+- `secrets/sync.key` 是同步密钥。目录 `key_env` 指定的环境变量非空时优先，否则读取 `key_file`（相对于目录 TOML，最多 4096 字节，去除首尾空白）。有效密钥至少 32 字节且不能复用 token。旧的仅 `key_env` 配置仍可用。
+- `secrets/catalog.ed25519` 是目录签名私钥，`secrets/catalog.pub` 是对应的 Base64 公钥。限制主配置和 `secrets/` 的读取权限，安全备份；不要把整个目录交给 Client。[执行机只需节点 token、同步密钥及公钥](#2-client-配置)。
+
+### 手工配置或迁移旧部署
+
+已有部署不要重复初始化。保留原凭据，在 Server 主配置顶层指定 `catalog_file`，复制所需的管线 JSON 和资源清单，并检查清单中的密钥路径。若已有 `MAHOUJIN_SYNC_KEY`，可省略 `key_file`。仅在尚无目录签名密钥且要分发 ComfyUI、插件或 wheel 时，才需要在仓库根目录手工创建私钥。目录签名和 Client 程序更新必须使用不同密钥。
 
 ```powershell
 $key = Join-Path $HOME 'mahoujin-catalog.ed25519'
@@ -36,9 +49,9 @@ allow_file_upload = true
 portable = 'runtimes/comfyui-0.37.0.7z'  # 与运行时包的 path 一致
 ```
 
-该配置适用于接入该中心的 Agent，不接受任意命令、URL、环境变量或本机绝对路径。修改后重启 Server，Agent 在任务结束后重新握手。没有 `catalog_file` 时 Server 只接受监控。**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。完整样例按三组编写：`[[pipelines]]` 4 条、`[[entries]]` 7 个安装入口、`[[assets]]` 5 个基础资源（Windows NVIDIA 便携运行时、ComfyUI-GGUF 插件包和三个模型包）。仍只有 14 个上游文件和 4 份管线 JSON，Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
+该配置适用于接入该中心的 Agent，不接受任意命令、URL、环境变量或本机绝对路径。修改后重启 Server，Agent 在任务结束后重新握手。没有 `catalog_file` 时 Server 只接受监控。**启用前先删掉不需要的包**。Server 启动后即下载清单内全部文件，不是只下载分配给某一台机器的文件。内置目录按三组编写：`[[pipelines]]` 4 条、`[[entries]]` 7 个安装入口、`[[assets]]` 5 个基础资源（Windows NVIDIA 便携运行时、ComfyUI-GGUF 插件包和三个模型包）。仍只有 14 个上游文件和 4 份管线 JSON，Server 至少需要约 25.9 GiB，目标机器还需留出解压后的空间。先确认上游授权允许在你的机器间分发。
 
-[完整清单](../server/examples/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，可以省略 `pipelines/`。
+[完整清单](../server/deploy/comfyui/server-catalog.toml)已列出 GitHub Release 及 10 个 Hugging Face 模型文件的版本化链接、安装路径与 SHA-256。下面是只安装一个模型的最小 `server-catalog.toml`，可以省略 `pipelines/`。
 
 ```toml
 key_env = 'MAHOUJIN_SYNC_KEY'
@@ -72,7 +85,7 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 
 ### 资源包依赖
 
-在 Web「客户端 → 资源部署」中，Server 目录按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../server/examples/comfyui/README.md#给在线-client-部署)。
+在 Web「客户端 → 资源部署」中，Server 目录按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../server/deploy/comfyui/README.md#给在线-client-部署)。
 
 例如，目录中已有 `comfyui-nvidia`、`comfyui-gguf` 和 `qwen-image-2.1-models`。在 `[[pipelines]]` 声明工作流并用 `depends_on` 指向模型包，在 `[[entries]]` 加一个首次装机入口。已有环境和插件的 Client 选 `qwen-image-2.1`，空白 Windows NVIDIA 机器选 `qwen-image-2.1-nvidia`：
 
@@ -97,7 +110,15 @@ depends_on = ['comfyui-nvidia', 'comfyui-gguf', 'qwen-image-2.1']
 
 ## 2. Client 配置
 
-Server 与参与的 Client 进程环境设置同一个 `MAHOUJIN_SYNC_KEY`，至少 32 字节，独立于管理 token 和 Client token。可在可信终端执行一次 `python -c "import secrets; print(secrets.token_hex(32))"`，通过安全渠道分发。所有持有者属于同一信任域；HTTP 本身不加密，跨不可信网络请使用 HTTPS 或加密组网。
+把 Server 的 `client_token` 填入 Client TOML 的 `token`，`server_url` 填 Server 实际地址，不能填 `0.0.0.0`。通过安全渠道将 `sync.key` 和 `catalog.pub` **这两个文件**放到执行机上仅当前用户可读的目录（下例为 `secrets/`）。若 Server 使用环境变量覆盖 `sync.key`，请改用实际的同步密钥。
+
+```powershell
+$env:MAHOUJIN_SYNC_KEY = (Get-Content -Raw .\secrets\sync.key).Trim()
+$env:MAHOUJIN_SERVER_PUBLIC_KEY = (Get-Content -Raw .\secrets\catalog.pub).Trim()
+.\mahoujin-client.exe --config .\mahoujin-client.toml
+```
+
+上述变量只对当前终端及其子进程有效。服务部署时在服务环境中设置。所有持有者属于同一信任域；HTTP 本身不加密，跨不可信网络请使用 HTTPS 或加密组网。
 
 Client 保留连接地址 `server_url`、节点凭据 `token` 和稳定的身份。安装可执行代码时，把生成的 `server_public_key` 加入 [Client 配置](../client/mahoujin-client.example.toml)的 `[agent]` 段，也可用环境变量 `MAHOUJIN_SERVER_PUBLIC_KEY`。每台执行机只需信任一次中心公钥。版本变化只改中心目录，无须逐台改配置。
 

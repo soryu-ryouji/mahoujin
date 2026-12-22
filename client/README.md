@@ -20,7 +20,7 @@ token = '替换为 Server 的 client_token'
 # host_id = 'workstation-a'
 ```
 
-在 Server 和执行机分别设置一致的独立环境变量 `MAHOUJIN_SYNC_KEY`（至少 32 字节，不复用管理或节点 token）。无需 `[[resources]]`、管线目录、ComfyUI 地址或预选安装包。**没有同步密钥且未配置 `[agent]` 时仅上报监控**；显式配置 `[agent]` 却缺少密钥会报错。`--once` 只发送一次监控，不部署、不启动服务。
+在执行机设置 `MAHOUJIN_SYNC_KEY`（至少 32 字节，不复用管理或节点 token）。使用 Server `init-config --comfyui` 时，从安全渠道获取 Server 的 `secrets/sync.key` 内容和 `secrets/catalog.pub` 公钥；若 Server 已设置 `MAHOUJIN_SYNC_KEY` 环境变量，则使用该变量的值替代文件内容。无需 `[[resources]]`、管线目录、ComfyUI 地址或预选安装包。**没有同步密钥且未配置 `[agent]` 时仅上报监控**；显式配置 `[agent]` 却缺少密钥会报错。`--once` 只发送一次监控，不部署、不启动服务。
 
 ## 本机信任边界
 

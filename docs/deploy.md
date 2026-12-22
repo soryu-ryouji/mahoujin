@@ -151,7 +151,7 @@ hf download Comfy-Org/Qwen-Image-2.1 `
 2. 打开设置，启用 Dev Mode（不同前端版本菜单名略有差异）。
 3. 在 `Workflow` 菜单选择 `Export (API)`，保存为临时文件。
 4. 用文本编辑器确认 JSON 是节点 ID 到 `class_type` 的映射；UI Format 会是 `nodes`、`links` 数组。
-5. 参考[正式管线](../server/examples/comfyui/pipelines/)，填写名称、可选的显示别名 `alias`、必填的说明 `description`、产物类型、输入契约和 `config.workflow`。将管线 JSON 放到 Server，在 catalog 的 `[[pipelines]]` 块用 `file` 引用它，在 Web 给在线 Client 分配对应的 Bundle。
+5. 参考[正式管线](../server/deploy/comfyui/pipelines/)，填写名称、可选的显示别名 `alias`、必填的说明 `description`、产物类型、输入契约和 `config.workflow`。将管线 JSON 放到 Server，在 catalog 的 `[[pipelines]]` 块用 `file` 引用它，在 Web 给在线 Client 分配对应的 Bundle。
 
 ### 2.5 验收
 
@@ -227,7 +227,7 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 
 另外，官方模板把 Pixal3D 和 TRELLIS.2 画在同一张图里，靠 `ComfySwitchNode` 切换。ComfyUI 会执行图里所有节点，所以合并模板要求两套 UNet（约 11 GB）同时装；8 GB 机器必须裁掉一条分支，只保留 TRELLIS.2 那条（删掉 Pixal3D 条件、Pixal3D UNETLoader、MoGe 节点和对应的 switch）。
 
-按 2.4 导出工作流，在中心管线 JSON 中填写 `"kind": "3d"`。参见 [TRELLIS 游戏版](../server/examples/comfyui/pipelines/3d/trellis2-game-3d.pipeline.json)。
+按 2.4 导出工作流，在中心管线 JSON 中填写 `"kind": "3d"`。参见 [TRELLIS 游戏版](../server/deploy/comfyui/pipelines/3d/trellis2-game-3d.pipeline.json)。
 
 3D 任务在 Mahoujin 里的行为：
 
@@ -246,7 +246,7 @@ $root = 'D:\Tools\ComfyUI\ComfyUI\models'
 | 游戏档 + meshopt + WebP 1024 | WebP 1024 | 19.8k | 0.78 MB |
 | 游戏档 + Draco + WebP 512 | WebP 512 | 19.8k | 0.37 MB |
 
-[游戏档工作流](../server/examples/comfyui/pipelines/3d/trellis2-game-3d.pipeline.json) 相对默认档调整了以下四个参数。
+[游戏档工作流](../server/deploy/comfyui/pipelines/3d/trellis2-game-3d.pipeline.json) 相对默认档调整了以下四个参数。
 
 | 参数 | 默认 | 游戏档 | 说明 |
 |---|---|---|---|
