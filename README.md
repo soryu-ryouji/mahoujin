@@ -1,11 +1,33 @@
 # Mahoujin
 
-Server 管理资源、管线与每台执行机的版本分配。Client 主动领取执行配置、安装依赖、核验并执行任务。AI Agent、DSH 和 Web 只访问 Server。
+Server 统一管理资源、管线和每台执行机的版本分配。AI Agent、DSH、CLI 和 Web 只访问 Server。
 
-```text
-AI / DSH / Web  →  Server（目录、分配、调度、快照）
-                     ↕ 配置同步与任务接口
-                  Client A / Client B  →  各自的 ComfyUI
+## 架构图
+
+箭头表示请求方向。每台执行机上的 Client 通过心跳[领取部署计划](#资源分配时序图)，Server 通过 Client 的 Worker 接口[派发任务并取回产物](#任务执行时序图)。
+
+```mermaid
+flowchart TB
+    Web["Web 控制台"] -->|分配资源、监控任务| API
+    Caller["Agent / DSH / CLI"] -->|提交任务、下载产物| API
+
+    subgraph Server[" "]
+        API["Mahoujin Server<br/>HTTP API · /api/v1"]
+        API --- DB[("SQLite<br/>分配、任务、快照")]
+        API --> Catalog["资源目录与分配"]
+        API --> Scheduler["任务队列与调度"]
+        API --- Files["文件存储<br/>缓存、输入、产物"]
+    end
+
+    subgraph Client["mahoujin-client"]
+        Sync["心跳与资源同步"]
+        Worker["Worker 执行接口"]
+    end
+
+    Sync -->|领取计划、下载资源| Catalog
+    Scheduler -->|派发任务、取回产物| Worker
+    Sync -->|核验节点与模型| Comfy["本机 ComfyUI"]
+    Worker -->|提交、查询、下载| Comfy
 ```
 
 ## 访问凭据
@@ -27,6 +49,33 @@ Mahoujin 只使用两种长期凭据。Server 的 `init-config` 自动生成两�
 - 在 Web 为在线 Client 追加、替换或清空分配。每个 Client 管理一个回环地址上的 ComfyUI。只有 Server 分配并确认启用的管线才参与调度。
 - `GET /api/v1/providers` 返回已启用的后端与能力。`GET /api/v1/pipelines` 一次返回全部管线的使用说明、输入契约、产物要求、版本和可用状态。无在线资源的管线置灰，最后一台执行机撤下管线后移除对应路由。任务入队后固定版本，调用方可以传 `pipelineRevision` 拒绝过期提交。
 
+### 资源分配时序图
+
+```mermaid
+sequenceDiagram
+    participant W as Web 控制台
+    participant S as Server
+    participant C as Client
+
+    C->>S: 首次心跳（clientId、hostId）
+    S-->>C: 返回执行配置
+    C->>S: 上报 Worker 地址和安装状态
+    W->>S: POST /api/v1/deployments
+    S-->>W: 202 已创建部署计划
+    S->>S: 按需缓存资源包及依赖
+    C->>S: 周期心跳（默认每 5 秒）
+    S-->>C: 缓存就绪后返回完整清单（sync.pull）
+    C->>S: 请求本机缺少的文件
+    S-->>C: 返回资源文件
+    C->>C: 校验文件、安装依赖、核验节点与模型
+    C->>S: 心跳上报待切换状态（draining）
+    S->>S: 暂停派单，确认主机空闲
+    S-->>C: 允许切换（sync.activate）
+    C->>S: 激活后上报已安装的版本清单
+    S->>C: 版本匹配后发起健康检查（check）
+    C-->>S: 检查通过，节点可接单
+```
+
 ## 调度规则
 
 - 推荐每台机器只运行一个 `mahoujin-client`。只有与 Server 分配的版本完全一致且通过环境检查的管线才开放调度。
@@ -36,6 +85,46 @@ Mahoujin 只使用两种长期凭据。Server 的 `init-config` 自动生成两�
 - Client 超过 15 秒未上报时暂停派单，超过 30 秒清理空闲节点。有运行中任务的保留恢复路由。分配随 `clientId` 保留。
 - 请求使用 `Idempotency-Key` 防止客户端重试创建重复任务。
 - 执行状态不确定时锁定整个主机。确认实际 GPU 空闲后才能在 UI 解锁。
+
+### 任务执行时序图
+
+以新建并成功完成的 ComfyUI 任务为例。调用方可以随时用 `GET /api/v1/jobs/{id}` 查询进度，任务成功后从 Server 下载产物，无需连接执行机。
+
+```mermaid
+sequenceDiagram
+    participant A as 调用方
+    participant S as Server
+    participant C as Client
+    participant G as 本机 ComfyUI
+
+    A->>S: POST /api/v1/jobs<br/>携带 Idempotency-Key
+    S->>S: 校验输入，固定管线版本并入队
+    S-->>A: 202 已入队，返回任务 ID
+    S->>S: 在空闲主机上选择匹配的在线节点
+    S->>C: submit（管线快照与输入）
+    C->>G: POST /prompt
+    G-->>C: prompt_id
+    C-->>S: 远端任务 ID
+    S->>C: wait（远端任务 ID）
+    C->>G: 轮询 /history/{prompt_id}
+    opt 有进度事件
+        G-->>C: WebSocket 节点进度
+        C-->>S: 通过 wait 响应流回传进度
+    end
+    G-->>C: 生成完成，返回产物引用
+    C-->>S: 返回产物引用
+    loop 逐个保存产物
+        S->>C: download（产物引用）
+        C->>G: GET /view
+        G-->>C: 文件流
+        C-->>S: 转发文件流
+    end
+    S->>S: 全部保存后标记为 succeeded
+    A->>S: GET /api/v1/jobs/{id}
+    S-->>A: 任务状态与产物下载地址
+    A->>S: GET /api/v1/artifacts/{id}/content
+    S-->>A: 产物文件
+```
 
 ## 目录
 
