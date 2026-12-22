@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -109,27 +110,48 @@ func (c *Catalog) cache(ctx context.Context, s source) (int64, error) {
 		return 0, errors.New("无法创建安全的资源目录")
 	}
 	info, err := c.verify(ctx, root, s.Path, s.SHA256)
-	switch {
-	case os.IsNotExist(err):
-		info, err = c.materialize(ctx, root, s)
-	case errors.Is(err, errDigestMismatch):
-		return 0, errors.New("本地同名文件 SHA-256 不匹配，未覆盖，请核对或移走文件")
-	case err != nil:
-		return 0, errors.New("无法校验本地资源，请检查文件、权限或链接")
-	}
-	if err != nil {
-		return 0, err
+	if os.IsNotExist(err) {
+		from, candidate, err := c.obtain(ctx, root, s)
+		if err != nil {
+			return 0, err
+		}
+		info = candidate
+		if err = publish(root, from, s.Path, candidate); errors.Is(err, os.ErrExist) {
+			// A manual import won the race. Treat it exactly like a startup import.
+			info, err = c.verify(ctx, root, s.Path, s.SHA256)
+		}
+		if err != nil {
+			return 0, localConflict(err)
+		}
+		if strings.HasSuffix(from, ".part") {
+			_ = removePart(root, from, candidate)
+		}
+	} else if err != nil {
+		return 0, localConflict(err)
 	}
 	c.mu.Lock()
 	if c.verified == nil {
 		c.verified = make(map[string]os.FileInfo)
 	}
 	c.verified[s.Path] = info
+	delete(c.mismatched, s.Path)
 	c.mu.Unlock()
 	return info.Size(), nil
 }
 
-func (c *Catalog) materialize(ctx context.Context, root *os.Root, s source) (os.FileInfo, error) {
+func localConflict(err error) error {
+	if errors.Is(err, errDigestMismatch) {
+		return errors.New("本地同名文件 SHA-256 不匹配，未覆盖，请核对或移走文件")
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return errors.New("无法校验本地资源，请检查文件、权限或链接")
+	}
+	return err
+}
+
+// obtain returns a verified file to link, never the requested destination.
+func (c *Catalog) obtain(ctx context.Context, root *os.Root, s source) (string, os.FileInfo, error) {
 	// A later entry may already have been supplied manually. Only consider
 	// files explicitly pinned to the same digest, never scan the whole tree.
 	for _, other := range c.paths[s.SHA256] {
@@ -137,46 +159,73 @@ func (c *Catalog) materialize(ctx context.Context, root *os.Root, s source) (os.
 			continue
 		}
 		if info, err := c.verify(ctx, root, other, s.SHA256); err == nil {
-			return info, publish(root, other, s.Path, info)
+			return other, info, nil
 		}
 	}
-	part := s.Path + ".part"
-	if err := c.download(ctx, root, s, part); err != nil {
-		return nil, err
+	part := c.partialPath(root, s)
+	// A crash or a competing import may have left a complete part. It can
+	// be published offline, even if the upstream no longer supports Range.
+	previous, err := c.verify(ctx, root, part, s.SHA256)
+	if err == nil {
+		return part, previous, nil
 	}
+	if !os.IsNotExist(err) && !errors.Is(err, errDigestMismatch) {
+		return "", nil, errors.New("无法校验缓存分片，请检查文件、权限或链接")
+	}
+	written, err := c.download(ctx, root, s, part, previous)
+	if err != nil {
+		return "", nil, err
+	}
+	// Always hash the complete on-disk download, including any resumed prefix.
+	c.mu.Lock()
+	delete(c.mismatched, part)
+	c.mu.Unlock()
 	info, err := c.verify(ctx, root, part, s.SHA256)
 	if errors.Is(err, errDigestMismatch) {
-		_ = root.Remove(part)
-		return nil, err
+		if err := removePart(root, part, written); err != nil {
+			return "", nil, err
+		}
+		return "", nil, errDigestMismatch
 	}
-	if err != nil {
-		return nil, errors.New("无法校验缓存分片")
+	if err != nil || !sameFile(written, info) {
+		return "", nil, errors.New("缓存分片已改变或无法校验")
 	}
-	if err := publish(root, part, s.Path, info); err != nil {
-		return nil, err
-	}
-	_ = root.Remove(part)
-	return info, nil
+	return part, info, nil
 }
 
-func (c *Catalog) download(ctx context.Context, root *os.Root, s source, part string) error {
-	var offset int64
-	previous, err := root.Lstat(part)
-	if err == nil {
-		if !previous.Mode().IsRegular() || previous.Size() > maxFile {
-			return errors.New("无效的缓存分片")
+// If another pack was interrupted, resume its declared sibling part instead
+// of starting a second download. Never search outside this digest's paths.
+func (c *Catalog) partialPath(root *os.Root, s source) string {
+	part := s.Path + ".part"
+	paths := c.paths[s.SHA256]
+	if len(paths) < 2 {
+		return part
+	}
+	var largest int64
+	for _, other := range paths {
+		if assetParents(root, other, false) != nil {
+			continue
 		}
+		name := other + ".part"
+		if fi, err := root.Lstat(name); err == nil && fi.Mode().IsRegular() && fi.Size() <= maxFile && fi.Size() > largest {
+			part, largest = name, fi.Size()
+		}
+	}
+	return part
+}
+
+func (c *Catalog) download(ctx context.Context, root *os.Root, s source, part string, previous os.FileInfo) (os.FileInfo, error) {
+	var offset int64
+	if previous != nil {
 		offset = previous.Size()
-	} else if !os.IsNotExist(err) {
-		return errors.New("无法访问缓存分片")
 	}
 	link, err := s.downloadURL()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return errors.New("构造下载请求失败")
+		return nil, errors.New("构造下载请求失败")
 	}
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
@@ -184,66 +233,94 @@ func (c *Catalog) download(ctx context.Context, root *os.Root, s source, part st
 	if s.TokenEnv != "" {
 		token := strings.TrimSpace(os.Getenv(s.TokenEnv))
 		if token == "" {
-			return errors.New("未配置上游 token 环境变量")
+			return nil, errors.New("未配置上游 token 环境变量")
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errors.New("上游连接失败或跳转不受信任")
+		return nil, errors.New("上游连接失败或跳转不受信任")
 	}
 	defer resp.Body.Close()
+	want := resp.ContentLength
 	switch resp.StatusCode {
 	case http.StatusOK:
 		offset = 0
 	case http.StatusPartialContent:
-		var first, last, total int64
-		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total); err != nil || first != offset || total <= first || last != total-1 || total > maxFile {
-			return errors.New("无效的上游分片响应")
+		raw := resp.Header.Get("Content-Range")
+		_, size, _ := strings.Cut(raw, "/")
+		total, err := strconv.ParseInt(size, 10, 64)
+		if err != nil || total <= offset || total > maxFile || want > 0 && want != total-offset ||
+			raw != fmt.Sprintf("bytes %d-%d/%d", offset, total-1, total) {
+			return nil, errors.New("无效的上游分片响应")
 		}
+		want = total - offset
 	case http.StatusRequestedRangeNotSatisfiable:
-		if offset == 0 {
-			return errors.New("上游拒绝下载")
+		// Drop only a confirmed stale prefix. An inconsistent 416 must not
+		// destroy a resumable download. A valid complete part was reused above.
+		size, ok := strings.CutPrefix(resp.Header.Get("Content-Range"), "bytes */")
+		total, err := strconv.ParseInt(size, 10, 64)
+		if !ok || err != nil || total <= 0 || total > offset {
+			return nil, errors.New("上游拒绝下载或续传，保留分片")
 		}
-		return nil // A complete part still has to pass verification.
+		if err := removePart(root, part, previous); err != nil {
+			return nil, err
+		}
+		return nil, errDigestMismatch
 	default:
-		return fmt.Errorf("上游 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("上游 HTTP %d", resp.StatusCode)
 	}
-	if resp.ContentLength > maxFile-offset {
-		return errors.New("文件超过 256 GiB")
+	return writePart(root, part, previous, offset, want, resp.Body)
+}
+
+func writePart(root *os.Root, part string, previous os.FileInfo, offset, want int64, body io.Reader) (os.FileInfo, error) {
+	if want > maxFile-offset {
+		return nil, errors.New("文件超过 256 GiB")
 	}
 	// Don't truncate a file that appeared while waiting for the upstream.
 	if err := assetParents(root, part, false); err != nil {
-		return err
+		return nil, err
 	}
 	flags := os.O_WRONLY | os.O_APPEND
 	if offset == 0 {
 		if previous != nil {
-			current, err := root.Lstat(part)
-			if err != nil || !sameFile(previous, current) || root.Remove(part) != nil {
-				return errors.New("无法安全重建缓存分片")
+			if err := removePart(root, part, previous); err != nil {
+				return nil, err
 			}
 		}
 		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	}
 	out, err := root.OpenFile(part, flags, 0600)
 	if err != nil {
-		return errors.New("无法打开缓存分片")
+		return nil, errors.New("无法打开缓存分片")
 	}
 	if offset > 0 {
-		if current, err := out.Stat(); err != nil || !sameFile(previous, current) {
+		current, err := out.Stat()
+		atPath, pathErr := root.Lstat(part)
+		if err != nil || pathErr != nil || !sameFile(previous, current) || !sameFile(current, atPath) || !singleLink(out, current) {
 			out.Close()
-			return errors.New("续传分片已改变")
+			return nil, fmt.Errorf("续传分片 %s 已改变或存在硬链接，未写入，请核对或移走分片", part)
 		}
 	}
-	n, err := io.Copy(out, io.LimitReader(resp.Body, maxFile-offset+1))
+	limit := maxFile - offset
+	if want > 0 {
+		limit = want
+	}
+	n, err := io.Copy(out, io.LimitReader(body, limit+1))
+	written, statErr := out.Stat()
 	closeErr := out.Close()
-	if n > maxFile-offset {
-		_ = root.Remove(part)
-		return errors.New("文件超过 256 GiB")
+	current, pathErr := root.Lstat(part)
+	if statErr != nil || pathErr != nil || !os.SameFile(written, current) || current.Size() != offset+n {
+		return nil, errors.New("下载期间缓存分片已改变")
 	}
-	if err != nil || closeErr != nil {
-		return errors.New("下载中断，保留分片")
+	if n > limit {
+		if err := removePart(root, part, current); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("下载内容超过允许的大小")
 	}
-	return nil
+	if err != nil || closeErr != nil || n < want {
+		return nil, errors.New("下载中断，保留分片")
+	}
+	return current, nil
 }

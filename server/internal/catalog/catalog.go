@@ -137,6 +137,7 @@ type Catalog struct {
 	http       *http.Client
 	mu         sync.RWMutex
 	verified   map[string]os.FileInfo // manifest path -> last verified file
+	mismatched map[string]os.FileInfo // failed SHA-256 checks, never served
 	ready      map[string]bundle.Manifest
 	pending    map[string]string
 }

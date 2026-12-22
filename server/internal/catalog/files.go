@@ -16,24 +16,41 @@ import (
 // partial download before creating directories, including on Windows.
 func (c *Catalog) prepareFiles() error {
 	c.paths = make(map[string][]string)
-	files := make(map[string]source)
+	reserved := make(map[string]string) // case-insensitive name -> original spelling
+	for _, b := range c.cfg.bundles {
+		for _, p := range b.Pipelines {
+			name := filepath.ToSlash(filepath.Clean(p))
+			key := strings.ToLower(name)
+			if prev, ok := reserved[key]; ok && prev != name {
+				return fmt.Errorf("管线路径冲突：%s 与 %s", prev, name)
+			}
+			reserved[key] = name
+		}
+	}
+	files := make(map[string]string) // exact asset path -> digest
 	for _, b := range c.cfg.bundles {
 		for _, s := range b.Files {
-			key := strings.ToLower(s.Path)
-			if prev, ok := files[key]; ok {
-				if prev.Path != s.Path || prev.SHA256 != s.SHA256 {
-					return fmt.Errorf("资源路径冲突：%s 与 %s", prev.Path, s.Path)
+			if digest, ok := files[s.Path]; ok {
+				if digest != s.SHA256 {
+					return fmt.Errorf("资源路径冲突：%s 声明了不同的 SHA-256", s.Path)
 				}
 				continue
 			}
-			files[key] = s
+			for _, name := range []string{s.Path, s.Path + ".part"} {
+				key := strings.ToLower(name)
+				if prev, ok := reserved[key]; ok {
+					return fmt.Errorf("资源路径冲突：%s 与 %s", prev, name)
+				}
+				reserved[key] = name
+			}
+			files[s.Path] = s.SHA256
 			c.paths[s.SHA256] = append(c.paths[s.SHA256], s.Path)
 		}
 	}
-	for name := range files {
-		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-			if _, ok := files[strings.TrimSuffix(dir, ".part")]; ok {
-				return fmt.Errorf("资源路径与目录冲突：%s", dir)
+	for key, name := range reserved {
+		for dir := path.Dir(key); dir != "."; dir = path.Dir(dir) {
+			if prev, ok := reserved[dir]; ok {
+				return fmt.Errorf("资源路径与目录冲突：%s 与 %s", prev, name)
 			}
 		}
 	}
@@ -45,9 +62,9 @@ func (c *Catalog) prepareFiles() error {
 		return err
 	}
 	defer root.Close()
-	for _, s := range files {
-		if err := assetParents(root, s.Path, true); err != nil {
-			return fmt.Errorf("准备资源目录 %s: %w", s.Path, err)
+	for name := range files {
+		if err := assetParents(root, name, true); err != nil {
+			return fmt.Errorf("准备资源目录 %s: %w", name, err)
 		}
 	}
 	return nil
@@ -104,13 +121,24 @@ func openAsset(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 }
 
 // A verified hard link can be reused without hashing the same model again.
+// On a digest mismatch return the snapshot too, so only that exact partial
+// file can be resumed or discarded.
 func (c *Catalog) verify(ctx context.Context, root *os.Root, name, digest string) (os.FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, info, err := openAsset(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	c.mu.RLock()
+	// Pins are immutable for the lifetime of a Catalog. Don't rehash an
+	// unchanged multi-GB conflict or interrupted part on every retry.
+	if sameFile(c.mismatched[name], info) {
+		c.mu.RUnlock()
+		return info, errDigestMismatch
+	}
 	for _, other := range c.paths[digest] {
 		if sameFile(c.verified[other], info) {
 			c.mu.RUnlock()
@@ -119,28 +147,53 @@ func (c *Catalog) verify(ctx context.Context, root *os.Root, name, digest string
 	}
 	c.mu.RUnlock()
 	h := sha256.New()
-	for {
+	buf := make([]byte, min(info.Size(), 256<<10))
+	for left := info.Size(); left > 0; {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, err = io.CopyN(h, f, 4<<20)
-		if err == io.EOF {
-			break
-		}
+		n, err := io.ReadFull(f, buf[:min(left, int64(len(buf)))])
 		if err != nil {
 			return nil, errors.New("读取资源文件失败")
 		}
+		h.Write(buf[:n])
+		left -= int64(n)
 	}
-	if after, err := f.Stat(); err != nil || !sameFile(info, after) {
+	if after, err := root.Lstat(name); err != nil || !sameFile(info, after) {
 		return nil, errors.New("资源文件在校验期间发生改变")
 	}
 	if info.Size() == 0 || fmt.Sprintf("%x", h.Sum(nil)) != digest {
-		return nil, errDigestMismatch
+		c.mu.Lock()
+		if c.mismatched == nil {
+			c.mismatched = make(map[string]os.FileInfo)
+		}
+		c.mismatched[name] = info
+		c.mu.Unlock()
+		return info, errDigestMismatch
 	}
 	return info, nil
 }
 
 var errDigestMismatch = errors.New("SHA-256 不匹配")
+
+func removePart(root *os.Root, part string, expected os.FileInfo) error {
+	if err := assetParents(root, part, false); err != nil {
+		return err
+	}
+	current, err := root.Lstat(part)
+	if err != nil || !sameFile(expected, current) || root.Remove(part) != nil {
+		return errors.New("缓存分片已改变或无法移除")
+	}
+	return nil
+}
+
+// Use root-relative links on Go 1.25+, retaining the Go 1.24 fallback.
+func linkAsset(root *os.Root, from, to string) error {
+	if r, ok := any(root).(interface{ Link(string, string) error }); ok {
+		return r.Link(from, to)
+	}
+	return os.Link(filepath.Join(root.Name(), from), filepath.Join(root.Name(), to))
+}
 
 // Link (rather than rename) so a concurrent manual import is never overwritten.
 func publish(root *os.Root, from, to string, verified os.FileInfo) error {
@@ -151,8 +204,14 @@ func publish(root *os.Root, from, to string, verified os.FileInfo) error {
 	if err != nil || !info.Mode().IsRegular() || !sameFile(verified, info) {
 		return errors.New("已校验的资源发生改变")
 	}
-	if err := os.Link(filepath.Join(root.Name(), from), filepath.Join(root.Name(), to)); err != nil {
-		return errors.New("无法创建资源硬链接，请检查目标是否已存在、权限及文件系统支持")
+	if err := linkAsset(root, from, to); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return os.ErrExist
+		}
+		return errors.New("无法创建资源硬链接，请检查权限及文件系统支持")
+	}
+	if current, err := root.Lstat(to); err != nil || !sameFile(verified, current) {
+		return errors.New("发布时资源文件已改变")
 	}
 	return nil
 }

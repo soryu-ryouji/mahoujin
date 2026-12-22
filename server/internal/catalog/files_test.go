@@ -70,10 +70,42 @@ func TestManualImportAndAliases(t *testing.T) {
 	}
 }
 
+func TestCorrectedImportInvalidatesMismatch(t *testing.T) {
+	s := modelSource("manual.gguf", "good")
+	c := testFileCatalog(t, s)
+	name := filepath.Join(c.dir, s.Path)
+	if err := os.WriteFile(name, []byte("oops"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := c.cache(t.Context(), s); err == nil || !strings.Contains(err.Error(), "未覆盖") {
+			t.Fatal("did not preserve mismatching import", err)
+		}
+	}
+	// A replacement can have exactly the same size and timestamp.
+	old, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(name, name+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("good"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(name, old.ModTime(), old.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.cache(t.Context(), s); err != nil {
+		t.Fatal("did not recheck replacement", err)
+	}
+}
+
 func TestRejectConflictingServerPaths(t *testing.T) {
 	for _, other := range []source{
 		modelSource("one.gguf", "different"),
 		modelSource("ONE.gguf", "different"),
+		modelSource("ONE.gguf", "original"),
 		modelSource("one.gguf/sub.gguf", "nested"),
 		modelSource("one.gguf.part/sub.gguf", "nested"),
 	} {
@@ -81,6 +113,20 @@ func TestRejectConflictingServerPaths(t *testing.T) {
 		c.cfg.bundles = []pack{{Files: []source{modelSource("one.gguf", "original")}}, {Files: []source{other}}}
 		if err := c.prepareFiles(); err == nil || !strings.Contains(err.Error(), "冲突") {
 			t.Fatalf("expected path collision for %s: %v", other.Path, err)
+		}
+	}
+}
+
+func TestPipelineCannotOccupyAssetOrPart(t *testing.T) {
+	s := modelSource("one.gguf", "original")
+	for _, name := range []string{s.Path, s.Path + ".PART", s.Path + ".part/demo.json"} {
+		c := &Catalog{dir: filepath.Join(t.TempDir(), "assets")}
+		c.cfg.bundles = []pack{{Files: []source{s}}, {Pipelines: []string{name}}}
+		if err := c.prepareFiles(); err == nil || !strings.Contains(err.Error(), "冲突") {
+			t.Fatalf("expected pipeline conflict for %s: %v", name, err)
+		}
+		if _, err := os.Stat(c.dir); !os.IsNotExist(err) {
+			t.Fatal("created directories before validating all paths", err)
 		}
 	}
 }
@@ -111,10 +157,50 @@ func TestDownloadDoesNotReplaceConcurrentImport(t *testing.T) {
 		}
 		return &http.Response{Request: r, StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	if _, err := c.cache(t.Context(), s); err == nil {
-		t.Fatal("did not reject concurrent import")
+	if _, err := c.cache(t.Context(), s); err == nil || !strings.Contains(err.Error(), "未覆盖") {
+		t.Fatal("did not report concurrent import conflict", err)
 	}
 	if got, err := os.ReadFile(final); err != nil || string(got) != "user data" {
 		t.Fatal("replaced concurrent import", err)
+	}
+	if err := os.Remove(final); err != nil {
+		t.Fatal(err)
+	}
+	// Removing the conflict must allow offline publication of the verified part.
+	c.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("downloaded the complete part twice")
+		return nil, nil
+	})
+	if _, err := c.cache(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(final); err != nil || string(got) != body {
+		t.Fatal("did not recover completed part", err)
+	}
+}
+
+func TestMatchingConcurrentImportWins(t *testing.T) {
+	const body = "valid model"
+	s := modelSource("weight.gguf", body)
+	c := testFileCatalog(t, s)
+	final := filepath.Join(c.dir, s.Path)
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if err := os.WriteFile(final, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(final, final+".original"); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{Request: r, StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	if _, err := c.cache(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(final + ".original")
+	if err != nil || !sameFile(original, c.verified[s.Path]) {
+		t.Fatal("matching import was not reused", err)
+	}
+	if _, err := os.Stat(final + ".part"); !os.IsNotExist(err) {
+		t.Fatal("left a redundant verified part", err)
 	}
 }
