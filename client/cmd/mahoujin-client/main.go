@@ -297,10 +297,17 @@ func joinKinds(kinds []model.PipelineKind) string {
 var errReconfigure = errors.New("Server 已更新资源配置")
 
 func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) error {
+	// The trial handoff belongs to the process, not the resource session.
+	// Bootstrap restarts the session before it can acknowledge the update.
+	updater, err := update.New(options.UpdateKey, options.Once, logger)
+	if err != nil {
+		return err
+	}
+	defer updater.Close()
 	// A session owns one immutable profile. Tear down its HTTP listener and
 	// transfers before binding a replacement. No local definitions are loaded.
 	for ctx.Err() == nil {
-		err := runSession(ctx, logger, &options)
+		err := runSession(ctx, logger, &options, updater)
 		if !errors.Is(err, errReconfigure) {
 			return err
 		}
@@ -308,13 +315,7 @@ func runClient(ctx context.Context, logger *slog.Logger, options clientConfig) e
 	return nil
 }
 
-func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig) error {
-	updater, err := update.New(options.UpdateKey, options.Once, logger)
-	if err != nil {
-		return err
-	}
-	// Finish the handoff only after the local HTTP server has shut down.
-	defer updater.Close()
+func runSession(ctx context.Context, logger *slog.Logger, options *clientConfig, updater *update.Client) error {
 	peerCtx, stopPeer := context.WithCancel(ctx)
 	syncer, err := peer.New(peerCtx, options.ClientID, options.Token, options.Resources, logger)
 	if err != nil {

@@ -5,6 +5,7 @@ go 1.24.0
 require (
 	github.com/BurntSushi/toml v1.4.0
 	github.com/bodgit/sevenzip v1.6.1
+	github.com/coder/websocket v1.8.15
 	mahoujin/contracts v0.0.0
 	mahoujin/logging v0.0.0
 )

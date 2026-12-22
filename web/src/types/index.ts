@@ -194,8 +194,18 @@ export interface Artifact {
   createdAt: string
 }
 
+export interface JobProgress {
+  stage: 'submitting' | 'waiting' | 'executing' | 'saving'
+  node?: string
+  nodeType?: string
+  value: number
+  max: number
+  updatedAt: string
+}
+
 export interface Job {
   slotHeld?: boolean
+  progress?: JobProgress
   pipelineRevision: string
   id: string
   idempotencyKey: string

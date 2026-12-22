@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
 import { ListTodo, LogOut, MonitorSmartphone, ServerCog, Workflow } from 'lucide-vue-next'
+import { version } from '../../package.json'
 import BrandMark from './BrandMark.vue'
 import { useAuthStore } from '../stores/auth'
 import { useSummaryStore } from '../stores/summary'
@@ -36,7 +37,7 @@ onBeforeUnmount(() => window.clearInterval(summaryTimer))
   <div class="app-shell">
     <header class="app-header">
       <div class="app-header__inner">
-        <RouterLink class="app-brand" :to="{ name: 'clients' }" aria-label="Mahoujin 客户端">
+        <RouterLink class="app-brand" :to="{ name: 'clients' }" aria-label="Mahoujin 客户端" :title="`Mahoujin Web v${version}`">
           <BrandMark :size="28" /><strong>Mahoujin</strong>
         </RouterLink>
         <nav class="app-nav" aria-label="主导航">

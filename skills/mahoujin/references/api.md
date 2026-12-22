@@ -51,6 +51,7 @@ Idempotency-Key: <本次请求的唯一键>
 ## 查询、等待、取消
 
 - `GET /api/v1/jobs/{id}` 返回任务对象。`?wait=30` 最多等 30 秒或到达终态；`wait` 为非负整数秒，上限 60。HTTP 超时应大于等待时间。若仍未结束，可继续查询同一 ID。
+- 查询进度时直接请求 `GET /api/v1/jobs/{id}`，不加 `wait`。`running` 任务可能有 `progress`，包含阶段 `stage`（`submitting`、`waiting`、`executing`、`saving`）、可选的工作流节点 `node` / `nodeType` 和进度时间 `updatedAt`。仅在 `max > 0` 时报告当前节点 `value / max`，不要当作整个任务的完成度或预计剩余时间；完成以 `status` 为准。
 - `GET /api/v1/jobs?status=running&limit=100` 返回 `items[]`，`limit` 为 1–500。原生列表可能包含他人的任务，仅在获准查看整个队列时使用。
 - `POST /api/v1/jobs/{id}/cancel` 无需请求体，仅在用户明确要求时取消指定任务，以返回状态为准。
 

@@ -25,7 +25,8 @@ var errUserCancelled = errors.New("job cancelled by user")
 var ErrCancellationUnconfirmed = errors.New("remote cancellation unconfirmed; capacity held")
 
 type activeJob struct {
-	cancel func(error)
+	cancel   func(error)
+	progress model.JobProgress
 }
 
 type Scheduler struct {
@@ -423,6 +424,7 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 		if err != nil || current.Status != model.JobRunning {
 			return
 		}
+		s.setProgress(job.ID, model.JobProgress{Stage: "submitting"})
 		remoteJobID, err = s.submitJob(ctx, implementation, node, pipeline, current)
 		if remoteJobID != "" {
 			message := ""
@@ -442,11 +444,12 @@ func (s *Scheduler) execute(ctx context.Context, job model.Job, node model.Node,
 		}
 	}
 	log.Debug("等待上游结果", "remote_id", remoteJobID)
-	artifacts, err := implementation.Wait(ctx, node, remoteJobID)
+	artifacts, err := implementation.Wait(s.observeWait(ctx, job.ID, pipeline), node, remoteJobID)
 	if err != nil {
 		s.handleExecutionError(ctx, job, node, implementation, remoteJobID, err)
 		return
 	}
+	s.setProgress(job.ID, model.JobProgress{Stage: "saving"})
 	if pipeline.Revision == "" {
 		pipeline, err = s.store.GetRevision(ctx, job.PipelineRevision)
 		if err != nil {

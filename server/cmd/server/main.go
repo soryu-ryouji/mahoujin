@@ -39,7 +39,14 @@ type commandOptions struct {
 	checkConfig          bool
 }
 
+// Set by release builds with -ldflags "-X main.version=x.y.z".
+var version = "0.0.0"
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		return
+	}
 	if handled, err := runServerSubcommand(os.Args[1:]); handled {
 		if errors.Is(err, flag.ErrHelp) {
 			return

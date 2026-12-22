@@ -15,6 +15,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -228,11 +229,16 @@ func artifactMediaType(filename string) string {
 }
 
 func (c *Client) Wait(ctx context.Context, node model.Node, remoteJobID string) ([]baseprovider.RemoteArtifact, error) {
+	jobID, report := baseprovider.ProgressObserver(ctx)
+	var latest atomic.Pointer[baseprovider.Progress]
 	ticker := time.NewTicker(c.pollInterval())
 	defer ticker.Stop()
 	consecutiveFailures := 0
 	emptyReads := 0
 	for {
+		if p := latest.Swap(nil); p != nil {
+			report(*p)
+		}
 		artifacts, done, err := c.readHistory(ctx, node, remoteJobID)
 		if done {
 			if err != nil {
@@ -254,6 +260,12 @@ func (c *Client) Wait(ctx context.Context, node model.Node, remoteJobID string) 
 		} else {
 			consecutiveFailures = 0
 			emptyReads++
+			// A cached or recovered job may already be complete on the first read.
+			if emptyReads == 1 && report != nil && jobID != "" {
+				watchCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				go c.watchProgress(watchCtx, node, jobID, remoteJobID, &latest)
+			}
 			if emptyReads%3 == 0 {
 				state, queueErr := c.queue(ctx, node)
 				if queueErr != nil {

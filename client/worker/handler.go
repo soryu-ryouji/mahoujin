@@ -125,14 +125,32 @@ func (w *Worker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.Header().Set("X-Mahoujin-Complete", "1")
 		return
 	}
+	stream := op == "wait" && in.JobID != "" && r.Header.Get("Accept") == provider.WaitStream
+	encoder := json.NewEncoder(out)
+	if stream {
+		out.Header().Set("Content-Type", provider.WaitStream)
+		controller := http.NewResponseController(out)
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		r = r.WithContext(provider.WithProgress(ctx, in.JobID, func(p provider.Progress) {
+			p.Node = b.redact(p.Node)
+			if encoder.Encode(provider.WaitEvent{Progress: &p}) != nil || controller.Flush() != nil {
+				cancel()
+			}
+		}))
+	}
 	err := b.execute(r, op, in, &result)
 	w.logOperation(r.Context(), b, op, in, result, start, err)
 	if err != nil {
 		result.Code = provider.ErrorCode(err)
 		result.Error = b.redact(err.Error())
 	}
+	if stream {
+		_ = encoder.Encode(provider.WaitEvent{Result: &result})
+		return
+	}
 	out.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(out).Encode(result)
+	_ = encoder.Encode(result)
 }
 
 func (b *binding) redact(message string) string {

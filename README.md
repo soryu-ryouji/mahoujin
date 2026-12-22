@@ -224,7 +224,7 @@ go run ./cmd/server
 1. 用 `init-config --comfyui` 部署[资源目录及管线 JSON](server/deploy/assets/comfyui/README.md)。启动前先裁剪不需要的包，Server 会预下载全部所列文件。
 2. 在 Client 设置与 Server 一致的 `MAHOUJIN_SYNC_KEY`，为安装可执行代码的机器配置 `MAHOUJIN_SERVER_PUBLIC_KEY`。启动 Client，确认其稳定的 `client_id` 和 `host_id`。
 3. 在“客户端”页选择在线 Client，分配管线；确认依赖、版本及安装状态后检查可用资源。
-4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看执行结果。
+4. 通过 Skill 或 HTTP API 提交 JSON input，在“任务”中查看生成进度和执行结果。网格、列表和详情会在有任务运行时约每 2 秒刷新。ComfyUI 上报步数时显示当前工作流节点、步数与百分比，不代表整单完成度；旧版 Client 或不支持进度的节点只显示可确认的阶段。API 见 [任务查询](server/README.md#5-提交任务)。
 
 同一个 server 上的所有 client 共用一个 client token。完整配置、示例和 API 见 [server/README.md](server/README.md)；client 配置字段见 [client/README.md](client/README.md)。
 

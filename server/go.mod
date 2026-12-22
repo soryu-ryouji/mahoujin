@@ -4,6 +4,7 @@ go 1.24.0
 
 require (
 	github.com/BurntSushi/toml v1.4.0
+	github.com/coder/websocket v1.8.15
 	modernc.org/sqlite v1.39.1
 )
 

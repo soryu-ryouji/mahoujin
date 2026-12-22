@@ -203,6 +203,17 @@ func Supports(n Node, p Provider, name string, kind PipelineKind, upload bool) b
 		slices.Contains(n.Capability.Kinds, kind) && (!upload || n.Capability.FileUpload))
 }
 
+// JobProgress is a live snapshot, never a persisted job status. Value/Max
+// describe the current workflow node only; Max == 0 means unknown.
+type JobProgress struct {
+	Stage     string    `json:"stage"`
+	Node      string    `json:"node,omitempty"`
+	NodeType  string    `json:"nodeType,omitempty"`
+	Value     float64   `json:"value"`
+	Max       float64   `json:"max"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 type Job struct {
 	NeedsUpload      bool            `json:"-"`
 	PipelineRevision string          `json:"pipelineRevision"`
@@ -215,6 +226,7 @@ type Job struct {
 	Provider         Provider        `json:"provider"`
 	Input            json.RawMessage `json:"input"`
 	Status           JobStatus       `json:"status"`
+	Progress         *JobProgress    `json:"progress,omitempty"`
 	Attempt          int             `json:"attempt"`
 	MaxAttempts      int             `json:"maxAttempts"`
 	NodeID           string          `json:"nodeId"`

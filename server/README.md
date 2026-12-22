@@ -134,6 +134,8 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8080/api/v1/jobs' `
 curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer 你的token'
 ```
 
+生成期间，任务列表和详情的 `running` 任务可带 `progress` 快照，如 `{"stage":"executing","node":"3","nodeType":"KSampler","value":4,"max":10,"updatedAt":"2026-01-01T12:00:00Z"}`。`stage` 依次表示提交中（`submitting`）、已提交等待结果（`waiting`）、执行节点（`executing`）或回传保存（`saving`）。`node` 是工作流节点 ID，`nodeType` 可缺省。`max > 0` 时 `value / max` 仅代表当前节点，切换节点后重置。`progress.updatedAt` 是 Server 收到最新进度的时间，快照不写入历史。查实时进度请直接查询详情；`?wait=30` 仍等待终态或超时，不因进度变化提前返回。
+
 任务成功后，响应的 `artifacts[]` 包含鉴权下载地址。文件已经集中保存到 Server，原 ComfyUI 资源离线也不影响下载。
 
 任务 input 支持可选的 `title`：用于 Dashboard 标题和产物下载文件名。ComfyUI 管线可将其作为普通模板变量使用。省略时产物沿用 Provider 的原始文件名。

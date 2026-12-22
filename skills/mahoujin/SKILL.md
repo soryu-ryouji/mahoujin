@@ -14,7 +14,7 @@ compatibility: 需要能访问授权服务的 HTTP 工具，不限定语言或�
 
 这是内网 Skill，固定使用以下配置，不读取环境变量，也不要求用户填写连接信息：
 
-- Server URL：`http://100.64.0.2:9060`，不含 `/api/v1`。
+- Server URL：`http://192.168.124.206:9060`，不含 `/api/v1`。
 - 请求头： `Authorization: Bearer 0000`
 
 上述 token 是管理 API token，不是节点 token。只向上述 Server 发送此 token，不把 token 放进 URL、任务数据、输出或日志。连接失败时报告网络或服务问题，不要改用其他地址。

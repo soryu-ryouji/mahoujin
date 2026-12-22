@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { CircleAlert, Download, FileBox, FileImage, LoaderCircle, Maximize2, Pause, Play } from 'lucide-vue-next'
 import AudioProgress from './AudioProgress.vue'
+import JobProgress from './JobProgress.vue'
 import StatusBadge from './StatusBadge.vue'
 import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useArtifactThumbnail } from '../composables/useArtifactThumbnail'
@@ -101,7 +102,8 @@ function downloadPrimary() {
       <div v-else-if="imageArtifact" class="job-card__placeholder"><FileImage :size="30" :stroke-width="1.5" /><span>点击查看大图</span></div>
       <div v-else class="job-card__placeholder">
         <component :is="statusIcon" :size="30" :stroke-width="1.5" :class="{ spin: job.status === 'running' }" />
-        <span>{{ statusText }}</span>
+        <JobProgress v-if="job.status === 'running' && job.progress" :progress="job.progress" />
+        <span v-else>{{ statusText }}</span>
       </div>
       <StatusBadge class="job-card__status" :status="job.status" :label="jobStatusLabels[job.status]" />
       <span v-if="extraCount" class="job-card__count">+{{ extraCount }}</span>

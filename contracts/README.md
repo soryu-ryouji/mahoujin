@@ -19,6 +19,17 @@ Web 和调用方通过管理 token 访问 Server 的 `/api/v1`。执行机使用
 
 `POST <workerUrl>/worker/v1/resources/<id>/<操作>`，请求头 `Authorization: Bearer <client_token>`、`X-Mahoujin-Binding: <binding>`。操作限 `check`、`upload`、`submit`、`wait`、`cancel` 和 `download`。具体见 [请求与响应](provider/provider.go)。`binding` 仅用于绑定校验，不替代鉴权。任务固定到不可变的 [管线契约](pipeline.v1.schema.json) 和版本快照。驱动错误区分 `safe`、`retryable`、`terminal` 和 `unknown`；状态不确定时保留主机锁或槽位。下载流以 HTTP 尾部字段 `X-Mahoujin-Complete: 1` 确认完成。
 
+### 等待与生成进度
+
+`wait` 默认仍返回单个 JSON 响应。Server 携带 `jobId` 和 `Accept: application/x-ndjson` 时，新版 Client 可返回同类型的[逐行事件](provider/progress.go)，例如：
+
+```jsonl
+{"progress":{"node":"3","value":4,"max":10}}
+{"result":{"artifacts":[{"name":"result.png","mediaType":"image/png","reference":"..."}]}}
+```
+
+进度为可选快照，`max=0` 表示步数未知。最后一行 `result` 为原响应（含错误分类），未收到结果时连接中断不代表成功。旧版 Client 忽略 `Accept`，Server 根据响应类型兼容读取。ComfyUI 的 `/ws?clientId=<jobId>` 只用于观察当前任务，不传输预览到 Server；断线时仍按 `/history` 和 `/queue` 确认结果。
+
 ## 历史清理
 
 管理 token 可以调用 `DELETE /api/v1/clients/{id}` 删除离线 Client 的运行时投影，或调用 `DELETE /api/v1/jobs/{id}` 删除终态任务及其产物。`POST /api/v1/jobs/prune` 接收 `{"olderThanDays":30,"limit":500}`，按 `finishedAt` 批量清理。在线 Client、非终态任务和仍持有恢复名额的任务返回 `409`；清理不会解除主机安全锁。删除响应没有回滚机制，调用方需先自行备份需要保留的产物。

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -76,6 +77,10 @@ func (c *Remote) call(ctx context.Context, n model.Node, op string, in Request, 
 	}
 	req.Header.Set("Content-Type", media)
 	req.Header.Set(wire.BindingHeader, n.Binding)
+	_, report := wire.ProgressObserver(ctx)
+	if op == "wait" && report != nil {
+		req.Header.Set("Accept", wire.WaitStream)
+	}
 	if in.JobID != "" && strings.HasPrefix(op, "upload?") {
 		req.Header.Set(wire.JobHeader, in.JobID)
 	}
@@ -86,6 +91,10 @@ func (c *Remote) call(ctx context.Context, n model.Node, op string, in Request, 
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		return out, fmt.Errorf("Client %s 操作 %s 返回 %d", n.ClientID, op, res.StatusCode)
+	}
+	// Older Clients ignore Accept and still return the original single response.
+	if op == "wait" && res.Header.Get("Content-Type") == wire.WaitStream {
+		return readWaitStream(res.Body, report)
 	}
 	if dest != nil {
 		size, err := io.Copy(dest, io.LimitReader(res.Body, (512<<20)+1))
@@ -105,6 +114,27 @@ func (c *Remote) call(ctx context.Context, n model.Node, op string, in Request, 
 		return out, errors.New("Client 响应过大或无效")
 	}
 	return out, out.Err()
+}
+
+func readWaitStream(body io.Reader, report func(wire.Progress)) (Response, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(nil, (64<<20)+1)
+	for scanner.Scan() {
+		var event wire.WaitEvent
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || (event.Result == nil) == (event.Progress == nil) {
+			return Response{}, errors.New("Client 等待响应无效")
+		}
+		if event.Result != nil {
+			return *event.Result, event.Result.Err()
+		}
+		if report != nil && event.Progress.Valid() {
+			report(*event.Progress)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return Response{}, err
+	}
+	return Response{}, errors.New("Client 等待连接中断，未收到最终结果")
 }
 
 func (c *Remote) rpc(ctx context.Context, n model.Node, op string, in Request) (Response, error) {

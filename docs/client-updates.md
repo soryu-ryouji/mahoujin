@@ -26,6 +26,12 @@ go run ./cmd/client-release -version 1.0.3 -platform windows-amd64 -out $out
 
 如使用暂存目录，将平台目录复制到 Server，先复制文件，再原子替换 `latest.json`。Server 和 Client 均无需手动重启。移走清单可以停止后续分发，已经进入安装阶段的机器会继续本次安装。Server 只提供当前清单指定的文件，过期的二进制可以自行归档。更新清单包含平台、版本、文件大小及 SHA-256，`signature` 留空。Client 不接受任意下载地址、远程命令、降级或超过 128 MiB 的包。
 
+### 核对版本
+
+`mahoujin.exe`、`mahoujin-client.exe` 和 `updater.exe` 均支持 `--version`。普通构建默认 `0.0.0`；正式发布 Client 使用上面的 `client-release`，不要再用普通构建覆盖。若整套应用一起发版，Server 在 `server/` 下构建时指定 `-ldflags "-X main.version=<版本>"`，updater 在 `client/` 下构建时指定 `-ldflags "-X mahoujin/client/internal/update.Version=<版本>"`。Web 版本取自 `web/package.json`，更新时同步 `package-lock.json`，构建后可将鼠标悬停在控制台左上角的 Mahoujin 标志上查看。
+
+验证升级时，等到 Client 从 `verifying` 转为 `idle`，再确认版本、在线资源及管线路由。首次领取资源配置会重建执行会话，但不会重置此次更新验证。
+
 ## 运行和排查
 
 - 下载在后台执行，原 Client 继续心跳并接单。长度或哈希校验失败时保留原版，控制台标注失败，一分钟后重试。检查本机日志、下载文件、安装目录写权限和 updater。

@@ -29,6 +29,7 @@ import AudioProgress from '../components/AudioProgress.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import JobGridCard from '../components/JobGridCard.vue'
+import JobProgress from '../components/JobProgress.vue'
 import JobThumb from '../components/JobThumb.vue'
 import LoadingState from '../components/LoadingState.vue'
 import MediaViewer from '../components/MediaViewer.vue'
@@ -88,6 +89,7 @@ const audioDuration = ref(0)
 const selectedTitle = computed(() => (jobs.selected ? jobTitle(jobs.selected) : ''))
 const viewerTitle = computed(() => (viewerJob.value ? jobTitle(viewerJob.value) : undefined))
 let pollTimer: number | undefined
+let stopped = false
 let audioEl: HTMLAudioElement | null = null
 let audioObjectUrl = ''
 let audioRequest = 0
@@ -102,11 +104,21 @@ const statusOptions: { value: JobStatus | ''; label: string }[] = [
 ]
 
 function refresh(silent = false) {
-  void jobs.load(statusFilter.value || undefined, silent)
+  return jobs.load(statusFilter.value || undefined, silent)
     .then(async () => {
-      if (jobs.selected) await jobs.loadDetail(jobs.selected.id)
+      // load already updates the selected job when it's on the current page.
+      if (jobs.selected && !jobs.items.some((job) => job.id === jobs.selected?.id)) {
+        await jobs.loadDetail(jobs.selected.id)
+      }
     })
     .catch(() => undefined)
+}
+
+async function poll(silent = false) {
+  if (!silent || !document.hidden) await refresh(silent)
+  if (stopped) return
+  const busy = jobs.selected?.status === 'running' || jobs.items.some((job) => job.status === 'running' || job.status === 'queued')
+  pollTimer = window.setTimeout(() => poll(true), busy ? 2000 : 5000)
 }
 
 async function openJob(job: Job) {
@@ -355,13 +367,13 @@ watch(viewMode, (value) => {
 })
 
 onMounted(async () => {
-  refresh()
-  pollTimer = window.setInterval(() => refresh(true), 5000)
+  void poll()
   if (typeof route.query.id === 'string') await openJobById(route.query.id)
 })
 
 onBeforeUnmount(() => {
-  window.clearInterval(pollTimer)
+  stopped = true
+  window.clearTimeout(pollTimer)
   closeAudio()
 })
 </script>
@@ -394,6 +406,7 @@ onBeforeUnmount(() => {
                   <div class="job-cell__text">
                     <button class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
                     <span><template v-if="jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] ?? job.provider }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                    <JobProgress v-if="job.status === 'running' && job.progress" :progress="job.progress" />
                     <div v-if="hasAudioArtifact(job)" class="job-cell__progress-slot">
                       <AudioProgress v-if="audioJob?.id === job.id" :current="audioCurrent" :duration="audioDuration" @seek="seekAudio" />
                     </div>
@@ -421,6 +434,7 @@ onBeforeUnmount(() => {
       <LoadingState v-if="jobs.detailLoading && !jobs.selected" label="正在读取任务详情…" />
       <div v-else-if="jobs.selected" class="job-detail">
         <div class="job-detail__hero"><div><span class="job-detail__pipeline-icon"><Braces :size="24" /></span><div><h3>{{ selectedTitle }}</h3><p><template v-if="selectedTitle !== jobs.selected.pipeline">{{ jobs.selected.pipeline }} · </template>{{ kindLabels[jobs.selected.kind] }} · {{ providerLabels[jobs.selected.provider] ?? jobs.selected.provider }}</p></div></div><StatusBadge :status="jobs.selected.status" :label="jobStatusLabels[jobs.selected.status]" /></div>
+        <JobProgress v-if="jobs.selected.status === 'running' && jobs.selected.progress" :progress="jobs.selected.progress" detailed />
         <div v-if="jobs.detailLoading" class="detail-updating"><span class="spinner" />正在同步最新状态…</div>
         <div v-if="jobs.selected.error" class="job-failure"><CircleAlert :size="20" /><div><strong>失败原因</strong><p>{{ jobs.selected.error }}</p></div></div>
         <button v-if="jobs.selected.slotHeld" class="button button--secondary" @click="releaseSlot(jobs.selected.id)">确认远端状态并释放并发名额</button>

@@ -332,7 +332,7 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 	defer lock.Unlock()
 	existing, err := a.store.GetJobByIdempotencyKey(request.Context(), key)
 	if err == nil {
-		writeJobReplay(writer, existing, fingerprint)
+		writeJobReplay(writer, a.withProgress(existing), fingerprint)
 		return
 	}
 	if !errors.Is(err, store.ErrNotFound) {
@@ -389,7 +389,7 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	if !created {
-		writeJobReplay(writer, createdJob, fingerprint)
+		writeJobReplay(writer, a.withProgress(createdJob), fingerprint)
 		return
 	}
 	a.logger.Info("任务已入队", "job_id", createdJob.ID, "pipeline", createdJob.Pipeline, "kind", createdJob.Kind)
@@ -402,6 +402,13 @@ func writeJobReplay(writer http.ResponseWriter, existing model.Job, fingerprint 
 		return
 	}
 	writeJSON(writer, http.StatusOK, existing)
+}
+
+func (a *API) withProgress(job model.Job) model.Job {
+	if job.Status == model.JobRunning && a.scheduler != nil {
+		job.Progress = a.scheduler.Progress(job.ID)
+	}
+	return job
 }
 
 func (a *API) handleListJobs(writer http.ResponseWriter, request *http.Request) {
@@ -426,6 +433,9 @@ func (a *API) handleListJobs(writer http.ResponseWriter, request *http.Request) 
 		a.handleError(writer, err)
 		return
 	}
+	for i := range jobs {
+		jobs[i] = a.withProgress(jobs[i])
+	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": jobs})
 }
 
@@ -443,7 +453,7 @@ func (a *API) handleGetJob(writer http.ResponseWriter, request *http.Request) {
 	if wait > 0 && !job.Status.Terminal() {
 		job = a.waitForJob(request.Context(), job, wait)
 	}
-	writeJSON(writer, http.StatusOK, job)
+	writeJSON(writer, http.StatusOK, a.withProgress(job))
 }
 
 // maxJobWait 上限 60 秒，避免长连接被中间设备掐断或占满 goroutine。
@@ -503,7 +513,7 @@ func (a *API) handleCancelJob(writer http.ResponseWriter, request *http.Request)
 		a.handleError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, job)
+	writeJSON(writer, http.StatusOK, a.withProgress(job))
 }
 
 func (a *API) handleArtifact(writer http.ResponseWriter, request *http.Request) {

@@ -203,6 +203,7 @@ svg { flex: 0 0 auto; }
 .job-cell { min-width: 210px; display: flex; align-items: center; gap: 10px; text-align: left; }
 .job-cell__text { min-width: 0; display: flex; flex-direction: column; }
 .job-cell__text > span { color: var(--muted); font-size: 10px; margin-top: 1px; }
+.job-cell__text .job-progress { margin-top: 5px; max-width: 320px; }
 .job-name-link { max-width: 100%; padding: 0; border: 0; background: none; color: var(--text); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-name-link:hover { color: var(--accent-strong); text-decoration: underline; }
 .job-thumb { position: relative; width: 38px; height: 38px; flex: 0 0 auto; padding: 0; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--border); border-radius: 7px; color: var(--muted); background: var(--surface-2); }
@@ -327,6 +328,8 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .job-card__media img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .job-card__placeholder { display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--faint); font-size: 11px; }
 .job-card__placeholder svg { color: var(--faint); }
+.job-card--running .job-card__placeholder { width: min(82%, 300px); min-width: 0; }
+.job-card__placeholder .job-progress__caption { justify-content: center; flex-wrap: wrap; gap: 4px 10px; }
 .job-card__audio { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 .job-card__audio > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; transition: transform .25s; }
 .job-card__media--interactive:hover .job-card__audio > img { transform: scale(1.03); }
