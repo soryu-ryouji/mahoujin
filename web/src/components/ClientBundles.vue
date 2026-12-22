@@ -134,16 +134,21 @@ async function submit(cancelId?: string) {
 
 <template>
   <section class="client-block bundles">
-    <div class="client-block__title">
-      <span><Package :size="13" />资源部署</span>
-      <span>已分配 {{ assigned.length }} · 已装 {{ client.sync?.installed?.length ?? 0 }}</span>
+    <div class="bundle-overview">
+      <strong><Package :size="16" />{{ client.sync?.resource || '资源部署' }}</strong>
+      <span>已分配 {{ assigned.length }} · 已安装 {{ client.sync?.installed?.length ?? 0 }}</span>
     </div>
-    <p v-if="assigned.length">当前分配：{{ assigned.map(([name]) => name).join('、') }}</p>
-    <p v-else-if="!active">尚未分配管线，上线不会自动安装。</p>
-    <div v-if="plan" class="plan" aria-live="polite">
-      <strong>{{ active && !client.online ? '等待客户端重新上线' : labels[plan.state] }}</strong> · {{ plan.repair ? '恢复中心分配' : 'Server' }} → {{ plan.names?.join('、') || '清空分配' }}
+    <details v-if="assigned.length" class="assignment">
+      <summary>当前分配</summary>
+      <p>{{ assigned.map(([name]) => name).join('、') }}</p>
+    </details>
+    <p v-if="!client.online || !client.sync">{{ client.online ? '等待客户端完成同步。' : '客户端离线，暂时无法更改分配。' }}</p>
+    <div v-if="plan" class="plan" :class="{ blocked: plan.state === 'failed' }" aria-live="polite">
+      <strong>{{ active && !client.online ? '等待客户端重新上线' : labels[plan.state] }}</strong>
+      <span v-if="plan.repair"> · 恢复中心分配</span>
+      <p v-if="active || plan.state === 'failed'">{{ plan.names?.join('、') || '清空分配' }}</p>
       <progress v-if="active && plan.total" :max="plan.total" :value="plan.done" aria-label="部署进度" />
-      <p>{{ formatBytes(plan.done) }} / {{ formatBytes(plan.total) }} · 已复用 {{ formatBytes(plan.reused) }}</p>
+      <p v-if="plan.total">{{ formatBytes(plan.done) }} / {{ formatBytes(plan.total) }} · 已复用 {{ formatBytes(plan.reused) }}</p>
       <p v-if="plan.message">{{ plan.message }}</p>
       <button v-if="active && plan.state !== 'activating'" class="button button--secondary button--small" :disabled="busy" @click="submit(plan.id)">取消部署</button>
     </div>
@@ -170,30 +175,39 @@ async function submit(cancelId?: string) {
             </span>
           </label>
         </details>
-        <template v-if="picked.length || mode === 'replace'">
+        <section v-if="picked.length || mode === 'replace'" class="selection" aria-label="部署预览">
           <p>已选：{{ picked.map(c => c.m.name).join('、') || '无，清空分配' }}</p>
           <p v-if="preview.kept.length">保留：{{ preview.kept.join('、') }}</p>
           <p v-if="preview.missing.length" class="blocked">旧版本未就绪，请一并升级或替换：{{ preview.missing.join('、') }}</p>
           <label v-if="preview.removed.length" class="blocked"><input v-model="confirmed" type="checkbox" />确认撤下 {{ preview.removed.join('、') }}，不删除本机文件或终止服务。</label>
           <p v-if="preview.issue" class="blocked" role="alert">{{ preview.issue }}</p>
           <p v-if="preview.dependencies.length">自动包含：{{ preview.dependencies.join('、') }}</p>
-          <p>文件合计 {{ formatBytes(preview.total) }}<template v-if="preview.reusable">，预计复用 {{ formatBytes(preview.reusable) }}</template>（不含管线 JSON）。Client 会核验并跳过相同文件，激活前暂停派单并等待在途任务结束。</p>
-          <button class="button button--primary button--small" :disabled="busy || !!preview.issue || !!preview.missing.length || (!!preview.removed.length && !confirmed)" @click="submit()">{{ picked.length ? '部署到' : '清空分配' }} {{ client.sync.resource }}</button>
-        </template>
+          <p v-if="preview.total">文件合计 {{ formatBytes(preview.total) }}<template v-if="preview.reusable">，预计复用 {{ formatBytes(preview.reusable) }}</template>（不含管线 JSON）。</p>
+          <p>激活前会暂停派单，等待在途任务结束。</p>
+          <button class="button" :class="picked.length ? 'button--primary' : 'button--danger'" :disabled="busy || !!preview.issue || !!preview.missing.length || (!!preview.removed.length && !confirmed)" @click="submit()">{{ picked.length ? '部署到' : '清空分配' }} {{ client.clientId }}</button>
+        </section>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
   </section>
 </template>
 
 <style scoped>
-.bundles { font-size: 12px; overflow-wrap: anywhere; }
-.plan { padding: 10px; border-radius: 8px; background: var(--surface-2); }
-.plan p, small, .bundles > p { color: var(--muted); }
-.plan button { margin-top: 6px; }
-details { border-top: 1px solid var(--border-soft); padding-top: 6px; }
-summary { cursor: pointer; font-weight: 500; color: var(--text-2); }
-label { display: flex; gap: 7px; margin-top: 7px; align-items: baseline; cursor: pointer; }
-label b { font-size: 10px; color: var(--accent); }
+.bundles { font-size: 13px; overflow-wrap: anywhere; gap: 12px; }
+.bundle-overview, .bundle-overview strong { display: flex; align-items: center; gap: 6px; }
+.bundle-overview { flex-wrap: wrap; justify-content: space-between; }
+.bundle-overview span, small, .plan p, .assignment p, .bundles > p { font-size: 12px; color: var(--muted); }
+.bundle-overview svg, label b { color: var(--accent); }
+.plan, .selection { padding: 12px; border-radius: 8px; background: var(--surface-2); }
+.plan button { margin-top: 8px; }
+.selection { display: grid; gap: 6px; font-size: 12px; }
+.selection .button { margin-top: 6px; white-space: normal; }
+.select { max-width: 100%; }
+details { border-top: 1px solid var(--border-soft); }
+summary { cursor: pointer; font-weight: 600; color: var(--text-2); padding: 12px 0 2px; }
+label { display: flex; gap: 10px; margin-top: 6px; padding: 10px; align-items: baseline; cursor: pointer; border: 1px solid var(--border); border-radius: 8px; }
+label:has(input:checked) { background: var(--accent-soft); border-color: #c8ccfa; }
+label input { accent-color: var(--accent); flex-shrink: 0; width: 15px; height: 15px; }
+label b { font-size: 11px; }
 .blocked { color: var(--amber); }
 small { display: block; }
 progress { display: block; width: 100%; height: 6px; margin: 6px 0; accent-color: var(--accent); }

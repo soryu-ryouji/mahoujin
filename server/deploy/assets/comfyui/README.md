@@ -15,7 +15,7 @@ Server 在本目录按 `runtime.toml` 的 `path` 保存下载内容：`runtimes/
 
 ## 给在线 Client 部署
 
-Server 清单不填写机器信息。等 Client 上线，在 Web「客户端 → 资源部署」按用途选**一个入口**。两列共用同一份正式管线 JSON 和模型包；不需要再手选依赖，也不必向 Client 复制 JSON。
+Server 清单不填写机器信息。等 Client 上线，在 Web「客户端」页打开目标机器的「部署管理」，按用途选**一个入口**。两列共用同一份正式管线 JSON 和模型包；不需要再手选依赖，也不必向 Client 复制 JSON。
 
 | 用途 | 含运行时（Windows NVIDIA） | 使用已有环境 | 自动包含的模型包 |
 |---|---|---|---|

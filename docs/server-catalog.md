@@ -113,7 +113,9 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 
 ### 资源包依赖
 
-在 Web「客户端 → 资源部署」中，Server 目录按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../server/deploy/assets/comfyui/README.md#给在线-client-部署)。
+在 Web「客户端」页点击「服务器资源」，可以查看执行配置和待就绪原因，按包名、管线或文件路径搜索已就绪的资源。这个窗口只用于查看，不会变更任何机器的分配。
+
+点击目标客户端卡片上的「部署管理」。资源包按实际依赖分为含运行时的单条管线、使用已有环境的单条管线、多管线组合、基础资源。展开对应分组即可查看用途和版本。勾选后会列出自动包含的依赖、去重后的文件合计和根据已安装清单估算的复用量，不含管线 JSON。实际复用以 Client 校验为准。参见[四条管线选包对照表](../server/deploy/assets/comfyui/README.md#给在线-client-部署)。
 
 例如，目录中已有 `comfyui-nvidia`、`comfyui-gguf` 和 `qwen-image-2.1-models`。在 `pipelines` 声明工作流并用 `depends_on` 指向模型包，在 `entries` 加一个首次装机入口。已有环境和插件的 Client 选 `qwen-image-2.1`，空白 Windows NVIDIA 机器选 `qwen-image-2.1-nvidia`：
 
@@ -179,7 +181,7 @@ comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'
 
 ## 3. 自动安装自定义节点和 Python 依赖
 
-首次安装 Qwen 前先完成目录签名和公钥配置。等 Client 上线，在它的「资源部署」区域只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要四条管线时选 `all-nvidia`，三套模型共用同一个运行时。
+首次安装 Qwen 前先完成目录签名和公钥配置。等 Client 上线，打开它的「部署管理」，只勾选 `qwen-image-2.1-nvidia`。确认自动勾选的依赖和总大小后，点击部署。需要四条管线时选 `all-nvidia`，三套模型共用同一个运行时。
 
 - `comfyui-gguf` 固定 `city96/ComfyUI-GGUF` 的提交 `373048b8`，补齐 `gguf==0.19.0`、`protobuf==6.33.5`。样例便携环境已提供 `sentencepiece`、NumPy、PyYAML、requests 和 tqdm。已有可用 `UnetLoaderGGUF` 时只选模型和管线，不重复装插件。TRELLIS.2 和 Stable Audio 样例不需要此插件。
 - 在中心核对并锁定插件 ZIP 和每个 wheel 的来源及 SHA-256。执行机从分配的便携包推导解释器，外部环境使用本机 `client.plugin_python` 指定的 Python（须有 pip）。签名、文件名或摘要不匹配都会拒绝安装。
@@ -195,7 +197,7 @@ comfyui_dir = 'D:\Tools\ComfyUI\ComfyUI'
 ## 4. 操作与排查
 
 - 资源部署使用心跳中的 `client_id` 和资源 ID，不按 IP 分配。每个 Client 应使用稳定且唯一的身份。离线节点不能新建部署，进行中的计划保留在 Server，同一 Client 重新上线后继续领取，不会转派给其他节点。失败或取消后需管理员明确重试。
-- Web「客户端」显示中心缓存状态。在目标卡片的「资源部署」勾选已就绪资源包部署。Server 在 `assets/comfyui/` 下按 `path` 缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
+- 在目标卡片的「部署管理」勾选已就绪的资源包并确认部署。关闭窗口不会取消已提交的部署；可重新打开查看进度或失败原因。Server 在 `assets/comfyui/` 下按 `path` 缓存并校验，支持上游 Range 续传和失败重试。已校验完成的包可独立部署。下载失败先看 Server 的上游 HTTP 状态、网络、磁盘和授权；校验失败不会发布。
 - 可选加速：在已安装 Client 上设 `share_cache = true`，在目标的 `[client]` 加 `accept_from = ['gpu-a']`。Server 选择受信任且有同版本的在线副本，按部署授权；不可达或缺少分片时目标从 Server 补齐，混合下载校验失败则重新从 Server 下载。无需为首台 Client 配置 `accept_from`。节点间只允许[同版本缓存加速](lan-deployment.md)。
 - 目标验证 SHA-256、节点和常用加载器；启用前暂停接单并等待旧任务结束。缺失节点时保留旧管线和校验过的文件，补好插件后重试。纯文件包完成不代表已验证推理能力。取消、手动回退与挂载限制见[部署和回退](lan-deployment.md#3-部署验证与回退)。
 - `GET /api/v1/catalog` 返回 `offers`、`pending`、`signsCode` 和可选的 `pipelineDescriptions`。管线说明以就绪管线的 SHA-256 为键，省略工作流定义。

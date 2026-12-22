@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Cpu, Gauge, Layers, MonitorSmartphone, Search, TriangleAlert } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Cpu, Gauge, Layers, MonitorSmartphone, Package, Search, Server, TriangleAlert } from 'lucide-vue-next'
+import AppModal from '../components/AppModal.vue'
+import ServerCatalogPanel from '../components/ServerCatalogPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -19,6 +21,29 @@ type ResourceBadge = 'busy' | 'disabled' | 'blocked' | NodeHealth
 const clients = useClientsStore()
 const search = ref('')
 const onlineOnly = ref(false)
+const dialog = ref<{ kind: 'catalog' } | { kind: 'deployment'; clientId: string } | null>(null)
+const hasCatalog = computed(() => !!(clients.catalog.profile || clients.catalog.offers.length || clients.catalog.pending?.length))
+// Polling replaces the client objects. Resolve the original target by identity,
+// never by position in the filtered list.
+const target = computed(() => {
+  const current = dialog.value
+  return current?.kind === 'deployment' ? clients.items.find(c => c.clientId === current.clientId) : undefined
+})
+watch(target, client => {
+  if (!client && dialog.value?.kind === 'deployment') dialog.value = null
+})
+
+function deploymentStatus(client: ClientInfo) {
+  const plan = client.deployment
+  if (!plan || plan.state === 'complete' || plan.state === 'cancelled') return ''
+  if (plan.state === 'failed') return '部署失败'
+  if (!client.online) return '等待上线'
+  if (plan.state === 'downloading' && plan.total) return `下载中 ${Math.floor(plan.done / plan.total * 100)}%`
+  if (plan.state === 'verifying') return '校验中'
+  if (plan.state === 'draining') return '等待任务结束'
+  if (plan.state === 'activating') return '启用中'
+  return '部署中'
+}
 
 const filteredClients = computed(() => {
   const keyword = search.value.trim().toLowerCase()
@@ -116,21 +141,6 @@ useResourcePolling(clients.load)
       <span>所有客户端均离线，资源已停止派单；恢复心跳后会自动继续。</span>
     </section>
 
-    <section v-if="clients.catalog.profile || clients.catalog.offers.length || clients.catalog.pending?.length" class="panel" aria-label="中心缓存">
-      <div v-if="clients.catalog.profile" class="filter-bar">
-        <strong>Server 执行配置 · {{ clients.catalog.profile.name }}</strong>
-        <span class="tag">{{ clients.catalog.profile.provider }} :{{ clients.catalog.profile.port }}</span>
-        <span class="tag">{{ clients.catalog.profile.kinds.join(' / ') }}</span>
-        <span class="tag">{{ clients.catalog.signsCode ? '已启用代码签名' : '未配置代码签名' }}</span>
-        <span class="tag">{{ clients.catalog.profile.allowFileUpload ? '允许文件上传' : '禁止文件上传' }}</span>
-      </div>
-      <div class="filter-bar">
-        <strong>Server 资源缓存 · 已就绪 {{ clients.catalog.offers.length }}</strong>
-        <span v-for="m in clients.catalog.offers" :key="m.id" class="tag">{{ m.name }} · {{ m.version }}</span>
-      </div>
-      <p v-for="info in clients.catalog.pending" :key="info" class="client-block__empty">{{ info }}</p>
-    </section>
-
     <section class="panel">
       <div class="filter-bar">
         <div class="search-input">
@@ -139,6 +149,10 @@ useResourcePolling(clients.load)
         </div>
         <div class="filter-bar__right">
           <label class="filter-check"><input v-model="onlineOnly" type="checkbox" />仅在线</label>
+          <button v-if="hasCatalog" type="button" class="button button--secondary button--small" aria-haspopup="dialog" @click="dialog = { kind: 'catalog' }">
+            <Server :size="15" />服务器资源
+            <span v-if="clients.catalog.pending?.length" class="catalog-pending">{{ clients.catalog.pending.length }} 待就绪</span>
+          </button>
         </div>
       </div>
 
@@ -157,7 +171,12 @@ useResourcePolling(clients.load)
                 <StatusBadge :status="client.online ? 'online' : 'offline'" :label="client.online ? '在线' : '离线'" />
               </span>
               <StatusBadge v-if="client.runningJobs" status="busy" :label="`${client.runningJobs} 个任务`" />
+              <span v-if="deploymentStatus(client)" class="deployment-state" :class="{ failed: client.deployment?.state === 'failed' }">{{ deploymentStatus(client) }}</span>
             </div>
+            <button v-if="client.sync || client.deployment" type="button" class="button button--secondary button--small manage-client" aria-haspopup="dialog"
+              :aria-label="`部署管理 · ${client.clientId}`" @click="dialog = { kind: 'deployment', clientId: client.clientId }">
+              <Package :size="15" />部署管理
+            </button>
           </header>
 
           <ClientVersion v-if="client.software" :software="client.software" :latest="client.latestVersion" :online="client.online" />
@@ -172,7 +191,6 @@ useResourcePolling(clients.load)
           </div>
 
           <div class="client-card__body">
-            <ClientBundles v-if="client.sync || client.deployment" :client="client" :catalog="clients.catalog" @refresh="clients.load(true)" />
             <section class="client-block">
               <div class="client-block__title">
                 <span><Cpu :size="13" />GPU 占用</span>
@@ -230,7 +248,7 @@ useResourcePolling(clients.load)
               <p v-else class="client-block__empty"><TriangleAlert :size="13" />该 Client 暂无 CPU 和内存指标。</p>
             </section>
 
-            <section class="client-block">
+            <section class="client-block client-inventory">
               <div class="client-block__title">
                 <span><Layers :size="13" />资源与管线</span>
                 <span>{{ client.resourceCount }} 个资源 · {{ client.pipelineCount }} 条管线</span>
@@ -249,7 +267,10 @@ useResourcePolling(clients.load)
                     <span v-for="pipeline in resource.pipelines" :key="pipeline" class="tag">{{ pipeline }}</span>
                   </div>
                   <p v-else class="client-resource__none">等待中心分配或验证</p>
-                  <p v-if="resource.statusMessage" class="client-resource__message">{{ resource.statusMessage }}</p>
+                  <details v-if="resource.statusMessage && !resourceAvailable(resource)" class="client-resource__message">
+                    <summary>状态详情</summary>
+                    {{ resource.statusMessage }}
+                  </details>
                 </div>
               </div>
               <p v-else class="client-block__empty">正在监控，尚未同步执行配置。请检查中心目录与同步密钥。</p>
@@ -272,5 +293,36 @@ useResourcePolling(clients.load)
         :icon="MonitorSmartphone"
       />
     </section>
+
+    <AppModal :open="dialog !== null" :title="target ? `部署管理 · ${target.clientId}` : '服务器资源'"
+      :description="target ? `${clientAddress(target)} · ${target.online ? '在线' : '离线'}` : '查看中心缓存与执行配置。分配资源请在目标客户端打开部署管理。'"
+      @close="dialog = null">
+      <ServerCatalogPanel v-if="dialog?.kind === 'catalog'" :catalog="clients.catalog" />
+      <ClientBundles v-else-if="target" :key="target.clientId" :client="target" :catalog="clients.catalog" @refresh="clients.load(true)" />
+    </AppModal>
   </div>
 </template>
+
+<style scoped>
+.filter-bar__right { gap: 16px; }
+.catalog-pending { color: var(--amber); font-size: 11px; }
+.manage-client svg, .deployment-state { color: var(--accent); }
+.client-card__badges { align-items: center; gap: 8px; }
+.deployment-state { font-size: 11px; }
+.deployment-state.failed { color: var(--red); }
+.client-card:only-child { grid-column: 1 / -1; }
+.client-block { min-width: 0; }
+.client-resource__message { overflow-wrap: anywhere; }
+.client-resource__message summary { cursor: pointer; }
+.client-resource .tag { white-space: normal; overflow-wrap: anywhere; max-width: 100%; background: var(--surface); }
+@media (min-width: 769px) {
+  .client-card:only-child .client-card__body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 32px; padding: 18px; }
+  .client-inventory { grid-column: 1 / -1; }
+  .client-card:only-child .client-resource-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+}
+@media (max-width: 560px) {
+  .client-card__head { align-items: center; }
+  .client-card__badges { order: 1; }
+  .manage-client, .filter-bar__right .button { min-height: 38px; }
+}
+</style>
