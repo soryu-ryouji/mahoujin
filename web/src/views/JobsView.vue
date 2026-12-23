@@ -64,6 +64,18 @@ function ownerLabel(job: Job) {
   return job.ownerId === auth.user?.id ? '我' : job.ownerUsername || job.ownerId
 }
 
+const listRows = computed(() => jobs.items.map(job => {
+  const inspectable = canInspect(job)
+  const title = inspectable ? jobTitle(job) : job.pipeline
+  const metadata = [
+    ownerLabel(job),
+    kindLabels[job.kind],
+    providerLabels[job.provider] ?? job.provider,
+    title !== job.pipeline ? job.pipeline : '',
+  ].filter(Boolean).join(' · ')
+  return { job, inspectable, title, metadata }
+}))
+
 const route = useRoute()
 const toasts = useToasts()
 const { downloading: downloadingArtifact, download: downloadArtifact } = useArtifactDownload()
@@ -459,8 +471,8 @@ onBeforeUnmount(() => {
           <X v-if="selecting" :size="15" /><SquareCheck v-else :size="15" />{{ selecting ? '退出多选' : '多选' }}
         </button>
         <div class="view-toggle" role="group" aria-label="切换任务视图">
-          <button type="button" :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
-          <button type="button" :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
+          <button type="button" :aria-pressed="viewMode === 'list'" title="列表视图" aria-label="列表视图" @click="viewMode = 'list'"><List :size="15" /><span>列表</span></button>
+          <button type="button" :aria-pressed="viewMode === 'grid'" title="网格视图" aria-label="网格视图" @click="viewMode = 'grid'"><LayoutGrid :size="15" /><span>网格</span></button>
         </div>
       </div>
     </div>
@@ -479,31 +491,55 @@ onBeforeUnmount(() => {
       <template v-else-if="jobs.items.length">
         <div v-if="viewMode === 'list'" class="responsive-table-wrap">
           <table class="data-table responsive-table jobs-table">
-            <thead><tr><th>任务</th><th>状态</th><th>执行节点</th><th>尝试</th><th>创建时间</th><th>产物</th><th class="align-right">操作</th></tr></thead>
-            <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row" :class="{ 'is-picked': jobIds.has(job.id) }">
-              <td data-label="任务">
+            <thead>
+              <tr>
+                <th scope="col">任务</th>
+                <th scope="col" class="job-state">状态</th>
+                <th scope="col" class="job-node">执行节点</th>
+                <th scope="col" class="job-attempt">尝试</th>
+                <th scope="col" class="job-created">创建时间</th>
+                <th scope="col" class="job-artifacts">产物</th>
+                <th scope="col" class="job-actions align-right">操作</th>
+              </tr>
+            </thead>
+            <tbody><tr v-for="{ job, inspectable, title, metadata } in listRows" :key="job.id" class="job-row" :class="{ 'is-picked': jobIds.has(job.id) }">
+              <td data-label="任务" class="job-main">
                 <div class="job-cell">
-                  <input v-if="selecting && canInspect(job)" v-model="jobIds" type="checkbox" :value="job.id" :disabled="!canDelete(job)" :aria-label="`选择任务 ${jobTitle(job)} ${shortId(job.id)}`" />
-                  <JobThumb v-if="canInspect(job)" :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
+                  <input v-if="selecting && inspectable" v-model="jobIds" type="checkbox" :value="job.id" :disabled="!canDelete(job)" :aria-label="`选择任务 ${title} ${shortId(job.id)}`" />
+                  <JobThumb v-if="inspectable" :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
                   <span v-else class="job-thumb job-thumb--empty"><LockKeyhole :size="15" /></span>
                   <div class="job-cell__text">
-                    <button v-if="canInspect(job)" class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
-                    <strong v-else>{{ job.pipeline }}</strong>
-                    <span><template v-if="ownerLabel(job)">{{ ownerLabel(job) }} · </template><template v-if="canInspect(job) && jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] ?? job.provider }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                    <button v-if="inspectable" class="job-name-link" type="button" :title="`查看 ${title} 任务详情`" @click="openJob(job)">{{ title }}</button>
+                    <strong v-else :title="title">{{ title }}</strong>
+                    <span class="job-meta">
+                      <span :title="metadata">{{ metadata }}</span>
+                      <span class="mono" :title="job.id">{{ shortId(job.id) }}</span>
+                    </span>
                     <JobProgress v-if="job.status === 'running' && job.progress" :progress="job.progress" />
-                    <div v-if="canInspect(job) && hasAudioArtifact(job)" class="job-cell__progress-slot">
+                    <div v-if="inspectable && hasAudioArtifact(job)" class="job-cell__progress-slot">
                       <AudioProgress v-if="audioJob?.id === job.id" :current="audioCurrent" :duration="audioDuration" @seek="seekAudio" />
                     </div>
                   </div>
                 </div>
               </td>
-              <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="canInspect(job) && job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
-              <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '按槽位执行' }}</small></div><span v-else class="subtle">等待调度</span></td>
-              <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
-              <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
-              <td data-label="产物"><button v-if="canInspect(job) && job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
-              <td data-label="操作" class="align-right">
-                <div v-if="canInspect(job)" class="table-actions">
+              <td data-label="状态" class="job-state">
+                <div>
+                  <StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" />
+                  <button v-if="inspectable && job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button>
+                </div>
+              </td>
+              <td data-label="执行节点" class="job-node">
+                <div v-if="job.nodeId || job.hostId" class="node-assignment">
+                  <span class="mono" :title="job.nodeId || undefined">{{ shortId(job.nodeId) }}</span>
+                  <small :title="job.hostId || undefined">{{ job.hostId || '按槽位执行' }}</small>
+                </div>
+                <span v-else class="subtle">等待调度</span>
+              </td>
+              <td data-label="尝试" class="job-attempt"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
+              <td data-label="创建时间" class="job-created"><time :datetime="job.createdAt" :title="formatDate(job.createdAt, true)">{{ formatDate(job.createdAt) }}</time></td>
+              <td data-label="产物" class="job-artifacts"><button v-if="inspectable && job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
+              <td data-label="操作" class="job-actions align-right">
+                <div v-if="inspectable" class="table-actions">
                   <button v-if="job.artifacts.length" class="icon-button icon-button--small" :title="`下载 ${job.artifacts[0]?.name || '首个产物'}`" aria-label="下载首个产物" :disabled="downloadingArtifact === job.artifacts[0]?.id" @click="downloadFirst(job)">
                     <LoaderCircle v-if="downloadingArtifact === job.artifacts[0]?.id" class="spin" :size="16" /><Download v-else :size="16" />
                   </button>

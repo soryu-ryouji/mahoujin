@@ -62,7 +62,7 @@ async function click(text: string, root: ParentNode = document) {
 
 it('limits administrator monitoring to status, identity and recovery controls in both layouts', async () => {
   const { el, store } = await mount()
-  const other = { ...job('private', 'running'), ownerId: 'u', ownerUsername: '小雪', error: 'hidden' }
+  const other = { ...job('private', 'running'), ownerId: 'u', ownerUsername: '小雪', input: { title: 'hidden title' }, error: 'hidden error' }
   store.items = [other, { ...job('private2'), ownerId: 'u' }, job('legacy')]
   await nextTick()
   expect(el.textContent).toContain('清理全站历史')
@@ -78,12 +78,30 @@ it('limits administrator monitoring to status, identity and recovery controls in
   await click('列表')
   expect(el.querySelector('.job-row')?.textContent).toContain('仅本人可操作')
   expect(el.querySelector('.job-row')?.textContent).not.toContain('hidden')
+  expect(el.querySelector('.job-row [title*="hidden"]')).toBeNull()
   expect(el.querySelector('.job-row')?.querySelector('button')).toBeNull()
   expect(el.querySelectorAll('.job-row input')).toHaveLength(1)
   el.querySelector<HTMLInputElement>('.mine-toggle input')!.click()
   await nextTick()
   expect(jobsApi.list).toHaveBeenLastCalledWith(undefined, 100, true)
   expect(el.textContent).not.toContain('清理全站历史')
+})
+
+it('keeps long task and node labels accessible alongside all row actions', async () => {
+  const { el, store } = await mount()
+  const title = '长任务标题'.repeat(40)
+  const pipeline = 'pipeline-' + 'p'.repeat(120)
+  const nodeId = 'node_123456789'
+  const hostId = 'res-' + 'h'.repeat(80)
+  store.items = [{ ...job('one'), input: { title }, pipeline, nodeId, hostId }]
+  await click('列表')
+  const row = el.querySelector('.job-row')!
+  expect(row.querySelector('.job-name-link')?.getAttribute('title')).toContain(title)
+  expect(row.querySelector('.job-meta [title]')?.getAttribute('title')).toContain(pipeline)
+  expect(row.querySelector('.node-assignment .mono')?.getAttribute('title')).toBe(nodeId)
+  expect(row.querySelector('.node-assignment small')?.getAttribute('title')).toBe(hostId)
+  expect([...row.querySelectorAll('.table-actions button')].map(button => button.getAttribute('aria-label')))
+    .toEqual(['下载首个产物', '查看任务详情', '删除任务与产物'])
 })
 
 it('keeps personal jobs available without exposing global cleanup or slot release', async () => {

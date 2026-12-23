@@ -199,9 +199,28 @@ svg { flex: 0 0 auto; }
 .node-table .tag-list { max-width: 300px; }
 .node-table button.tag:hover { border-color: var(--accent); }
 .status-message { max-width: 240px; margin-top: 3px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.job-cell { min-width: 210px; display: flex; align-items: center; gap: 10px; text-align: left; }
-.job-cell__text { min-width: 0; display: flex; flex-direction: column; }
-.job-cell__text > span { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+/* Reserve space for row controls and short values. Only the task column flexes. */
+@media (min-width: 769px) {
+  .jobs-table { table-layout: fixed; }
+  .data-table.jobs-table :is(th, td) { padding-inline: clamp(6px, 2vw - 10px, 16px); }
+  .jobs-table :is(th, td):first-child { padding-left: 16px; }
+  .jobs-table :is(th, td):last-child { padding-right: 16px; }
+  .jobs-table th { box-sizing: content-box; }
+  .jobs-table th.job-state { width: 72px; }
+  .jobs-table th.job-node { width: clamp(62px, 6vw, 80px); }
+  .jobs-table th.job-attempt { width: 32px; }
+  .jobs-table th.job-created { width: 82px; }
+  .jobs-table th.job-artifacts { width: 68px; }
+  .jobs-table th.job-actions { width: 108px; } /* Three 32px buttons and two 6px gaps. */
+  .jobs-table :is(.job-attempt, .job-artifacts) { text-align: center; }
+}
+.jobs-table :is(.attempt-count, .artifact-count, time) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.job-cell { width: 100%; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; }
+.job-cell__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.job-meta { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.job-meta .mono { flex: none; font-size: 11px; }
+.job-meta .mono::before { content: "·"; margin-right: 6px; }
+.job-cell__text > strong, .job-meta > :first-child, .node-assignment > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-cell__text .job-progress { margin-top: 5px; max-width: 320px; }
 .job-name-link { max-width: 100%; padding: 0; border: 0; background: none; color: var(--text); font-size: 14px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-name-link:hover { color: var(--accent-strong); text-decoration: underline; }
@@ -297,11 +316,11 @@ button.job-card__name:hover { color: var(--accent-strong); text-decoration: unde
 .job-card__actions { min-height: 32px; margin-top: auto; }
 .job-card__download { min-height: 32px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 7px; color: var(--text-2); background: var(--surface); font-size: 12px; }
 .job-card__download:hover:not(:disabled) { color: var(--accent-strong); border-color: #dcdffb; background: var(--accent-soft); }
-.job-error-preview { max-width: 170px; margin-top: 2px; padding: 0; display: block; border: 0; background: none; color: #a85c63; font-size: 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-error-preview { max-width: 100%; margin-top: 2px; padding: 0; display: block; border: 0; background: none; color: #a85c63; font-size: 11px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-assignment { display: flex; flex-direction: column; }
 .node-assignment > span { font-size: 11px; }
 .node-assignment small { color: var(--muted); font-size: 10px; margin-top: 1px; }
-.attempt-count { color: var(--text); font-size: 12px; }
+.attempt-count { display: inline-block; color: var(--text); font-size: 12px; }
 .attempt-count span { color: var(--faint); }
 .artifact-count { padding: 2px 6px; display: inline-flex; align-items: center; gap: 4px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--accent-strong); font-size: 11px; }
 .job-submit-form { display: flex; flex-direction: column; gap: 16px; }
@@ -537,6 +556,24 @@ button.job-card__name:hover { color: var(--accent-strong); text-decoration: unde
   .responsive-table .status-message { max-width: 210px; }
   .responsive-table .tag-list { justify-content: flex-end; }
   .responsive-table .pipeline-name span, .responsive-table .pipeline-resources .table-subline { max-width: 100%; }
+  .jobs-table .job-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "task task" "state created" "node attempt" "artifacts actions";
+  }
+  .jobs-table td { min-width: 0; gap: 6px; justify-content: flex-start; text-align: left; }
+  .jobs-table .job-main { grid-area: task; }
+  .jobs-table .job-state { grid-area: state; }
+  .jobs-table .job-node { grid-area: node; }
+  .jobs-table .job-attempt { grid-area: attempt; }
+  .jobs-table .job-created { grid-area: created; }
+  .jobs-table .job-artifacts { grid-area: artifacts; border-bottom: 0; }
+  .jobs-table .job-actions { grid-area: actions; }
+  .jobs-table :is(.job-created, .job-attempt, .job-actions) { justify-content: flex-end; }
+  .jobs-table :is(.job-main, .job-state, .job-actions)::before { content: none; }
+  .jobs-table .job-state > div { display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+  .jobs-table .status-badge { flex: none; }
+  .jobs-table .job-error-preview { margin: 0; }
   .filter-bar { align-items: stretch; flex-direction: column; gap: 10px; }
   .filter-bar .search-input { max-width: none; min-height: 40px; }
   .segmented-filter button { flex: 1; padding: 0 7px; min-height: 34px; }
@@ -593,6 +630,8 @@ button.job-card__name:hover { color: var(--accent-strong); text-decoration: unde
 
 @media (max-width: 360px) {
   .app-nav__link { gap: 3px; font-size: 12px; }
+  .job-filter-bar .view-toggle button span { display: none; }
+  .job-filter-bar .view-toggle button { min-width: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
