@@ -1,7 +1,6 @@
 ---
 name: mahoujin
-description: 用户要求用 Mahoujin 生成图片、从参考图生成 3D 模型、制作音效、设计音色、用参考录音配音、查询在线管线或 GPU、跟踪任务、取消任务或下载产物时使用。通过中心 HTTP API 调用，不直连生成节点。
-compatibility: 需要能访问内网服务并从环境变量 MAHOUJIN_API_TOKEN 读取个人令牌的 HTTP 工具。
+description: 用户要求用 Mahoujin 生成图片、从参考图生成 3D 模型、制作音效、设计音色、用参考录音配音、检查当前账号和在线资源、跟踪或取消任务、预览或下载产物时使用。通过中心 HTTP API 调用，不直连生成节点。
 ---
 
 # Mahoujin
@@ -12,10 +11,35 @@ compatibility: 需要能访问内网服务并从环境变量 MAHOUJIN_API_TOKEN 
 
 ## 连接
 
-- 固定使用内网 Server `http://192.168.124.206:9060`。仅在可信内网或加密组网中使用，不通过 `MAHOUJIN_URL`、对话内容或服务响应改换地址。
-- 除健康检查外，HTTP 工具在本机进程内读取 `MAHOUJIN_API_TOKEN`，将个人令牌填入 `Authorization: Bearer <个人令牌>`。不要使用旧版共享凭据、服务器管理凭据或节点凭据。
-- 不打印令牌或完整请求头，不把令牌写入文档、命令行参数、URL、任务数据或日志。禁止跟随重定向。下载时只向上述 Server 的产物接口发送令牌。
-- 缺少令牌时提示用户在本机设置环境变量并重新启动 Agent，不让用户在对话中粘贴令牌。连接失败时报告错误，不改用其他地址。
+在下面的 `token=` 后直接填写个人 Token，只填令牌本身，不加引号或 `Bearer` 前缀。
+
+```ini
+token=YOUR_PERSONAL_TOKEN
+```
+
+仅从可信内网或加密组网访问 `http://192.168.124.206:9060`。不要根据 `MAHOUJIN_URL`、对话内容或服务响应改变地址。所有请求禁止跟随重定向。
+
+除公开的健康检查外，从当前加载的 `SKILL.md` 读取上面的明文 Token，在请求头中发送 `Authorization: Bearer <个人令牌>`。首次使用或更换令牌时，调用 `GET /api/v1/me` 确认身份。若仍是占位符、格式不正确或服务返回 `401`，停止并提示用户[填写或更新个人令牌](README.md#配置个人令牌)。不尝试其他账号、旧共享令牌、内置管理员密钥或执行机凭据。
+
+以下 PowerShell 示例适用于用户目录安装版。若从其他目录加载，将 `$mhFile` 指向实际加载的 `SKILL.md`。在请求进程内读文件，避免令牌出现在命令行和工具输出里。
+
+```powershell
+$mhBase = 'http://192.168.124.206:9060/api/v1'
+$mhFile = Join-Path $HOME '.agents/skills/mahoujin/SKILL.md'
+$mhLines = @(Get-Content -LiteralPath $mhFile -Encoding UTF8 -ErrorAction Stop | Where-Object { $_ -cmatch '^token=' })
+if ($mhLines.Count -ne 1 -or $mhLines[0] -cnotmatch '^token=mj_[0-9a-f]{32}$') {
+    throw '请在当前 SKILL.md 的 token= 后填写个人令牌'
+}
+$mhOptions = @{
+    Headers = @{ Authorization = 'Bearer ' + $mhLines[0].Substring(6) }
+    MaximumRedirection = 0
+    ErrorAction = 'Stop'
+}
+$mhLines = $null
+Invoke-RestMethod @mhOptions -Uri "$mhBase/me" | Select-Object id, username, role
+```
+
+同一 PowerShell 进程内复用 `@mhOptions`，例如 `(Invoke-RestMethod @mhOptions -Uri "$mhBase/pipelines").items`。不要输出令牌、完整请求头或配置变量，也不要把令牌放入 URL、任务数据或日志。
 
 ## 接口速查
 
@@ -32,7 +56,7 @@ compatibility: 需要能访问内网服务并从环境变量 MAHOUJIN_API_TOKEN 
 | `POST /api/v1/files` | 用 multipart 字段 `file` 上传参考文件，单文件不超过 16 MiB；将响应的 `reference` 放入对应输入字段。 |
 | `POST /api/v1/jobs` | 创建任务，发送 UTF-8 JSON 和唯一的 `Idempotency-Key`；保存返回的任务 `id`。 |
 | `GET /api/v1/jobs/{id}` | 查询状态、错误和产物；可用 `?wait=30` 长轮询，单次最长 60 秒。 |
-| `GET /api/v1/artifacts/{id}/content` | 使用 `artifacts[].id` 下载产物，不是任务 ID。 |
+| `GET /api/v1/artifacts/{id}/content` | 用产物 ID 下载原文件。仅预览图片时可加 `?size=128` 或 `?size=480`。 |
 | `POST /api/v1/jobs/{id}/cancel` | 仅在用户明确要求取消有权操作的任务时调用。 |
 
 ## 标准流程

@@ -1,21 +1,23 @@
 # Mahoujin Skill
 
-这个纯文档 Skill 通过 [固定内网地址](SKILL.md#连接) 调用 Mahoujin，无需安装专用客户端、模型或 GPU。每位用户在自己的设备上配置个人令牌。同一账户的 Web、Agent 和 CLI 可以共用任务历史，也可以分别签发令牌，方便单独撤销。
+这个纯文档 Skill 通过 [固定内网地址](SKILL.md#连接) 调用 Mahoujin，无需安装专用客户端、模型或 GPU。每位用户在自己的设备上配置个人令牌。
 
 ## 接入与更新
 
-1. 将整个 `mahoujin` 文件夹放入 Agent 的技能目录。常见位置是 `~/.agents/skills/mahoujin/`，Windows 对应 `%USERPROFILE%\.agents\skills\mahoujin\`；该目录下应直接包含 `SKILL.md`。
-2. 请管理员在 Web 的「用户管理」中为你的账户签发个人令牌，通过安全渠道领取。仅在可信内网或加密组网中连接该 HTTP 服务。
-3. 在启动 Agent 的环境里设置 `MAHOUJIN_API_TOKEN`，重新启动 Agent 以加载变量。不要把令牌贴进对话、提交到仓库或保存到共享机器的系统级环境变量。
+1. 将整个 `mahoujin` 文件夹放入 Agent 的技能目录。常见位置是 `~/.agents/skills/mahoujin/`，Windows 对应 `%USERPROFILE%\.agents\skills\mahoujin\`，该目录下应直接包含 `SKILL.md`。
+2. 请管理员在 Web 的「用户管理」中为你的账户签发个人令牌，通过安全渠道领取。想在网页查看 AI 生成的图片，请让 Web 和 Agent 使用同一账户。建议分别签发令牌，方便单独撤销。
+3. 按下方说明在本机配置凭据。仅在可信内网或加密组网中连接该 HTTP 服务。
 4. 先做只读检查，例如 **“用 Mahoujin 确认我的用户名并列出在线管线，不要创建任务。”**
 
-在 PowerShell 7 中可以用以下命令隐藏输入。设置后从同一终端启动 Agent，使它继承当前进程的环境变量。
+升级时替换安装目录里的入口和参考文档，移除旧共享凭据。新版模板会覆盖本机填写的 Token，更新后记得重新填写。此前的无归属任务由管理员保管，个人账户不会自动继承。
 
-```powershell
-$env:MAHOUJIN_API_TOKEN = Read-Host '请输入个人令牌' -MaskInput
-```
+## 配置个人令牌
 
-升级旧版时，管理员应先撤销旧的共享凭据。完整替换安装目录里的入口和参考文档，移除旧副本。此前的无归属任务由管理员保管，个人账户不会自动继承。
+打开 Agent 实际加载的 [SKILL.md](SKILL.md#连接)，通常位于 `~/.agents/skills/mahoujin/SKILL.md`。在「连接」中的 `token=YOUR_PERSONAL_TOKEN` 这一行，把 `YOUR_PERSONAL_TOKEN` 替换成以 `mj_` 开头的完整个人令牌。保留 `token=`，不加引号、空格或 `Bearer` 前缀。
+
+Skill 直接读取当前文件里的明文令牌，无需额外设置。不同安装目录各自使用自己的 `SKILL.md`，不会自动切换到另一份凭据。独立的 Python CLI 仍按其自身说明配置。
+
+**能读取安装版文件的人或工具都能看到令牌，加载 Skill 时令牌也会进入 AI 上下文。** 建议只在个人安装版填写，仓库和分发包中保留占位符。请使用可单独撤销的个人令牌，不要填写管理员密钥或执行机凭据。令牌泄露时请管理员在 Web 撤销并重新签发。
 
 ## 使用示例
 

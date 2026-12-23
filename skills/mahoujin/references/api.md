@@ -1,6 +1,6 @@
 # Mahoujin HTTP 接口参考
 
-请使用 [Skill 入口](../SKILL.md#连接) 指定的内网 Server。除健康检查外，从当前进程的 `MAHOUJIN_API_TOKEN` 读取个人令牌，并在请求头中发送 `Authorization: Bearer <个人令牌>`。包括上传和下载在内的全部请求均禁止跟随重定向。JSON 使用 UTF-8，文件按二进制处理。
+读取当前 [SKILL.md](../SKILL.md#连接) 中 `token=` 后的明文个人令牌，只访问其中指定的内网 Server。除健康检查外，在请求头中发送 `Authorization: Bearer <个人令牌>`。包括上传和下载在内的全部请求均禁止跟随重定向。JSON 使用 UTF-8，文件按二进制处理。
 
 ## 查询能力
 
@@ -67,7 +67,9 @@ Idempotency-Key: <本次请求的唯一键>
 {"id":"artifact_xyz","jobId":"job_abc","name":"coin.mp3","mediaType":"audio/mpeg","size":123456,"url":"/api/v1/artifacts/artifact_xyz/content"}
 ```
 
-`GET /api/v1/artifacts/{id}/content` 使用产物 ID，返回文件字节，支持 HTTP Range。也可使用服务返回的同源相对路径 `url`。不要向外部地址发送凭据。文件名不可作为路径直接拼接；拒绝目录穿越和未授权覆盖。核对完整文件大小与 `size`，中断时重新下载原产物，不重复创建任务。
+`GET /api/v1/artifacts/{id}/content` 使用产物 ID，返回原文件字节，支持 HTTP Range。用产物 ID 在固定 Server 上构造路径，不向外部地址发送凭据。文件名不可作为路径直接拼接。拒绝目录穿越和未授权覆盖。核对完整文件大小与 `size`，中断时重新下载原产物，不重复创建任务。
+
+只需浏览图片时可加 `?size=128` 或 `?size=480`，按最长边等比缩小，预览沿用原图权限。按响应的 `Content-Type` 识别 JPEG 或 PNG。预览大小与原文件的 `size` 无关。交付文件、使用参考图或核对原图时省略 `size`。
 
 ## 错误
 
@@ -76,7 +78,7 @@ Idempotency-Key: <本次请求的唯一键>
 | 响应 | 处理 |
 |---|---|
 | `400 validation` / `idempotency_required` | 检查契约、JSON 类型及幂等键。 |
-| `401` | 个人令牌无效或账户已停用、过期。提示用户核对本机配置，不要求回传密钥。 |
+| `401` | 个人令牌无效或账户已停用、过期。提示用户核对当前 `SKILL.md` 的 `token=` 配置和账号状态，不要求回传密钥。 |
 | `403` | 当前角色无权操作。普通用户可改用管线目录和总体统计，不要换用管理员密钥。 |
 | `404` | 核对管线名、任务 ID 或产物 ID，并确认使用了创建任务的账户。 |
 | `409 revision_conflict` | 重新读取目录并核对变更，不静默改用新版本。 |
@@ -84,3 +86,4 @@ Idempotency-Key: <本次请求的唯一键>
 | `409 idempotency_conflict` | 键已用于不同请求；先查原任务，不自动换键重投。 |
 | `409 cancel_unconfirmed` | 远端取消未确认；告知用户，不解锁或释放名额。 |
 | `413` | 减小输入体积；必要时先单独上传而非内联。 |
+| `415 unsupported_preview` | 当前文件不支持生成预览。用户需要原图时去掉 `size` 获取原文件。 |
