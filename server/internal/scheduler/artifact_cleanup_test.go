@@ -39,6 +39,10 @@ func TestArtifactCleanupRecovery(t *testing.T) {
 	if err := os.WriteFile(path, []byte("content"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	preview := thumbnailPath(path, GridThumbnail)
+	if err := os.WriteFile(preview, []byte("preview"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.CreateArtifact(ctx, model.Artifact{ID: "output", JobID: job.ID, Name: "example.png", Size: 7, CreatedAt: time.Now()}, path); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +81,9 @@ func TestArtifactCleanupRecovery(t *testing.T) {
 		}
 		if content, err := os.ReadFile(path); os.IsNotExist(err) != committed || !committed && string(content) != "content" {
 			t.Fatal(committed, err)
+		}
+		if content, err := os.ReadFile(preview); os.IsNotExist(err) != committed || !committed && string(content) != "preview" {
+			t.Fatal("unexpected preview after recovery", committed, err)
 		}
 		if _, err := os.Stat(batch); !os.IsNotExist(err) {
 			t.Fatal("stale cleanup batch", err)

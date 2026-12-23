@@ -440,7 +440,7 @@ button.job-card__name:hover { color: var(--accent-strong); text-decoration: unde
 .confirm-content > span:last-child { max-width: 330px; color: var(--muted); font-size: 11px; margin-top: 6px; }
 
 /* Artifact media viewer */
-.media-viewer { position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; background: rgba(15, 18, 26, .92); backdrop-filter: blur(3px); }
+.media-viewer { position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; background: #0f121a; }
 .media-viewer__header { padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid rgba(255, 255, 255, .12); background: rgba(17, 24, 39, .35); color: #f3f4f6; }
 .media-viewer__meta { min-width: 0; display: flex; flex-direction: column; }
 .media-viewer__meta strong { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -448,10 +448,11 @@ button.job-card__name:hover { color: var(--accent-strong); text-decoration: unde
 .media-viewer__actions { flex: 0 0 auto; display: flex; gap: 6px; }
 .media-viewer__actions .icon-button { color: #e5e7eb; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .16); }
 .media-viewer__actions .icon-button:hover:not(:disabled) { color: #fff; background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .3); }
-.media-viewer__stage { flex: 1; min-height: 0; padding: 18px; display: flex; align-items: center; justify-content: center; overflow: auto; }
-.media-viewer__stage img { display: block; max-width: 100%; max-height: 100%; border-radius: 6px; object-fit: contain; box-shadow: 0 24px 70px rgba(0, 0, 0, .55); }
+.media-viewer__stage { position: relative; flex: 1; min-height: 0; padding: 18px; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.media-viewer__stage img { display: block; max-width: 100%; height: 100%; border-radius: 6px; object-fit: contain; }
 .media-viewer__stage video { max-width: 100%; max-height: 100%; border-radius: 6px; background: #000; }
 .media-viewer__status { display: flex; align-items: center; gap: 8px; color: rgba(243, 244, 246, .78); font-size: 12px; }
+.media-viewer__stage.has-preview .media-viewer__status { position: absolute; bottom: 24px; padding: 7px 12px; max-width: calc(100% - 32px); border-radius: 10px; background: rgba(17, 24, 39, .86); overflow-wrap: anywhere; }
 .media-viewer__status--error { color: #fca5a5; }
 .media-viewer__status .text-button { color: #c7d2fe; }
 .media-viewer__status .spinner { border-color: rgba(255, 255, 255, .25); border-top-color: #c7d2fe; }

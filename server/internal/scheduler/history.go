@@ -215,7 +215,7 @@ func (s *Scheduler) commitCleanup(manifest cleanupManifest, inputContentPaths ma
 		return CleanupResult{}, err
 	}
 	committed = true
-	if err := discardCleanupBatch(batchDir, entries); err != nil {
+	if err := discardCleanupBatch(batchDir, entries, manifest); err != nil {
 		s.logger.Warn("清除已提交的历史暂存文件失败", "path", batchDir, "error", err)
 	}
 	return counts, nil
@@ -278,8 +278,15 @@ func finishCleanupBatch(batchDir string) error {
 	return nil
 }
 
-func discardCleanupBatch(batchDir string, entries []stagedCleanupFile) error {
+func discardCleanupBatch(batchDir string, entries []stagedCleanupFile, manifest cleanupManifest) error {
 	for _, entry := range entries {
+		// Whole-job cleanup already stages the directory including all previews.
+		// Individual previews stay in place until the database delete commits.
+		if len(manifest.Artifacts) > 0 {
+			if err := removeThumbnails(entry.original); err != nil {
+				return err
+			}
+		}
 		if err := os.RemoveAll(entry.staged); err != nil {
 			return err
 		}
@@ -348,7 +355,7 @@ func (s *Scheduler) RecoverHistoryCleanup(ctx context.Context) error {
 		}
 		switch {
 		case present == 0:
-			if err := discardCleanupBatch(batchDir, entries); err != nil {
+			if err := discardCleanupBatch(batchDir, entries, manifest); err != nil {
 				return err
 			}
 		case present == len(targets):

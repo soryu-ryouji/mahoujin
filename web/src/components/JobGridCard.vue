@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ChevronRight, CircleAlert, Clock3, Download, FileBox, FileImage, LoaderCircle, LockKeyhole, Maximize2, Pause, Play } from 'lucide-vue-next'
 import AudioProgress from './AudioProgress.vue'
 import JobProgress from './JobProgress.vue'
@@ -11,7 +11,7 @@ import { coverArt } from '../utils/coverArt'
 import { formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 
 const props = defineProps<{ job: Job; ownerLabel?: string; monitorOnly?: boolean; selecting?: boolean; audioPlaying?: boolean; audioLoading?: boolean; audioActive?: boolean; audioCurrent?: number; audioDuration?: number }>()
-const emit = defineEmits<{ open: [job: Job]; preview: [job: Job]; toggleAudio: [job: Job]; seekAudio: [seconds: number] }>()
+const emit = defineEmits<{ open: [job: Job]; preview: [job: Job, thumbnailUrl?: string]; toggleAudio: [job: Job]; seekAudio: [seconds: number] }>()
 const { downloading, download } = useArtifactDownload()
 
 const mediaEl = ref<HTMLElement | null>(null)
@@ -56,16 +56,15 @@ const statusText = computed(() => {
   return '暂无产物'
 })
 
-const { objectUrl, loading: thumbnailLoading, failed: thumbnailFailed, observe } = useArtifactThumbnail(
+const { objectUrl, loading: thumbnailLoading, failed: thumbnailFailed } = useArtifactThumbnail(
   () => imageArtifact.value,
   mediaEl,
+  480,
 )
-
-onMounted(observe)
 
 function activateMedia() {
   if (audioOnly.value) emit('toggleAudio', props.job)
-  else if (previewArtifact.value) emit('preview', props.job)
+  else if (previewArtifact.value) emit('preview', props.job, objectUrl.value || undefined)
 }
 
 function downloadPrimary() {
@@ -92,7 +91,7 @@ function downloadPrimary() {
         <span class="job-card__message">仅本人可查看详情</span>
         <JobProgress v-if="job.status === 'running' && job.progress" :progress="job.progress" />
       </div>
-      <img v-else-if="objectUrl" :src="objectUrl" :alt="imageArtifact?.name || job.pipeline" loading="lazy" />
+      <img v-else-if="objectUrl" :src="objectUrl" :alt="imageArtifact?.name || job.pipeline" loading="lazy" decoding="async" />
       <div v-else-if="audioOnly" class="job-card__audio">
         <img :src="coverUrl" alt="" />
         <span class="job-card__audio-shade" aria-hidden="true" />
@@ -104,7 +103,7 @@ function downloadPrimary() {
       </div>
       <div v-else-if="videoArtifact" class="job-card__placeholder"><Play :size="30" :stroke-width="1.5" /><span>点击播放视频</span></div>
       <div v-else-if="thumbnailLoading" class="job-card__placeholder"><span class="spinner" /><span>加载缩略图…</span></div>
-      <div v-else-if="thumbnailFailed" class="job-card__placeholder"><FileImage :size="30" :stroke-width="1.5" /><span>缩略图加载失败</span></div>
+      <div v-else-if="thumbnailFailed" class="job-card__placeholder"><FileImage :size="30" :stroke-width="1.5" /><span>缩略图不可用，点击查看原图</span></div>
       <div v-else-if="imageArtifact" class="job-card__placeholder"><FileImage :size="30" :stroke-width="1.5" /><span>点击查看大图</span></div>
       <div v-else class="job-card__placeholder">
         <component :is="statusIcon" :size="30" :stroke-width="1.5" :class="{ spin: job.status === 'running' }" />

@@ -1,26 +1,42 @@
-import { ref } from 'vue'
+import { computed, reactive } from 'vue'
 import { fetchArtifact } from '../api'
+import { sessionSignal } from '../api/client'
+import { acquireImage } from '../api/images'
 import type { Artifact } from '../types'
 import { errorMessage, saveBlob } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
-// 产物需要 Bearer 鉴权，不能直接用 <a download>；拉取 Blob 后交给浏览器保存。
-export function useArtifactDownload() {
+// An explicit download survives closing its preview. It holds its own lease
+// on the original and must not pick up another file name or another session.
+export function useArtifactDownload(source?: () => Artifact | null) {
   const toasts = useToasts()
-  const downloading = ref('')
+  const session = sessionSignal()
+  const pending = reactive(new Set<string>())
+  const downloading = computed(() => {
+    const id = source?.()?.id
+    if (id) return pending.has(id) ? id : ''
+    return pending.values().next().value ?? ''
+  })
 
-  async function download(artifact: Artifact) {
-    if (downloading.value) return
-    downloading.value = artifact.id
+  async function download(artifact: Artifact, original?: Blob | null) {
+    if (session.aborted || downloading.value) return
+    const { id, url } = artifact
+    const name = artifact.name || `artifact-${id}`
+    pending.add(id)
+    let lease: ReturnType<typeof acquireImage> | undefined
     try {
-      const blob = await fetchArtifact(artifact.url)
-      const name = artifact.name || `artifact-${artifact.id}`
+      if (!original && artifact.mediaType.startsWith('image/')) lease = acquireImage(artifact, 'original')
+      const blob = original ?? await (lease?.promise ?? fetchArtifact(url))
+      if (session.aborted) return
       saveBlob(blob, name)
       toasts.push(`已开始下载 ${name}`, 'success')
     } catch (error) {
-      toasts.push(errorMessage(error), 'error')
+      if (!session.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
+        toasts.push(errorMessage(error), 'error')
+      }
     } finally {
-      if (downloading.value === artifact.id) downloading.value = ''
+      lease?.release()
+      pending.delete(id)
     }
   }
 

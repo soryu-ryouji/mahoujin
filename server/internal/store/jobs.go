@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"mahoujin/server/internal/model"
@@ -162,10 +163,11 @@ func (s *Store) listJobs(ctx context.Context, status model.JobStatus, limit int,
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	visible := make([]*model.Job, 0, len(jobs))
 	for index := range jobs {
-		j := jobs[index]
+		j := &jobs[index]
 		if viewer != nil && j.OwnerID != "" && j.OwnerID != viewer.ID {
-			jobs[index] = model.Job{
+			*j = model.Job{
 				ID: j.ID, OwnerID: j.OwnerID, OwnerUsername: j.OwnerUsername,
 				Pipeline: j.Pipeline, Kind: j.Kind, Provider: j.Provider, Status: j.Status,
 				Attempt: j.Attempt, MaxAttempts: j.MaxAttempts, NodeID: j.NodeID, HostID: j.HostID, SlotHeld: j.SlotHeld,
@@ -174,12 +176,40 @@ func (s *Store) listJobs(ctx context.Context, status model.JobStatus, limit int,
 			}
 			continue
 		}
-		jobs[index].Artifacts, err = s.ListArtifacts(ctx, jobs[index].ID)
-		if err != nil {
+		visible = append(visible, j)
+	}
+	// One query covers a full API page. Bound the parameter count for larger
+	// scheduler scans, and never include IDs from redacted rows.
+	for batch := range slices.Chunk(visible, 500) {
+		if err := s.attachJobArtifacts(ctx, batch); err != nil {
 			return nil, err
 		}
 	}
 	return jobs, nil
+}
+
+func (s *Store) attachJobArtifacts(ctx context.Context, jobs []*model.Job) error {
+	ids := make([]any, len(jobs))
+	byID := make(map[string]*model.Job, len(jobs))
+	for i, job := range jobs {
+		ids[i] = job.ID
+		byID[job.ID] = job
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+artifactColumns+` FROM artifacts
+WHERE job_id IN (`+placeholders(len(ids))+`) ORDER BY job_id, created_at, id`, ids...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		stored, err := scanArtifact(rows)
+		if err != nil {
+			return err
+		}
+		job := byID[stored.Artifact.JobID]
+		job.Artifacts = append(job.Artifacts, stored.Artifact)
+	}
+	return rows.Err()
 }
 
 // RequireOwnership checks the whole selection before any scheduler or file

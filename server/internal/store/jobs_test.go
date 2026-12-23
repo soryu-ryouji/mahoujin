@@ -4,11 +4,95 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"mahoujin/server/internal/model"
 )
+
+func TestListJobsLoadsVisibleArtifactsAcrossBatches(t *testing.T) {
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	admin := User{ID: AdminID, Role: "admin"}
+	other, _, err := s.CreateUser(ctx, "Alice", "user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipeline := model.Pipeline{Name: "image", Kind: "image", Provider: "comfyui", Config: []byte(`{}`)}
+	now := time.Now().UTC()
+	const total = 504
+	for i := range total {
+		id := strconv.Itoa(i)
+		owner := admin.ID
+		switch i {
+		case 1:
+			owner = "" // pre-account history
+		case total - 1:
+			owner = other.ID
+		}
+		created := now.Add(time.Duration(i) * time.Second)
+		_, _, err := s.Enqueue(ctx, model.Job{
+			ID: id, OwnerID: owner, IdempotencyKey: id, Pipeline: pipeline.Name, Kind: pipeline.Kind,
+			Provider: pipeline.Provider, Input: []byte(`{"prompt":"private"}`), Status: model.JobSucceeded,
+			CreatedAt: created, UpdatedAt: created,
+		}, pipeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i != 2 {
+			if err := s.CreateArtifact(ctx, model.Artifact{ID: "file-" + id, JobID: id, CreatedAt: created}, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// The oldest job is in the second batch. Include a timestamp tie and a
+	// later artifact whose ID sorts first to check both ordering criteria.
+	for _, file := range []model.Artifact{
+		{ID: "b", JobID: "0", CreatedAt: now},
+		{ID: "a", JobID: "0", CreatedAt: now.Add(time.Second)},
+	} {
+		if err := s.CreateArtifact(ctx, file, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := s.ListArtifacts(ctx, "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.ListUserJobs(ctx, "", 10000, admin, false)
+	if err != nil || len(jobs) != total {
+		t.Fatalf("list jobs: count=%d err=%v", len(jobs), err)
+	}
+	for i, job := range jobs {
+		if job.ID != strconv.Itoa(total-1-i) || job.Artifacts == nil {
+			t.Fatalf("unexpected job at index %d: %+v", i, job)
+		}
+		switch {
+		case job.OwnerID == other.ID || job.ID == "2":
+			if len(job.Artifacts) != 0 {
+				t.Fatalf("expected empty artifacts for %s", job.ID)
+			}
+		case job.ID == "0":
+			if !slices.Equal(job.Artifacts, want) {
+				t.Fatalf("artifact order or metadata differs from detail: %+v", job.Artifacts)
+			}
+		default:
+			if len(job.Artifacts) != 1 || job.Artifacts[0].ID != "file-"+job.ID {
+				t.Fatalf("wrong artifacts for %s: %+v", job.ID, job.Artifacts)
+			}
+		}
+	}
+	own, err := s.ListUserJobs(ctx, "", 1, other, false)
+	if err != nil || len(own) != 1 || len(own[0].Artifacts) != 1 || own[0].Artifacts[0].JobID != jobs[0].ID {
+		t.Fatalf("owner lost their own artifact: %+v, %v", own, err)
+	}
+}
 
 func TestClaimJobEnforcesPhysicalHostExclusion(t *testing.T) {
 	storage, err := Open(filepath.Join(t.TempDir(), "test.db"))

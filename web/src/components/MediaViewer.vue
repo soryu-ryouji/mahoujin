@@ -1,55 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { CircleAlert, Download, LoaderCircle, X } from 'lucide-vue-next'
-import { fetchArtifact } from '../api'
+import { useArtifactPreview } from '../composables/useArtifactPreview'
 import type { Artifact } from '../types'
-import { errorMessage, formatBytes, saveBlob } from '../utils/format'
-import { useToasts } from '../utils/toast'
+import { formatBytes } from '../utils/format'
 
-const props = defineProps<{ artifact: Artifact | null; title?: string }>()
+const props = defineProps<{ artifact: Artifact | null; title?: string; thumbnailUrl?: string }>()
 const emit = defineEmits<{ close: [] }>()
-const toasts = useToasts()
-
-const blob = ref<Blob | null>(null)
-const objectUrl = ref('')
-const loading = ref(false)
-const loadError = ref('')
-const downloading = ref(false)
-let request = 0
-
-const isImage = computed(() => props.artifact?.mediaType.startsWith('image/') ?? false)
-const isVideo = computed(() => props.artifact?.mediaType.startsWith('video/') ?? false)
-const open = computed(() => Boolean(props.artifact))
-
-function release() {
-  if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
-  objectUrl.value = ''
-  blob.value = null
-}
-
-async function load() {
-  const artifact = props.artifact
-  if (!artifact) {
-    release()
-    return
-  }
-  const current = ++request
-  loading.value = true
-  loadError.value = ''
-  try {
-    const content = await fetchArtifact(artifact.url)
-    if (current !== request) return
-    release()
-    blob.value = content
-    objectUrl.value = URL.createObjectURL(content)
-  } catch (error) {
-    if (current === request) loadError.value = errorMessage(error)
-  } finally {
-    if (current === request) loading.value = false
-  }
-}
-
-watch(() => props.artifact?.id, load, { immediate: true })
+const { objectUrl, loading, loadError, retry, downloading, downloadOriginal } = useArtifactPreview(() => props.artifact)
+const isImage = computed(() => props.artifact?.mediaType.startsWith('image/'))
+const isVideo = computed(() => props.artifact?.mediaType.startsWith('video/'))
+// The triggering thumbnail owns its URL. Only the original belongs to this view.
+const imageSrc = computed(() => isImage.value ? objectUrl.value || props.thumbnailUrl : undefined)
 
 function close() {
   emit('close')
@@ -59,40 +21,15 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') close()
 }
 
-watch(
-  open,
-  (value) => {
-    if (value) {
-      document.addEventListener('keydown', onKeydown)
-      document.body.classList.add('modal-open')
-    } else {
-      document.removeEventListener('keydown', onKeydown)
-      document.body.classList.remove('modal-open')
-    }
-  },
-  { immediate: true },
-)
-
-onBeforeUnmount(() => {
-  request += 1
-  document.removeEventListener('keydown', onKeydown)
-  document.body.classList.remove('modal-open')
-  release()
-})
-
-async function download() {
-  if (!props.artifact) return
-  downloading.value = true
-  try {
-    const content = blob.value ?? (await fetchArtifact(props.artifact.url))
-    blob.value = content
-    saveBlob(content, props.artifact.name || `artifact-${props.artifact.id}`)
-  } catch (error) {
-    toasts.push(errorMessage(error), 'error')
-  } finally {
-    downloading.value = false
-  }
-}
+watch(() => !!props.artifact, (open, _, cleanup) => {
+  if (!open) return
+  document.addEventListener('keydown', onKeydown)
+  document.body.classList.add('modal-open')
+  cleanup(() => {
+    document.removeEventListener('keydown', onKeydown)
+    document.body.classList.remove('modal-open')
+  })
+}, { immediate: true })
 </script>
 
 <template>
@@ -105,22 +42,24 @@ async function download() {
             <span>{{ artifact.name }} · {{ artifact.mediaType }} · {{ formatBytes(artifact.size) }}</span>
           </div>
           <div class="media-viewer__actions">
-            <button class="icon-button icon-button--small" type="button" title="下载产物" aria-label="下载产物" :disabled="downloading" @click="download">
+            <button class="icon-button icon-button--small" type="button" title="下载产物" aria-label="下载产物" :disabled="!!downloading" @click="downloadOriginal">
               <LoaderCircle v-if="downloading" class="spin" :size="16" />
               <Download v-else :size="16" />
             </button>
             <button class="icon-button icon-button--small" type="button" title="关闭大图" aria-label="关闭大图" @click="close"><X :size="18" /></button>
           </div>
         </header>
-        <div class="media-viewer__stage" @mousedown.self="close">
-          <div v-if="loading" class="media-viewer__status"><span class="spinner" /><span>正在通过鉴权请求加载…</span></div>
-          <div v-else-if="loadError" class="media-viewer__status media-viewer__status--error">
-            <CircleAlert :size="18" /><span>{{ loadError }}</span>
-            <button class="text-button" type="button" @click="load">重试</button>
-          </div>
-          <img v-else-if="objectUrl && isImage" :src="objectUrl" :alt="artifact.name" />
+        <div class="media-viewer__stage" :class="{ 'has-preview': !!imageSrc }" @mousedown.self="close">
+          <img v-if="imageSrc" :key="artifact.id" :src="imageSrc" :alt="artifact.name" decoding="async" />
           <video v-else-if="objectUrl && isVideo" :src="objectUrl" controls autoplay playsinline />
-          <div v-else class="media-viewer__status">当前产物类型不支持预览。</div>
+          <div v-if="loading" class="media-viewer__status" role="status">
+            <span class="spinner" /><span>{{ isImage ? '正在加载原图…' : '正在加载…' }}</span>
+          </div>
+          <div v-else-if="loadError" class="media-viewer__status media-viewer__status--error" role="alert">
+            <CircleAlert :size="18" /><span>{{ loadError }}</span>
+            <button class="text-button" type="button" @click="retry">重试</button>
+          </div>
+          <div v-else-if="!imageSrc && !isVideo" class="media-viewer__status">当前产物类型不支持预览。</div>
         </div>
       </div>
     </Transition>

@@ -26,6 +26,7 @@ import (
 	"mahoujin/server/internal/model"
 	"mahoujin/server/internal/scheduler"
 	"mahoujin/server/internal/store"
+	"mahoujin/server/internal/thumbnail"
 )
 
 type API struct {
@@ -580,6 +581,28 @@ func (a *API) handleArtifact(writer http.ResponseWriter, request *http.Request) 
 	stored, err := a.store.GetArtifact(request.Context(), request.PathValue("id"))
 	if err != nil {
 		a.handleError(writer, err)
+		return
+	}
+	if sizes, ok := request.URL.Query()["size"]; ok {
+		if len(sizes) != 1 || (sizes[0] != "128" && sizes[0] != "480") {
+			writeError(writer, http.StatusBadRequest, "validation", "预览图 size 只能是 128 或 480")
+			return
+		}
+		size, _ := strconv.Atoi(sizes[0])
+		img, err := a.scheduler.Thumbnail(request.Context(), stored, size)
+		switch {
+		case errors.Is(err, thumbnail.ErrUnsupported):
+			writeError(writer, http.StatusUnsupportedMediaType, "unsupported_preview", "此产物不支持缩略图，请查看原文件")
+		case errors.Is(err, os.ErrNotExist):
+			a.handleError(writer, store.ErrNotFound)
+		case errors.Is(err, context.Canceled):
+			return
+		case err != nil:
+			a.handleError(writer, err)
+		default:
+			writer.Header().Set("Content-Type", img.MediaType)
+			http.ServeContent(writer, request, "", stored.Artifact.CreatedAt, bytes.NewReader(img.Data))
+		}
 		return
 	}
 	file, err := os.Open(stored.StoragePath)

@@ -43,16 +43,20 @@ type Scheduler struct {
 	historyMu          sync.RWMutex
 	active             map[string]activeJob
 	workers            sync.WaitGroup
+	thumbnailQueue     chan store.StoredArtifact
+	thumbnailSlots     chan struct{}
+	thumbnailLocks     [64]sync.Mutex
 }
 
-func New(store *store.Store, providers *provider.Registry, dataDir string, logger *slog.Logger) *Scheduler {
+func New(storage *store.Store, providers *provider.Registry, dataDir string, logger *slog.Logger) *Scheduler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Scheduler{
-		store: store, providers: providers, dataDir: dataDir, logger: logger,
+		store: storage, providers: providers, dataDir: dataDir, logger: logger,
 		interval: 300 * time.Millisecond, probeEvery: 10 * time.Second, clientOfflineAfter: 30 * time.Second,
 		jobTimeout: 30 * time.Minute, active: make(map[string]activeJob),
+		thumbnailQueue: make(chan store.StoredArtifact, 64), thumbnailSlots: make(chan struct{}, 2),
 	}
 }
 
@@ -67,6 +71,8 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	if err := s.store.FailOrphanedSubmissions(ctx); err != nil {
 		return fmt.Errorf("recover submitted jobs: %w", err)
 	}
+	s.workers.Add(1)
+	go s.warmThumbnails(ctx)
 	s.reconcileRunning(ctx)
 	s.probeAll(ctx)
 	s.dispatch(ctx)
@@ -563,6 +569,11 @@ func (s *Scheduler) saveArtifact(ctx context.Context, implementation provider.Pr
 		if deleteErr := s.store.DeleteArtifact(ctx, artifactID); deleteErr != nil {
 			return deleteErr
 		}
+		if s.validArtifactEntry(existing.StoragePath, artifactID) {
+			if err := removeThumbnails(existing.StoragePath); err != nil {
+				s.logger.Warn("清除旧图片预览失败", "id", artifactID, "error", err)
+			}
+		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
@@ -609,6 +620,12 @@ func (s *Scheduler) saveArtifact(ctx context.Context, implementation provider.Pr
 	if err := s.store.CreateArtifact(ctx, artifact, finalPath); err != nil {
 		_ = os.Remove(finalPath)
 		return err
+	}
+	if strings.HasPrefix(artifact.MediaType, "image/") {
+		select {
+		case s.thumbnailQueue <- store.StoredArtifact{Artifact: artifact, StoragePath: finalPath}:
+		default: // A busy queue never holds a generation worker. The first view fills the cache.
+		}
 	}
 	return nil
 }

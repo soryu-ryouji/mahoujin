@@ -24,10 +24,18 @@ export function getStoredToken(): string {
 let tabToken = getStoredToken()
 let session = new AbortController()
 
+export function sessionSignal(): AbortSignal {
+  return session.signal
+}
+
+export function resetSessionSignal(): void {
+  session.abort()
+  session = new AbortController()
+}
+
 export function storeToken(token: string): void {
-  if (token !== tabToken) {
-    session.abort()
-    session = new AbortController()
+  if (!token || token !== tabToken) {
+    resetSessionSignal()
     tabToken = token
   }
   if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token)

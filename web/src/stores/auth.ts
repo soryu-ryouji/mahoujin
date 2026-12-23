@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore, getActivePinia } from 'pinia'
-import { getStoredToken, request, storeToken } from '../api/client'
+import { getStoredToken, request, resetSessionSignal, storeToken } from '../api/client'
 import type { User } from '../api/users'
 import { useClientsStore } from './clients'
 import { useJobsStore } from './jobs'
@@ -20,6 +20,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   function setUser(next: User | null) {
     if (user.value && (user.value.id !== next?.id || user.value.role !== next.role)) {
+      // A role change can invalidate access without rotating the token.
+      if (next) resetSessionSignal()
       // Drop the instances as well as their snapshots. Even if an old poll
       // finishes late, its closure cannot update the next user's store.
       for (const useStore of [useJobsStore, useClientsStore, useNodesStore, usePipelinesStore, useSummaryStore]) {

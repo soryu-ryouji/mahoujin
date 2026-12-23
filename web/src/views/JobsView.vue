@@ -39,6 +39,7 @@ import LoadingState from '../components/LoadingState.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { fetchArtifact, jobsApi } from '../api'
+import { clearImageCache, invalidateImages } from '../api/images'
 import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useSelection } from '../composables/useSelection'
 import { useJobsStore } from '../stores/jobs'
@@ -108,6 +109,7 @@ const pruneDays = ref(30)
 const pruning = ref(false)
 const viewerJob = ref<Job | null>(null)
 const viewerArtifact = ref<Artifact | null>(null)
+const viewerThumbnailUrl = ref('')
 const audioJobId = ref('')
 const audioLoadingId = ref('')
 const audioPlaying = ref(false)
@@ -174,17 +176,19 @@ function closeDetail() {
   jobs.clearSelected()
 }
 
-function openPreview(job: Job) {
+function openPreview(job: Job, thumbnailUrl = '') {
   const artifact = job.artifacts.find((item) => item.mediaType.startsWith('image/'))
     ?? job.artifacts.find((item) => item.mediaType.startsWith('video/'))
   if (!artifact) return
   viewerJob.value = job
+  viewerThumbnailUrl.value = thumbnailUrl
   viewerArtifact.value = artifact
 }
 
 function closePreview() {
   viewerJob.value = null
   viewerArtifact.value = null
+  viewerThumbnailUrl.value = ''
 }
 
 function audioArtifactOf(job: Job): Artifact | undefined {
@@ -357,6 +361,7 @@ async function confirmDelete() {
       const result = await jobs.removeArtifacts(target.artifacts.map(file => file.id))
       toasts.push(`已删除 ${result.artifacts} 个产物，释放约 ${formatBytes(result.reclaimedBytes)}，任务记录已保留`, 'success')
     }
+    invalidateImages(target.artifacts.map(file => file.id))
     if (target.artifacts.some(file => file.jobId === audioJobId.value || file.jobId === audioLoadingId.value)) closeAudio()
     if (target.artifacts.some(file => file.id === viewerArtifact.value?.id)) closePreview()
     if (!detailOpen.value) exitSelection()
@@ -380,6 +385,7 @@ async function pruneHistory() {
   pruning.value = true
   try {
     const result = await jobsApi.prune(pruneDays.value)
+    if (result.artifacts > 0) clearImageCache()
     pruneOpen.value = false
     toasts.push(`已清理 ${result.jobs} 个任务、${result.artifacts} 个产物，释放约 ${formatBytes(result.reclaimedBytes)}`, 'success')
     if (jobs.selected && !jobs.selected.slotHeld && jobs.selected.finishedAt && Date.parse(jobs.selected.finishedAt) < Date.now() - pruneDays.value * 86400000) closeDetail()
@@ -600,7 +606,7 @@ onBeforeUnmount(() => {
       <template #footer><button class="button button--secondary" :disabled="pruning" @click="pruneOpen = false">取消</button><button class="button button--danger" :disabled="pruning" @click="pruneHistory"><LoaderCircle v-if="pruning" class="spin" :size="16" />确认清理</button></template>
     </AppModal>
 
-    <MediaViewer :artifact="viewerArtifact" :title="viewerTitle" @close="closePreview" />
+    <MediaViewer :artifact="viewerArtifact" :thumbnail-url="viewerThumbnailUrl" :title="viewerTitle" @close="closePreview" />
   </div>
 </template>
 

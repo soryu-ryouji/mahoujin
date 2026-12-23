@@ -196,6 +196,11 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/jobs/batch-delete` | 按 `{"ids":["<任务 ID>","<任务 ID>"]}` 删除指定终态任务、产物与不再引用的输入文件 |
 | `POST /api/v1/jobs/prune` | 按 `{"olderThanDays":30,"limit":500}` 由管理员清理全站终态历史；天数 1-36500，limit 1-1000 |
 | `GET /api/v1/artifacts/{id}/content` | 下载产物，支持 Range |
+| `GET /api/v1/artifacts/{id}/content?size=128` | 获取图片预览。列表用 `128`，网格用 `480`，按最长边等比缩小 |
+
+图片预览与原文件使用同一套登录和归属检查，响应均带 `Cache-Control: no-store`。新图片保存后在后台生成两种尺寸，历史图片首次请求时生成。缓存位于对应任务目录下的 `.thumb-v1-*` 文件中，随产物或任务删除。预览不会修改原图，也不会作为新产物出现在任务列表里。
+
+支持 PNG、JPEG、静态 WebP 和 GIF 首帧。透明预览使用 PNG，其他预览使用 JPEG。原文件最大 64 MiB，单边最多 8192 像素，总像素最多 16,777,216。限制只适用于预览。尺寸参数无效或重复返回 `400`，格式不支持、图片损坏或超限返回 `415`。省略 `size` 仍可下载原文件。
 
 错误格式：
 
