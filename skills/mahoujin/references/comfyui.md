@@ -1,6 +1,6 @@
 # 内置管线的 HTTP 请求体示例
 
-以下均为 `POST /api/v1/jobs` 的完整 JSON 请求体示例，不是命令。固定连接、请求头、上传和下载方式见 [HTTP 接口参考](api.md)。仅在用户要求生成时选用对应示例；提交前必须查询 `GET /api/v1/pipelines`，以当前 `name`、`inputSchema`、`outputs` 和资源状态为准，不能只凭静态示例创建任务。
+以下均为 `POST /api/v1/jobs` 的完整 JSON 请求体示例。个人令牌、上传和下载方式见 [HTTP 接口参考](api.md)。示例中的文件引用需换成当前账户上传后获得的 `reference`。仅在用户要求生成时选用对应示例。提交前必须查询 `GET /api/v1/pipelines`，以当前 `name`、`inputSchema`、`outputs` 和资源状态为准。
 
 ## Qwen 文生图 → PNG
 

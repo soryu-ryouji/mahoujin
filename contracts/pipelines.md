@@ -12,8 +12,8 @@
 ## 发布和调用
 
 1. 在 Server 为每条 ComfyUI 管线准备一份符合[管线契约](pipeline.v1.schema.json)的 JSON，把 API Format 工作流放入 `config.workflow`。在 `runtime.toml` 的 `[[runtime.comfyui.pipelines]]` 块用 `file` 引用该 JSON，按需添加 `depends_on`。参考[内置管线](../server/deploy/assets/comfyui/README.md)。在 Web 为在线 Client 分配管线，待节点和模型验证完成。
-2. 调用方携带中心 API token 请求 `GET /api/v1/pipelines`，一次获取 `items` 中的全部管线。根据 `description`、`alias`、`kind` 和 `provider` 判断用途，查看 `resources` 与 `onlineResources`，需上传文件时确认 `uploadResources`。离线项保留，忙碌仍算在线。目录省略执行配置和内部地址。读取 `revision`、`inputSchema` 和 `outputs`。版本是管线名、后端、类型、配置和契约的 SHA-256 标识；`alias` 和 `description` 是展示元数据，修改它们会更新发布摘要并同步显示，但不改变执行版本。版本固定了执行定义，外部模型权重、第三方节点代码和服务实现仍由部署方维护。
-3. 为 `POST /api/v1/jobs` 设置唯一 `Idempotency-Key`，发送管线名 `pipeline` 和匹配输入契约的 `input`。可选传入顶层 `pipelineRevision`。它检查当前版本，不能请求任意历史版本。不传时采用 Server 本次读取到的版本。
+2. 调用方携带个人令牌 请求 `GET /api/v1/pipelines`，一次获取 `items` 中的全部管线。根据 `description`、`alias`、`kind` 和 `provider` 判断用途，查看 `resources` 与 `onlineResources`，需上传文件时确认 `uploadResources`。离线项保留，忙碌仍算在线。目录省略执行配置和内部地址。读取 `revision`、`inputSchema` 和 `outputs`。版本是管线名、后端、类型、配置和契约的 SHA-256 标识；`alias` 和 `description` 是展示元数据，修改它们会更新发布摘要并同步显示，但不改变执行版本。版本固定了执行定义，外部模型权重、第三方节点代码和服务实现仍由部署方维护。
+3. 为 `POST /api/v1/jobs` 设置账号内唯一 `Idempotency-Key`，发送管线名 `pipeline` 和匹配输入契约的 `input`。可选传入顶层 `pipelineRevision`。它检查当前版本，不能请求任意历史版本。不传时采用 Server 本次读取到的版本。
 4. 用 `GET /api/v1/jobs/{id}?wait=30` 等待终态。`GET /api/v1/jobs/{id}/pipeline` 返回该任务使用的定义。完成后按 `artifacts[].url` 鉴权下载。
 
 | 情况 | HTTP 结果 |
@@ -34,6 +34,8 @@ Server 在读取目录时检查 API Format 节点的 `class_type` 和 `inputs`�
 `outputs` 是必需产物的 MIME 类型列表，例如 `[{"mediaType":"audio/mpeg"}]`。未声明时允许后端决定格式。声明时每种类型至少应出现一次，允许额外的预览图等产物。缺少必需产物会使任务失败，不重投已执行的工作。
 
 `data:<mime>;base64,...` 和 `file:<id>` 可用于嵌套输入。单文件上限为 16 MiB，整个 JSON 请求上限为 32 MiB。大批量输入可先分次调用 `POST /api/v1/files`，之后复用返回的引用。音频支持 WAV、MP3、FLAC、OGG、Opus 和 M4A 后缀推断，解码格式取决于目标工作流。ComfyUI 使用其 `/upload/image` 文件上传路径，目标版本需接受该音频文件。
+
+上传和内联素材均归属创建者。ComfyUI 的 `LoadImage`、`LoadImageMask` 和 `LoadAudio` 如果通过参数接收文件，模板应使用完整占位符，调用方提交本账号的 `file:` 引用或 `data:` 内联内容。不能直接传执行机文件名。目录中写死的公共素材仍可使用。自定义加载节点由部署方审查，避免把用户输入直接当作共享执行机路径。
 
 ## 多机共享
 

@@ -3,6 +3,7 @@ import { createApp, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { expect, it, vi } from 'vitest'
 import { jobsApi } from '../api'
+import { useAuthStore } from '../stores/auth'
 import { useJobsStore } from '../stores/jobs'
 import type { Job } from '../types'
 import JobsView from '../views/JobsView.vue'
@@ -23,6 +24,7 @@ it('shows live node steps in both job views and the dialog, never as overall pro
   const el = document.createElement('div')
   document.body.append(el)
   const app = createApp(JobsView).use(createPinia()).use(router)
+  useAuthStore().user = { id: 'admin', username: 'admin', role: 'admin', enabled: true, createdAt: '', jobCount: 0 }
   app.mount(el)
   try {
     await vi.waitFor(() => expect(el.querySelector('.job-card')?.textContent).toContain('4 / 10 · 40%'))

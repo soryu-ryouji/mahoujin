@@ -35,6 +35,11 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) createTables() error {
+	// SQLite table rebuilds must not cascade into artifacts. Open restores
+	// enforcement on this single connection before returning the store.
+	if _, err := s.db.Exec("PRAGMA foreign_keys = OFF"); err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -107,12 +112,28 @@ CREATE TABLE IF NOT EXISTS pipeline_conflicts (
     name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
     PRIMARY KEY(node_id, name)
 );
-CREATE TABLE IF NOT EXISTS jobs (
+`)
+	if err != nil {
+		return fmt.Errorf("create database: %w", err)
+	}
+	if err := ensurePipelineAlias(tx); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	if err := ensureJobOwners(tx); err != nil {
+		return fmt.Errorf("migrate job ownership: %w", err)
+	}
+	if err := ensureUsers(tx); err != nil {
+		return fmt.Errorf("migrate users: %w", err)
+	}
+	return tx.Commit()
+}
+
+const jobsSchema = ` (
     pipeline_revision TEXT NOT NULL REFERENCES pipeline_revisions(revision),
     request_hash TEXT NOT NULL DEFAULT '',
     slot_held INTEGER NOT NULL DEFAULT 0,
     id TEXT PRIMARY KEY,
-    idempotency_key TEXT NOT NULL UNIQUE,
+    idempotency_key TEXT NOT NULL,
     pipeline_name TEXT NOT NULL,
     kind TEXT NOT NULL,
     provider TEXT NOT NULL,
@@ -128,8 +149,32 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     started_at TEXT,
-    finished_at TEXT
-);
+    finished_at TEXT,
+    owner_id TEXT NOT NULL DEFAULT '',
+    UNIQUE(owner_id, idempotency_key)
+)`
+
+func ensureJobOwners(tx *sql.Tx) error {
+	if _, err := tx.Exec("CREATE TABLE IF NOT EXISTS jobs" + jobsSchema); err != nil {
+		return err
+	}
+	var hasOwner bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('jobs') WHERE name='owner_id')").Scan(&hasOwner); err != nil {
+		return err
+	}
+	if !hasOwner {
+		// Replace the old inline UNIQUE(idempotency_key), preserving rowid
+		// (queue order), job IDs, revision links and all artifact references.
+		const columns = "rowid, needs_upload, " + jobFields
+		if _, err := tx.Exec(`CREATE TABLE jobs_owned` + jobsSchema + `;
+INSERT INTO jobs_owned (` + columns + `) SELECT ` + columns + ` FROM jobs;
+DROP TABLE jobs;
+ALTER TABLE jobs_owned RENAME TO jobs;`); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(`
+CREATE INDEX IF NOT EXISTS jobs_owner_created_idx ON jobs(owner_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS jobs_slots ON jobs(node_id,status,slot_held);
 CREATE INDEX IF NOT EXISTS jobs_created_at_idx ON jobs(created_at DESC);
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status);
@@ -146,13 +191,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
 );
 CREATE INDEX IF NOT EXISTS artifacts_job_id_idx ON artifacts(job_id);
 `)
-	if err != nil {
-		return fmt.Errorf("create database: %w", err)
-	}
-	if err := ensurePipelineAlias(tx); err != nil {
-		return fmt.Errorf("migrate database: %w", err)
-	}
-	return tx.Commit()
+	return err
 }
 
 // ensurePipelineAlias upgrades databases created before pipelines carried a

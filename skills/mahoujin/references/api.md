@@ -1,6 +1,6 @@
 # Mahoujin HTTP 接口参考
 
-Server URL 和认证信息统一使用 [Skill 入口](../SKILL.md#连接) 中的固定配置，不读取 `MAHOUJIN_URL` 或其他环境变量，也不改用生成节点地址。除健康检查外，受保护的请求（包括文件上传和下载）使用 `Authorization: Bearer <token>`。原生 Server 也接受 `X-API-Key`，二者选一。只向固定 Server 发送凭据，不跟随跨源重定向。JSON 使用 UTF-8；上传和下载的文件内容按二进制处理。
+请使用 [Skill 入口](../SKILL.md#连接) 指定的内网 Server。除健康检查外，从当前进程的 `MAHOUJIN_API_TOKEN` 读取个人令牌，并在请求头中发送 `Authorization: Bearer <个人令牌>`。包括上传和下载在内的全部请求均禁止跟随重定向。JSON 使用 UTF-8，文件按二进制处理。
 
 ## 查询能力
 
@@ -14,7 +14,9 @@ Server URL 和认证信息统一使用 [Skill 入口](../SKILL.md#连接) 中的
 | `revision` | 调用版本，可传给 `pipelineRevision`。 |
 | `onlineResources`、`uploadResources` | 在线资源数、可接收文件的在线资源数。忙碌的机器可能仍需排队。 |
 
-其他只读接口：`GET /api/v1/health` 检查服务，`GET /api/v1/summary` 查看统计，`GET /api/v1/providers` 查看后端能力，`GET /api/v1/clients` 查看客户端与 GPU，`GET /api/v1/nodes` 查看资源，`GET /api/v1/nodes/{id}/monitor` 查看节点监控。只在有权限且用户需要时查看。
+- `GET /api/v1/health` 公开检查连通性。需要确认个人令牌时调用 `GET /api/v1/me`，响应中的 `id`、`username` 和 `role` 表示当前账户。
+- 普通账户可用 `GET /api/v1/summary` 查看整体统计，`GET /api/v1/providers` 查看后端能力。
+- 仅管理员可用 `GET /api/v1/clients`、`GET /api/v1/nodes` 和 `GET /api/v1/nodes/{id}/monitor` 查看执行机和节点详情。生成任务无需这些接口。
 
 ## 参考文件
 
@@ -35,7 +37,7 @@ Server URL 和认证信息统一使用 [Skill 入口](../SKILL.md#连接) 中的
 
 ```http
 POST /api/v1/jobs HTTP/1.1
-Authorization: Bearer <token>
+Authorization: Bearer <个人令牌>
 Content-Type: application/json
 Idempotency-Key: <本次请求的唯一键>
 ```
@@ -46,13 +48,13 @@ Idempotency-Key: <本次请求的唯一键>
 - `pipelineRevision`：可选，取自同一条管线的 `revision`；不填则按提交时的当前版本入队。
 - `maxAttempts`：可选，整数 1–5，默认 1。只有后端能确认任务未被远端接受时才可能重试，不是失败后自动重跑的次数。
 
-幂等键必填，建议使用不超过 128 字节的随机 ASCII 标识。首次创建返回 `202` 和任务对象；相同键、相同请求返回 `200` 和原任务。提交结果不确定时，保留原始请求体（包括原文件引用或原内联数据）、版本和幂等键，不要重传文件换引用后再重试。不同任务不得共用键。
+幂等键必填，建议使用不超过 128 字节的随机 ASCII 标识。首次创建返回 `202` 和任务对象。同一账户使用相同键、相同请求返回 `200` 和原任务。提交结果不确定时，保留原始请求体（包括原文件引用或原内联数据）、版本和幂等键，不要重传文件换引用后再重试。切换账户后无法复用原文件引用或重试原任务。
 
 ## 查询、等待、取消
 
 - `GET /api/v1/jobs/{id}` 返回任务对象。`?wait=30` 最多等 30 秒或到达终态；`wait` 为非负整数秒，上限 60。HTTP 超时应大于等待时间。若仍未结束，可继续查询同一 ID。
 - 查询进度时直接请求 `GET /api/v1/jobs/{id}`，不加 `wait`。`running` 任务可能有 `progress`，包含阶段 `stage`（`submitting`、`waiting`、`executing`、`saving`）、可选的工作流节点 `node` / `nodeType` 和进度时间 `updatedAt`。仅在 `max > 0` 时报告当前节点 `value / max`，不要当作整个任务的完成度或预计剩余时间；完成以 `status` 为准。
-- `GET /api/v1/jobs?status=running&limit=100` 返回 `items[]`，`limit` 为 1–500。原生列表可能包含他人的任务，仅在获准查看整个队列时使用。
+- `GET /api/v1/jobs?mine=true&status=running&limit=100` 返回自己的任务 `items[]`，`limit` 为 1–500。普通账户只能查询自己的任务。管理员查看个人记录时同样指定 `mine=true`。
 - `POST /api/v1/jobs/{id}/cancel` 无需请求体，仅在用户明确要求时取消指定任务，以返回状态为准。
 
 任务对象包含 `id`、`status`、`pipeline`、`pipelineRevision`、`nodeId`、`error`、`artifacts` 等字段。`queued`、`running` 是非终态；`succeeded`、`failed`、`cancelled` 是终态。HTTP 请求成功不代表推理成功。
@@ -74,8 +76,9 @@ Idempotency-Key: <本次请求的唯一键>
 | 响应 | 处理 |
 |---|---|
 | `400 validation` / `idempotency_required` | 检查契约、JSON 类型及幂等键。 |
-| `401` / `403` | 核对连接和授权，不能要求用户回传密钥。 |
-| `404` | 核对管线名、任务 ID 或产物 ID。 |
+| `401` | 个人令牌无效或账户已停用、过期。提示用户核对本机配置，不要求回传密钥。 |
+| `403` | 当前角色无权操作。普通用户可改用管线目录和总体统计，不要换用管理员密钥。 |
+| `404` | 核对管线名、任务 ID 或产物 ID，并确认使用了创建任务的账户。 |
 | `409 revision_conflict` | 重新读取目录并核对变更，不静默改用新版本。 |
 | `409 provider_unavailable` | 没有同时满足管线、类型和文件权限的可用资源。 |
 | `409 idempotency_conflict` | 键已用于不同请求；先查原任务，不自动换键重投。 |

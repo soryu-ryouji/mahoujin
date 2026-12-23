@@ -55,6 +55,7 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 		monitor: newClientMonitor(),
 	}
 	mux := http.NewServeMux()
+	a.registerUserRoutes(mux)
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/summary", a.handleSummary)
 	mux.HandleFunc("GET /api/v1/clients", a.handleListClients)
@@ -82,14 +83,14 @@ func New(store *store.Store, scheduler *scheduler.Scheduler, token, webDir strin
 	mux.HandleFunc("GET /api/v1/pipelines", a.handleListPipelines)
 	mux.HandleFunc("POST /api/v1/jobs", a.handleCreateJob)
 	mux.HandleFunc("GET /api/v1/jobs", a.handleListJobs)
-	mux.HandleFunc("GET /api/v1/jobs/{id}", a.handleGetJob)
-	mux.HandleFunc("GET /api/v1/jobs/{id}/pipeline", a.handleJobPipeline)
-	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", a.handleCancelJob)
-	mux.HandleFunc("DELETE /api/v1/jobs/{id}", a.handleDeleteJob)
+	mux.HandleFunc("GET /api/v1/jobs/{id}", a.owned(false, a.handleGetJob))
+	mux.HandleFunc("GET /api/v1/jobs/{id}/pipeline", a.owned(false, a.handleJobPipeline))
+	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", a.owned(false, a.handleCancelJob))
+	mux.HandleFunc("DELETE /api/v1/jobs/{id}", a.owned(false, a.handleDeleteJob))
 	mux.HandleFunc("POST /api/v1/jobs/prune", a.handlePruneJobs)
 	mux.HandleFunc("POST /api/v1/jobs/batch-delete", a.handleBatchDelete(false))
 	mux.HandleFunc("POST /api/v1/artifacts/batch-delete", a.handleBatchDelete(true))
-	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", a.handleArtifact)
+	mux.HandleFunc("GET /api/v1/artifacts/{id}/content", a.owned(true, a.handleArtifact))
 	mux.HandleFunc("POST /api/v1/files", a.handleUploadFile)
 	if webDir != "" {
 		mux.HandleFunc("/", a.handleWeb)
@@ -102,16 +103,48 @@ func (a *API) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	a.handler.ServeHTTP(writer, request)
 }
 
-func (a *API) authenticate(next http.Handler) http.Handler {
+type userContextKey struct{}
+
+func currentUser(ctx context.Context) store.User {
+	user, _ := ctx.Value(userContextKey{}).(store.User)
+	return user
+}
+
+func (a *API) owned(artifact bool, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := a.store.RequireOwnership(r.Context(), currentUser(r.Context()), []string{r.PathValue("id")}, artifact); err != nil {
+			a.handleError(w, err)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// Match the registered method and pattern, including HEAD for GET. New API
+// routes require administrator privileges unless explicitly listed here.
+func personalRoute(pattern string) bool {
+	switch pattern {
+	case "GET /api/v1/me", "GET /api/v1/summary", "GET /api/v1/providers", "GET /api/v1/pipelines",
+		"POST /api/v1/files", "GET /api/v1/jobs", "POST /api/v1/jobs",
+		"GET /api/v1/jobs/{id}", "GET /api/v1/jobs/{id}/pipeline", "POST /api/v1/jobs/{id}/cancel",
+		"DELETE /api/v1/jobs/{id}", "POST /api/v1/jobs/batch-delete",
+		"GET /api/v1/artifacts/{id}/content", "POST /api/v1/artifacts/batch-delete":
+		return true
+	}
+	return false
+}
+
+func (a *API) authenticate(next *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == bundle.HeartbeatPath || strings.HasPrefix(request.URL.Path, release.DownloadPath) || strings.HasPrefix(request.URL.Path, bundle.ServerPrefix) {
+		_, pattern := next.Handler(request)
+		switch pattern {
+		case "POST " + bundle.HeartbeatPath, "GET " + release.DownloadPath + "{platform}/{digest}", "GET " + bundle.ServerPrefix + "{id}/{digest}":
 			if !a.authorizeClient(writer, request) {
 				return
 			}
 			next.ServeHTTP(writer, request)
 			return
-		}
-		if a.token == "" || !strings.HasPrefix(request.URL.Path, "/api/v1/") || request.URL.Path == "/api/v1/health" {
+		case "GET /api/v1/health", "/", "":
 			next.ServeHTTP(writer, request)
 			return
 		}
@@ -121,11 +154,29 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 		} else {
 			token = request.Header.Get("X-API-Key")
 		}
-		if subtle.ConstantTimeCompare([]byte(token), []byte(a.token)) != 1 {
-			writeError(writer, http.StatusUnauthorized, "unauthorized", "无效或缺失的 API token")
+		var user store.User
+		var err error
+		switch {
+		case token == "":
+			err = store.ErrNotFound
+		case subtle.ConstantTimeCompare([]byte(token), []byte(a.token)) == 1:
+			user, err = a.store.BuiltinAdmin(request.Context())
+		default:
+			user, err = a.store.AuthenticateUser(request.Context(), token)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(writer, http.StatusUnauthorized, "unauthorized", "登录凭据无效或已过期")
 			return
 		}
-		next.ServeHTTP(writer, request)
+		if err != nil {
+			a.handleError(writer, err)
+			return
+		}
+		if user.Role != "admin" && !personalRoute(pattern) {
+			writeError(writer, http.StatusForbidden, "forbidden", "需要管理员权限")
+			return
+		}
+		next.ServeHTTP(writer, request.WithContext(context.WithValue(request.Context(), userContextKey{}, user)))
 	})
 }
 
@@ -292,6 +343,7 @@ func (a *API) handleListPipelines(writer http.ResponseWriter, request *http.Requ
 }
 
 func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request) {
+	user := currentUser(request.Context())
 	key := strings.TrimSpace(request.Header.Get("Idempotency-Key"))
 	if key == "" || len(key) > 128 {
 		writeError(writer, http.StatusBadRequest, "idempotency_required", "Idempotency-Key 请求头必填，且不能超过 128 个字符")
@@ -329,11 +381,11 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 	input.Input, _ = json.Marshal(object)
 	canonical, _ := json.Marshal(input)
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(canonical))
-	stripe := sha256.Sum256([]byte(key))
+	stripe := sha256.Sum256([]byte(user.ID + "\x00" + key))
 	lock := &a.submissions[int(stripe[0])%len(a.submissions)]
 	lock.Lock()
 	defer lock.Unlock()
-	existing, err := a.store.GetJobByIdempotencyKey(request.Context(), key)
+	existing, err := a.store.GetJobByIdempotencyKey(request.Context(), user.ID, key)
 	if err == nil {
 		writeJobReplay(writer, a.withProgress(existing), fingerprint)
 		return
@@ -365,6 +417,10 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		a.handleError(writer, invalid("%s", err))
 		return
 	}
+	if err := validateLoaderInputs(pipeline, object); err != nil {
+		a.handleError(writer, err)
+		return
+	}
 	if def.ValidateInput != nil {
 		if err = def.ValidateInput(pipeline.Config, input.Input); err != nil {
 			a.handleError(writer, invalid("%s", err))
@@ -376,7 +432,7 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 		releaseSubmissionLock = a.scheduler.LockJobSubmission()
 	}
 	defer releaseSubmissionLock()
-	captured, err := a.captureInputFiles(object)
+	captured, err := a.captureInputFiles(object, user)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, "validation", err.Error())
 		return
@@ -384,6 +440,7 @@ func (a *API) handleCreateJob(writer http.ResponseWriter, request *http.Request)
 	input.Input, _ = json.Marshal(captured)
 	now := time.Now()
 	job := model.Job{NeedsUpload: needsUpload, ID: ids.New("job"), IdempotencyKey: key, RequestHash: fingerprint, Pipeline: pipeline.Name, Kind: pipeline.Kind,
+		OwnerID: user.ID, OwnerUsername: user.Username,
 		Provider: pipeline.Provider, Input: input.Input, Status: model.JobQueued, MaxAttempts: input.MaxAttempts,
 		CreatedAt: now, UpdatedAt: now}
 	createdJob, created, err := a.store.Enqueue(request.Context(), job, pipeline)
@@ -431,7 +488,7 @@ func (a *API) handleListJobs(writer http.ResponseWriter, request *http.Request) 
 		}
 		limit = parsed
 	}
-	jobs, err := a.store.ListJobs(request.Context(), status, limit)
+	jobs, err := a.store.ListUserJobs(request.Context(), status, limit, currentUser(request.Context()), request.URL.Query().Get("mine") == "true")
 	if err != nil {
 		a.handleError(writer, err)
 		return

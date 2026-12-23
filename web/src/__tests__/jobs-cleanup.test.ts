@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { jobsApi } from '../api'
 import { useJobsStore } from '../stores/jobs'
+import { useAuthStore } from '../stores/auth'
 import type { Job } from '../types'
 import JobsView from '../views/JobsView.vue'
 
@@ -44,6 +45,7 @@ async function mount() {
   const el = document.createElement('div')
   document.body.append(el)
   const app = createApp(JobsView).use(createPinia()).use(router)
+  useAuthStore().user = { id: 'admin', username: 'admin', role: 'admin', enabled: true, createdAt: '', jobCount: 0 }
   app.mount(el)
   unmount = () => { app.unmount(); el.remove() }
   await vi.waitFor(() => expect(el.querySelectorAll('.job-card')).toHaveLength(5))
@@ -57,6 +59,45 @@ async function click(text: string, root: ParentNode = document) {
   button!.click()
   await nextTick()
 }
+
+it('limits administrator monitoring to status, identity and recovery controls in both layouts', async () => {
+  const { el, store } = await mount()
+  const other = { ...job('private', 'running'), ownerId: 'u', ownerUsername: '小雪', error: 'hidden' }
+  store.items = [other, { ...job('private2'), ownerId: 'u' }, job('legacy')]
+  await nextTick()
+  expect(el.textContent).toContain('清理全站历史')
+  const card = el.querySelector('.job-card')!
+  expect(card.textContent).toContain('小雪')
+  expect(card.textContent).toContain('仅本人可查看详情')
+  expect(card.textContent).not.toContain('hidden')
+  expect(card.querySelector('button')).toBeNull()
+  expect(el.querySelectorAll('button.job-card__name')).toHaveLength(1)
+  expect(el.querySelectorAll('.job-card__download')).toHaveLength(1)
+  await click('多选')
+  expect(el.querySelectorAll('.card-pick')).toHaveLength(1)
+  await click('列表')
+  expect(el.querySelector('.job-row')?.textContent).toContain('仅本人可操作')
+  expect(el.querySelector('.job-row')?.textContent).not.toContain('hidden')
+  expect(el.querySelector('.job-row')?.querySelector('button')).toBeNull()
+  expect(el.querySelectorAll('.job-row input')).toHaveLength(1)
+  el.querySelector<HTMLInputElement>('.mine-toggle input')!.click()
+  await nextTick()
+  expect(jobsApi.list).toHaveBeenLastCalledWith(undefined, 100, true)
+  expect(el.textContent).not.toContain('清理全站历史')
+})
+
+it('keeps personal jobs available without exposing global cleanup or slot release', async () => {
+  const { el, store } = await mount()
+  useAuthStore().user = { id: 'u', username: '小雪', role: 'user', enabled: true, createdAt: '', jobCount: 1 }
+  store.items = [{ ...job('held', 'failed', true), ownerId: 'u' }]
+  await nextTick()
+  expect(el.querySelector('h1')?.textContent).toBe('我的任务')
+  expect(el.textContent).not.toContain('清理全站历史')
+  expect(el.querySelector('.mine-toggle')).toBeNull()
+  el.querySelector<HTMLButtonElement>('button.job-card__name')!.click()
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('释放并发名额')
+})
 
 it('selects eligible jobs across grid/list views, snapshots IDs and preserves history when deleting files', async () => {
   const { el, store, removeJobs, removeFiles } = await mount()

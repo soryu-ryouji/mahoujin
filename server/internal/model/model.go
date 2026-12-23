@@ -215,6 +215,8 @@ type JobProgress struct {
 }
 
 type Job struct {
+	OwnerID          string          `json:"ownerId,omitempty"`
+	OwnerUsername    string          `json:"ownerUsername,omitempty"`
 	NeedsUpload      bool            `json:"-"`
 	PipelineRevision string          `json:"pipelineRevision"`
 	RequestHash      string          `json:"-"`

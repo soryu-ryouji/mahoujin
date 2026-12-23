@@ -30,6 +30,7 @@ type commandOptions struct {
 	logs                 logging.Options
 	address              string
 	token                string
+	legacyTokens         []string
 	clientToken          string
 	dataDir              string
 	database             string
@@ -82,19 +83,18 @@ func run(logger *slog.Logger, options commandOptions) error {
 		dataDir = "./data"
 	}
 	webDir := resolveWebDir(options.webDir)
-	if options.token == "" && !isLoopbackAddress(options.address) {
-		return fmt.Errorf("监听非回环地址时必须设置 --token、MAHOUJIN_API_TOKEN 或配置文件的 token")
-	}
-	if options.token != "" && options.token == options.clientToken {
-		return fmt.Errorf("管理 token 和 client_token 必须不同，不能将管理权限授予执行机")
-	}
 	absoluteDataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	options.token, err = resolveAdminToken(logger, options, absoluteDataDir, webDir)
 	if err != nil {
 		return err
 	}
 	var resources *catalog.Catalog
 	if options.runtimeFile != "" {
-		resources, err = catalog.Open(options.runtimeFile, options.token, options.clientToken)
+		credentials := append([]string{options.token, options.clientToken}, options.legacyTokens...)
+		resources, err = catalog.Open(options.runtimeFile, credentials...)
 		if err != nil {
 			return fmt.Errorf("加载资源目录: %w", err)
 		}
@@ -327,7 +327,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	}
 
 	defaultToken := strings.TrimSpace(file.Token)
-	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_API_TOKEN")); value != "" {
+	if value := strings.TrimSpace(os.Getenv("MAHOUJIN_ADMIN_TOKEN")); value != "" {
 		defaultToken = value
 	}
 	defaultClientToken := strings.TrimSpace(file.ClientToken)
@@ -376,11 +376,12 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 	checkConfig := flags.Bool("check-config", false, "检查本地配置、资源目录和管线后退出，不监听或下载")
 	host := flags.String("host", defaultHost, "HTTP 监听地址")
 	port := flags.Int("port", defaultPort, "HTTP 监听端口")
-	token := flags.String("token", defaultToken, "API Bearer token（默认使用配置文件或 MAHOUJIN_API_TOKEN）")
+	token := flags.String("admin-token", defaultToken, "内置管理员凭据（默认使用 admin_token 或 MAHOUJIN_ADMIN_TOKEN）")
+	legacyToken := flags.String("token", "", "旧版共享凭据，已停用，请使用 --admin-token 并设置新值")
 	clientToken := flags.String("client-token", defaultClientToken, "Client 心跳、下载和执行接口的 token（默认使用配置文件或 MAHOUJIN_CLIENT_TOKEN）")
 	historyRetention := flags.Int("history-retention-days", historyRetentionDays, "终态任务与产物自动保留天数，0 关闭自动清理")
 	// Never print tokens from the configuration or environment in --help.
-	flags.Lookup("token").DefValue = ""
+	flags.Lookup("admin-token").DefValue = ""
 	flags.Lookup("client-token").DefValue = ""
 	logs := logging.Bind(flags, file.LogFormat, file.LogLevel)
 	if err := flags.Parse(arguments); err != nil {
@@ -399,6 +400,7 @@ func parseCommandOptions(arguments []string) (commandOptions, error) {
 		logs:                 *logs,
 		address:              net.JoinHostPort(strings.TrimSpace(*host), strconv.Itoa(*port)),
 		token:                strings.TrimSpace(*token),
+		legacyTokens:         []string{strings.TrimSpace(file.LegacyToken), strings.TrimSpace(*legacyToken), strings.TrimSpace(os.Getenv("MAHOUJIN_API_TOKEN"))},
 		clientToken:          strings.TrimSpace(*clientToken),
 		dataDir:              dataDir,
 		database:             database,

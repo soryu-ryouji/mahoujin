@@ -33,7 +33,7 @@ async function submit() {
   }
   try {
     await auth.login(token.value)
-    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+    const redirect = typeof route.query.redirect === 'string' && /^\/(?![\/\\])/.test(route.query.redirect)
       ? route.query.redirect
       : '/'
     await router.replace(redirect)
@@ -51,7 +51,7 @@ onMounted(() => void checkHealth())
       <div class="login-brand"><BrandMark :size="32" /><strong>Mahoujin</strong></div>
       <div class="login-heading">
         <h1>登录控制台</h1>
-        <p>请输入服务器的管理令牌（API Token）</p>
+        <p>请输入个人令牌或管理员令牌</p>
       </div>
 
       <div v-if="route.query.reason === 'expired'" class="inline-alert inline-alert--warning">登录状态已失效，请重新输入 token。</div>
@@ -87,7 +87,7 @@ onMounted(() => void checkHealth())
         <span v-else-if="health === 'online'">API 服务可达</span>
         <span v-else>API 服务不可达，点击重试</span>
       </button>
-      <p class="login-footnote">令牌仅保存在当前浏览器</p>
+      <p class="login-footnote">令牌保存在当前浏览器，共用设备请在使用后退出。</p>
     </section>
   </main>
 </template>

@@ -2,7 +2,25 @@
 
 此工具独立于[纯文档 Skill](../../skills/mahoujin/README.md)，仅在使用这个 CLI 时需要 Python 3.9+ 标准库。以下命令从 `tools/mahoujin-cli/` 运行。`python -B scripts/test_mahoujin.py` 使用本机模拟服务，无需真实凭据。
 
-联机时在环境中设置服务根地址 `MAHOUJIN_URL` 和凭据 `MAHOUJIN_API_TOKEN`。先运行 `python scripts/mahoujin.py pipelines`。确认目标管线、输入契约和资源状态后再按需执行 `generate`，它会真实生成、等待并下载。
+## 配置个人令牌
+
+请管理员在 Web「用户管理」为你的账户签发个人令牌。CLI 从当前进程环境变量 `MAHOUJIN_API_TOKEN` 读取，任务和上传文件归属于该账户。使用同一账户的任一有效令牌都可以继续查询或下载，重试时请保持账户不变。
+
+在 PowerShell 7 中可以隐藏输入令牌。把 `MAHOUJIN_URL` 设为经管理员确认的服务根地址，不包含 `/api/v1`。
+
+```powershell
+$env:MAHOUJIN_URL = 'http://192.168.124.206:9060'
+$env:MAHOUJIN_API_TOKEN = Read-Host '请输入个人令牌' -MaskInput
+python scripts/mahoujin.py me
+python scripts/mahoujin.py pipelines
+python scripts/mahoujin.py jobs
+```
+
+该 HTTP 示例仅适用于可信内网或加密组网。CLI 允许用 `--server` 显式指定可信服务地址，禁止跟随重定向。不要把密钥放入命令参数、文件或日志。
+
+- `me` 查看当前账户和角色，`jobs` 列出本人的任务。普通用户还可以使用 `summary`、`providers` 和 `pipelines`。查看节点详情的 `nodes` 仅供管理员使用。
+- `401` 时检查令牌是否已撤销或账户是否已停用、过期。`403` 表示当前角色没有权限。若查询已知任务返回 `404`，请核对当前账户与任务 ID。
+- 确认目标管线、输入契约和资源状态后再按需执行 `generate`，它会真实生成、等待并下载。
 
 ## Qwen 文生图 → PNG
 

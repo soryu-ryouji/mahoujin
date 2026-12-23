@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { ListTodo, LogOut, MonitorSmartphone, ServerCog, Workflow } from 'lucide-vue-next'
+import { ListTodo, LogOut, MonitorSmartphone, ServerCog, Users, Workflow } from 'lucide-vue-next'
 import { version } from '../../package.json'
 import BrandMark from './BrandMark.vue'
 import { useAuthStore } from '../stores/auth'
@@ -28,12 +28,13 @@ const status = computed(() => {
   return counts.value.online === counts.value.total ? 'online' : 'partial'
 })
 
-const navigation = [
-  { name: 'clients', label: '客户端', icon: MonitorSmartphone },
-  { name: 'nodes', label: '资源', icon: ServerCog },
+const navigation = computed(() => [
+  { name: 'clients', label: '客户端', icon: MonitorSmartphone, admin: true },
+  { name: 'nodes', label: '资源', icon: ServerCog, admin: true },
   { name: 'pipelines', label: '管线', icon: Workflow },
-  { name: 'jobs', label: '任务', icon: ListTodo },
-]
+  { name: 'jobs', label: auth.isAdmin ? '任务' : '我的任务', icon: ListTodo },
+  { name: 'users', label: '用户管理', icon: Users, admin: true },
+].filter(item => !item.admin || auth.isAdmin))
 
 watch(onClientsPage, (usingList, _, onCleanup) => {
   if (usingList) return
@@ -52,7 +53,7 @@ function logout() {
   <div class="app-shell">
     <header class="app-header">
       <div class="app-header__inner">
-        <RouterLink class="app-brand" :to="{ name: 'clients' }" aria-label="Mahoujin 客户端" :title="`Mahoujin Web v${version}`">
+        <RouterLink class="app-brand" :to="{ name: auth.isAdmin ? 'clients' : 'jobs' }" aria-label="Mahoujin 首页" :title="`Mahoujin Web v${version}`">
           <BrandMark :size="32" /><strong>Mahoujin</strong>
         </RouterLink>
         <nav class="app-nav" aria-label="主导航">
@@ -65,10 +66,12 @@ function logout() {
           <span class="app-status" :class="`app-status--${status}`" :title="error || undefined" role="status">
             <span class="live-dot" />
             <span v-if="error">API 连接异常</span>
+            <span v-else-if="!auth.isAdmin && summary.data?.jobs">排队中 <strong>{{ summary.data.jobs.queued }}</strong> · 运行中 <strong>{{ summary.data.jobs.running }}</strong></span>
             <span v-else-if="counts"><strong>{{ counts.online }}/{{ counts.total }}</strong> 客户端在线</span>
             <span v-else>同步中</span>
           </span>
           <span class="header-divider" />
+          <span v-if="auth.user" class="app-account" :title="auth.user.username">{{ auth.user.username }}</span>
           <button class="button button--ghost button--small" type="button" title="退出登录" aria-label="退出登录" @click="logout">
             <LogOut :size="16" /><span>退出</span>
           </button>

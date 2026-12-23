@@ -9,6 +9,7 @@ client/mahoujin-client.exe
 client/mahoujin-client.toml
 client/mahoujin-client.json
 mahoujin.toml
+admin.token
 !server/deploy/mahoujin.toml
 server/deploy/data/
 server/deploy/assets/*/runtimes/

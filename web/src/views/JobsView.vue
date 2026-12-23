@@ -17,6 +17,7 @@ import {
   ListFilter,
   ListTodo,
   LoaderCircle,
+  LockKeyhole,
   RefreshCw,
   Server,
   SquareCheck,
@@ -41,11 +42,27 @@ import { fetchArtifact, jobsApi } from '../api'
 import { useArtifactDownload } from '../composables/useArtifactDownload'
 import { useSelection } from '../composables/useSelection'
 import { useJobsStore } from '../stores/jobs'
+import { useAuthStore } from '../stores/auth'
 import type { Artifact, Job, JobStatus } from '../types'
 import { errorMessage, formatBytes, formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 import { useToasts } from '../utils/toast'
 
 const jobs = useJobsStore()
+const auth = useAuthStore()
+const mine = ref(false)
+
+// Only admins receive legacy (unowned) jobs. Global monitoring otherwise
+// provides scheduling information alone, without access to another user's files.
+function canInspect(job: Job) {
+  return job.ownerId ? job.ownerId === auth.user?.id : auth.isAdmin
+}
+
+function ownerLabel(job: Job) {
+  if (!auth.isAdmin || mine.value) return ''
+  if (!job.ownerId) return '历史任务'
+  return job.ownerId === auth.user?.id ? '我' : job.ownerUsername || job.ownerId
+}
+
 const route = useRoute()
 const toasts = useToasts()
 const { downloading: downloadingArtifact, download: downloadArtifact } = useArtifactDownload()
@@ -65,7 +82,7 @@ async function releaseSlot(id: string) {
   if (!window.confirm('已在远端确认任务结束或从未接单？释放名额后会继续派单。')) return
   try {
     await jobsApi.releaseSlot(id)
-    jobs.replace(await jobsApi.get(id))
+    await refresh(true)
   } catch (e) {
     toasts.push(errorMessage(e), 'error')
   }
@@ -115,7 +132,7 @@ const statusOptions: { value: JobStatus | ''; label: string }[] = [
 ]
 
 function refresh(silent = false) {
-  return jobs.load(statusFilter.value || undefined, silent)
+  return jobs.load(statusFilter.value || undefined, silent, mine.value)
     .then(async () => {
       // load already updates the selected job when it's on the current page.
       if (jobs.selected && !jobs.items.some((job) => job.id === jobs.selected?.id)) {
@@ -297,7 +314,7 @@ async function cancel() {
 }
 
 function canDelete(job: Job): boolean {
-  return !job.slotHeld && (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled')
+  return canInspect(job) && !job.slotHeld && (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled')
 }
 
 function exitSelection() {
@@ -392,10 +409,12 @@ function hasAudioArtifact(job: Job): boolean {
   return job.artifacts.some((artifact) => artifact.mediaType.startsWith('audio/'))
 }
 
-watch(statusFilter, () => {
+watch([statusFilter, mine], () => {
   exitSelection()
   stopAudio()
   closePreview()
+  jobs.items = []
+  jobs.loaded = false
   refresh()
 })
 
@@ -416,18 +435,20 @@ onBeforeUnmount(() => {
   stopped = true
   window.clearTimeout(pollTimer)
   closeAudio()
+  jobs.clearSelected()
 })
 </script>
 
 <template>
   <div class="jobs-page page">
-    <PageHeading title="任务中心" :count="jobs.loaded ? `本页 ${jobs.items.length} 个任务` : undefined"
+    <PageHeading :title="auth.isAdmin ? '任务中心' : '我的任务'" :count="jobs.loaded ? `本页 ${jobs.items.length} 个任务` : undefined"
       :loading="jobs.loading" :updated-at="jobs.updatedAt" @refresh="refresh()">
-      <button type="button" class="button button--secondary" :disabled="selecting" aria-haspopup="dialog" @click="pruneOpen = true"><Trash2 :size="15" />清理历史</button>
+      <button v-if="auth.isAdmin && !mine" type="button" class="button button--secondary" :disabled="selecting" aria-haspopup="dialog" @click="pruneOpen = true"><Trash2 :size="15" />清理全站历史</button>
     </PageHeading>
     <div class="filter-bar job-filter-bar">
       <FilterTabs v-model="statusFilter" label="按任务状态筛选" :options="statusOptions" />
       <div class="job-filter-bar__right">
+        <label v-if="auth.isAdmin" class="mine-toggle"><input v-model="mine" type="checkbox" />仅看我的</label>
         <button type="button" class="button button--secondary" :aria-pressed="selecting" :disabled="!selecting && (!eligibleJobs.length || jobs.loading)" @click="toggleSelection">
           <X v-if="selecting" :size="15" /><SquareCheck v-else :size="15" />{{ selecting ? '退出多选' : '多选' }}
         </button>
@@ -456,31 +477,50 @@ onBeforeUnmount(() => {
             <tbody><tr v-for="job in jobs.items" :key="job.id" class="job-row" :class="{ 'is-picked': jobIds.has(job.id) }">
               <td data-label="任务">
                 <div class="job-cell">
-                  <input v-if="selecting" v-model="jobIds" type="checkbox" :value="job.id" :disabled="!canDelete(job)" :aria-label="`选择任务 ${jobTitle(job)} ${shortId(job.id)}`" />
-                  <JobThumb :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
+                  <input v-if="selecting && canInspect(job)" v-model="jobIds" type="checkbox" :value="job.id" :disabled="!canDelete(job)" :aria-label="`选择任务 ${jobTitle(job)} ${shortId(job.id)}`" />
+                  <JobThumb v-if="canInspect(job)" :job="job" :playing="audioPlaying && audioJobId === job.id" :loading="audioLoadingId === job.id" @preview="openPreview" @toggle-audio="toggleAudio" />
+                  <span v-else class="job-thumb job-thumb--empty"><LockKeyhole :size="15" /></span>
                   <div class="job-cell__text">
-                    <button class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
-                    <span><template v-if="jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] ?? job.provider }} · <span class="mono">{{ shortId(job.id) }}</span></span>
+                    <button v-if="canInspect(job)" class="job-name-link" type="button" :title="`查看 ${jobTitle(job)} 任务详情`" @click="openJob(job)">{{ jobTitle(job) }}</button>
+                    <strong v-else>{{ job.pipeline }}</strong>
+                    <span><template v-if="ownerLabel(job)">{{ ownerLabel(job) }} · </template><template v-if="canInspect(job) && jobTitle(job) !== job.pipeline">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] ?? job.provider }} · <span class="mono">{{ shortId(job.id) }}</span></span>
                     <JobProgress v-if="job.status === 'running' && job.progress" :progress="job.progress" />
-                    <div v-if="hasAudioArtifact(job)" class="job-cell__progress-slot">
+                    <div v-if="canInspect(job) && hasAudioArtifact(job)" class="job-cell__progress-slot">
                       <AudioProgress v-if="audioJob?.id === job.id" :current="audioCurrent" :duration="audioDuration" @seek="seekAudio" />
                     </div>
                   </div>
                 </div>
               </td>
-              <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
+              <td data-label="状态"><StatusBadge :status="job.status" :label="jobStatusLabels[job.status]" /><button v-if="canInspect(job) && job.error" class="job-error-preview" :title="job.error" @click="openJob(job)">{{ job.error }}</button></td>
               <td data-label="执行节点"><div v-if="job.nodeId || job.hostId" class="node-assignment"><span class="mono">{{ shortId(job.nodeId) }}</span><small>{{ job.hostId || '按槽位执行' }}</small></div><span v-else class="subtle">等待调度</span></td>
               <td data-label="尝试"><span class="attempt-count">{{ job.attempt }} <span>/ {{ job.maxAttempts }}</span></span></td>
               <td data-label="创建时间"><span>{{ formatDate(job.createdAt) }}</span></td>
-              <td data-label="产物"><button v-if="job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
-              <td data-label="操作" class="align-right"><div class="table-actions"><button v-if="job.artifacts.length" class="icon-button icon-button--small" :title="`下载 ${job.artifacts[0]?.name || '首个产物'}`" aria-label="下载首个产物" :disabled="downloadingArtifact === job.artifacts[0]?.id" @click="downloadFirst(job)"><LoaderCircle v-if="downloadingArtifact === job.artifacts[0]?.id" class="spin" :size="16" /><Download v-else :size="16" /></button><button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button><button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)"><LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" /></button><button v-if="canDelete(job) && !selecting" class="icon-button icon-button--small icon-button--danger" title="删除任务与产物" aria-label="删除任务与产物" :disabled="deleting" @click="requestDelete(job)"><Trash2 :size="16" /></button></div></td>
+              <td data-label="产物"><button v-if="canInspect(job) && job.artifacts.length" class="artifact-count" @click="openJob(job)"><FileBox :size="14" />{{ job.artifacts.length }} 个</button><span v-else class="subtle">—</span></td>
+              <td data-label="操作" class="align-right">
+                <div v-if="canInspect(job)" class="table-actions">
+                  <button v-if="job.artifacts.length" class="icon-button icon-button--small" :title="`下载 ${job.artifacts[0]?.name || '首个产物'}`" aria-label="下载首个产物" :disabled="downloadingArtifact === job.artifacts[0]?.id" @click="downloadFirst(job)">
+                    <LoaderCircle v-if="downloadingArtifact === job.artifacts[0]?.id" class="spin" :size="16" /><Download v-else :size="16" />
+                  </button>
+                  <button class="icon-button icon-button--small" title="查看任务详情" aria-label="查看任务详情" @click="openJob(job)"><FileJson2 :size="16" /></button>
+                  <button v-if="job.status === 'queued' || job.status === 'running'" class="icon-button icon-button--small icon-button--danger" title="取消任务" aria-label="取消任务" :disabled="cancellingId === job.id" @click="requestCancel(job)">
+                    <LoaderCircle v-if="cancellingId === job.id" class="spin" :size="16" /><Ban v-else :size="16" />
+                  </button>
+                  <button v-if="canDelete(job) && !selecting" class="icon-button icon-button--small icon-button--danger" title="删除任务与产物" aria-label="删除任务与产物" :disabled="deleting" @click="requestDelete(job)"><Trash2 :size="16" /></button>
+                </div>
+                <button v-else-if="auth.isAdmin && job.slotHeld" class="text-button" @click="releaseSlot(job.id)">释放名额</button>
+                <span v-else class="subtle">仅本人可操作</span>
+              </td>
             </tr></tbody>
           </table>
         </div>
         <div v-else class="job-grid">
           <JobGridCard v-for="job in jobs.items" :key="job.id" :job="job" :selecting="selecting" :class="{ 'is-picked': jobIds.has(job.id) }"
+            :monitor-only="!canInspect(job)" :owner-label="ownerLabel(job)"
             :audio-playing="audioPlaying && audioJobId === job.id" :audio-loading="audioLoadingId === job.id" :audio-active="audioJob?.id === job.id" :audio-current="audioJob?.id === job.id ? audioCurrent : 0" :audio-duration="audioJob?.id === job.id ? audioDuration : 0"
             @open="openJob" @preview="openPreview" @toggle-audio="toggleAudio" @seek-audio="seekAudio">
+            <template #actions>
+              <button v-if="auth.isAdmin && !canInspect(job) && job.slotHeld" class="text-button" @click="releaseSlot(job.id)">释放名额</button>
+            </template>
             <template #selection>
               <label class="card-pick" :class="{ locked: !canDelete(job) }" :title="canDelete(job) ? '选择任务' : '正在执行或仍保留恢复名额，不能删除'">
                 <input v-model="jobIds" type="checkbox" :value="job.id" :disabled="!canDelete(job)" :aria-label="`选择任务 ${jobTitle(job)} ${shortId(job.id)}`" />
@@ -500,7 +540,7 @@ onBeforeUnmount(() => {
         <JobProgress v-if="jobs.selected.status === 'running' && jobs.selected.progress" :progress="jobs.selected.progress" detailed />
         <div v-if="jobs.detailLoading" class="detail-updating"><span class="spinner" />正在同步最新状态…</div>
         <div v-if="jobs.selected.error" class="job-failure"><CircleAlert :size="20" /><div><strong>失败原因</strong><p>{{ jobs.selected.error }}</p></div></div>
-        <button v-if="jobs.selected.slotHeld" class="button button--secondary" @click="releaseSlot(jobs.selected.id)">确认远端状态并释放并发名额</button>
+        <button v-if="auth.isAdmin && jobs.selected.slotHeld" class="button button--secondary" @click="releaseSlot(jobs.selected.id)">确认远端状态并释放并发名额</button>
         <div class="detail-grid">
           <div><span><Hash :size="13" />管线版本</span><strong class="mono" :title="jobs.selected.pipelineRevision">{{ jobs.selected.pipelineRevision.slice(0, 12) }}</strong></div>
           <div><span><Hash :size="13" />任务 ID</span><strong class="mono">{{ jobs.selected.id }}</strong></div>
@@ -555,7 +595,7 @@ onBeforeUnmount(() => {
       <template #footer><button class="button button--secondary" :disabled="deleting" @click="dismissDelete">取消</button><button class="button button--danger" :disabled="deleting" @click="confirmDelete"><LoaderCircle v-if="deleting" class="spin" :size="16" />确认删除</button></template>
     </AppModal>
 
-    <AppModal :open="pruneOpen" title="批量清理任务历史" width="small" @close="pruneOpen = false">
+    <AppModal :open="pruneOpen" title="清理所有用户的任务历史" width="small" @close="pruneOpen = false">
       <div class="confirm-content"><span class="confirm-content__icon"><Trash2 :size="24" /></span><p>清理完成时间早于指定天数的终态任务。</p><span>排队、运行中和仍保留恢复名额的任务不会删除。每次最多清理 500 个任务，可重复执行。</span><label class="prune-days">保留最近 <input v-model.number="pruneDays" class="input" type="number" min="1" max="36500" /> 天的历史</label></div>
       <template #footer><button class="button button--secondary" :disabled="pruning" @click="pruneOpen = false">取消</button><button class="button button--danger" :disabled="pruning" @click="pruneHistory"><LoaderCircle v-if="pruning" class="spin" :size="16" />确认清理</button></template>
     </AppModal>
@@ -572,6 +612,7 @@ onBeforeUnmount(() => {
 @media (max-width: 860px) { .jobs-panel > .selection-bar { top: 95px; } }
 .artifact-list > .selection-bar { position: sticky; top: 0; z-index: 1; border-radius: 8px; }
 .job-filter-bar, .job-filter-bar__right { flex-wrap: wrap; }
+.mine-toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .selection-bar, .selection-bar label, .selection-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .selection-bar { padding: 10px 14px; color: var(--text-2); font-size: 12px; background: var(--surface-2); border-bottom: 1px solid var(--border-soft); }
 .selection-bar label { cursor: pointer; font-weight: 500; }

@@ -22,5 +22,9 @@ export function useToasts() {
     toasts.value = toasts.value.filter((toast) => toast.id !== id)
   }
 
-  return { toasts: readonly(toasts), push, dismiss }
+  function clear() {
+    toasts.value = []
+  }
+
+  return { toasts: readonly(toasts), push, dismiss, clear }
 }

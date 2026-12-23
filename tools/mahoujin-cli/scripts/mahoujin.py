@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 TERMINAL_STATES = {"succeeded", "failed", "cancelled"}
 
@@ -34,6 +34,13 @@ MEDIA_TYPES = {
 
 class MahoujinError(RuntimeError):
     pass
+
+
+class NoRedirect(HTTPRedirectHandler):
+    """Never carry a credential or task body to a redirect target."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def print_json(value: Any) -> None:
@@ -79,18 +86,26 @@ def file_data_url(path: str) -> str:
 class Mahoujin:
     def __init__(self, server: str, token: str, request_timeout: float = 30) -> None:
         parsed = urlsplit(server)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.query or parsed.fragment:
             raise MahoujinError("MAHOUJIN_URL 必须是有效的 HTTP(S) 地址")
         if parsed.username is not None or parsed.password is not None:
             raise MahoujinError("不要在 Server URL 中嵌入用户名或密码")
-        if not token:
-            raise MahoujinError("请通过 MAHOUJIN_API_TOKEN 提供管理 API token")
+        token = token.strip()
+        if not token or not token.isascii() or not token.isprintable() or " " in token:
+            raise MahoujinError("请在本机 MAHOUJIN_API_TOKEN 中设置有效的个人令牌")
         self.server = server.rstrip("/")
         self.token = token
         self.request_timeout = request_timeout
+        self.opener = build_opener(NoRedirect())
 
     @staticmethod
     def _http_error(error: HTTPError) -> MahoujinError:
+        if 300 <= error.code < 400:
+            return MahoujinError("拒绝跟随重定向，请核对可信的 Mahoujin 服务地址")
+        if error.code == 401:
+            return MahoujinError("HTTP 401 个人令牌无效，或账户已过期、停用。请核对 MAHOUJIN_API_TOKEN")
+        if error.code == 403:
+            return MahoujinError("HTTP 403 当前账户无权执行此操作")
         try:
             payload = json.loads(error.read().decode("utf-8", errors="replace"))
             detail = payload.get("error", {})
@@ -121,10 +136,11 @@ class Mahoujin:
             headers["Idempotency-Key"] = idempotency_key
         request = Request(self.server + path, data=data, headers=headers, method=method)
         try:
-            with urlopen(request, timeout=self.request_timeout) as response:
+            with self.opener.open(request, timeout=self.request_timeout) as response:
                 content = response.read()
         except HTTPError as error:
-            raise self._http_error(error) from error
+            with error:
+                raise self._http_error(error) from error
         except (URLError, TimeoutError, OSError) as error:
             raise MahoujinError(
                 f"无法完成 Mahoujin 请求：{error}。若这是任务提交，重试时必须沿用同一个 Idempotency-Key"
@@ -156,7 +172,7 @@ class Mahoujin:
     def _artifact_url(self, value: str) -> str:
         parsed = urlsplit(value)
         if parsed.scheme or parsed.netloc:
-            raise MahoujinError("拒绝下载指向其他主机的产物 URL，避免管理 token 泄漏")
+            raise MahoujinError("只允许使用当前 Server 的相对产物路径")
         if not value.startswith("/"):
             value = "/" + value
         return self.server + value
@@ -176,7 +192,7 @@ class Mahoujin:
         partial = target.with_name(target.name + "." + uuid.uuid4().hex + ".part")
         written = 0
         try:
-            with urlopen(request, timeout=self.request_timeout) as response:
+            with self.opener.open(request, timeout=self.request_timeout) as response:
                 with open(partial, "xb") as handle:
                     while True:
                         chunk = response.read(1024 * 1024)
@@ -192,7 +208,8 @@ class Mahoujin:
             # Replace only after the complete file has been received and checked.
             partial.replace(target)
         except HTTPError as error:
-            raise self._http_error(error) from error
+            with error:
+                raise self._http_error(error) from error
         except (URLError, TimeoutError, OSError) as error:
             raise MahoujinError(f"下载产物失败：{error}") from error
         finally:
@@ -294,10 +311,11 @@ def add_wait_options(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="通过 Mahoujin 中心 API 提交任务和下载产物")
-    parser.add_argument("--server", default=os.environ.get("MAHOUJIN_URL", ""))
+    parser.add_argument("--server", default=os.environ.get("MAHOUJIN_URL", ""), help="可信的服务根地址，默认读取 MAHOUJIN_URL")
     parser.add_argument("--request-timeout", type=float, default=30)
     commands = parser.add_subparsers(dest="command", required=True)
 
+    commands.add_parser("me", help="查看当前账户和角色")
     commands.add_parser("summary", help="查看中心概况")
 
     commands.add_parser("providers", help="列出执行后端与能力")
@@ -305,10 +323,10 @@ def build_parser() -> argparse.ArgumentParser:
     pipelines.add_argument("--kind")
     pipelines.add_argument("--provider")
 
-    nodes = commands.add_parser("nodes", help="列出节点")
+    nodes = commands.add_parser("nodes", help="列出节点（仅管理员）")
     nodes.add_argument("--pipeline", help="只显示声明支持该管线的节点")
 
-    jobs = commands.add_parser("jobs", help="列出任务")
+    jobs = commands.add_parser("jobs", help="列出当前账户的任务")
     jobs.add_argument("--status", choices=["queued", "running", "succeeded", "failed", "cancelled"])
     jobs.add_argument("--limit", type=int, default=100)
 
@@ -352,7 +370,9 @@ def main(arguments: list[str] | None = None) -> int:
             args.server, os.environ.get("MAHOUJIN_API_TOKEN", ""), args.request_timeout
         )
 
-        if args.command == "summary":
+        if args.command == "me":
+            print_json(client.request("GET", "/api/v1/me"))
+        elif args.command == "summary":
             print_json(client.request("GET", "/api/v1/summary"))
         elif args.command == "providers":
             print_json(client.request("GET", "/api/v1/providers"))
@@ -371,7 +391,7 @@ def main(arguments: list[str] | None = None) -> int:
                 items = [item for item in items if args.pipeline in (item.get("pipelines") or [])]
             print_json({"items": items})
         elif args.command == "jobs":
-            query = {"limit": args.limit}
+            query = {"mine": "true", "limit": args.limit}
             if args.status:
                 query["status"] = args.status
             print_json(client.request("GET", "/api/v1/jobs?" + urlencode(query)))

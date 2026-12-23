@@ -13,6 +13,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 SCRIPT = Path(__file__).with_name("mahoujin.py")
 SPEC = importlib.util.spec_from_file_location("mahoujin_skill", SCRIPT)
@@ -28,6 +29,7 @@ class MockState:
         self.submissions = 0
         self.last_key = ""
         self.last_wait = ""
+        self.redirect_followed = False
 
 
 class MockHandler(BaseHTTPRequestHandler):
@@ -53,11 +55,30 @@ class MockHandler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self) -> None:
+        if self.path == "/redirect-target":
+            self.state.redirect_followed = True
+            self.send_json({})
+            return
         if not self.authorized():
             return
         path = self.path.split("?", 1)[0]
         if "wait=" in self.path:
             self.state.last_wait = self.path.split("wait=", 1)[1]
+        if path == "/api/v1/me":
+            self.send_json({"id": "user-a", "username": "Alice", "role": "user"})
+            return
+        if path == "/api/v1/jobs":
+            query = parse_qs(urlsplit(self.path).query)
+            if query.get("mine") != ["true"]:
+                self.send_json({"error": {"message": "missing mine filter"}}, 400)
+                return
+            self.send_json({"items": list(self.state.jobs.values())})
+            return
+        if path == "/api/v1/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/redirect-target")
+            self.end_headers()
+            return
         if path == "/api/v1/summary":
             self.send_json({"nodes": {"total": 1}, "jobs": {"queued": 0}})
             return
@@ -70,7 +91,7 @@ class MockHandler(BaseHTTPRequestHandler):
             self.send_json({"items": [{"name": "comfyui-stable-audio-sfx", "kind": "audio", "provider": "comfyui"}, voice]})
             return
         if path == "/api/v1/nodes":
-            self.send_json({"items": [{"id": "node-a", "pipelines": ["comfyui-stable-audio-sfx"], "health": "online"}]})
+            self.send_json({"error": {"code": "forbidden", "message": "admin only"}}, 403)
             return
         if path == "/api/v1/artifacts/artifact-a/content":
             body = b"mp3-data"
@@ -168,6 +189,35 @@ class MahoujinCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = mahoujin.main(["--server", self.url, *arguments])
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_personal_token_and_permissions(self) -> None:
+        code, out, err = self.run_cli("me")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["username"], "Alice")
+        self.assertNotIn("test-token", out + err)
+        code, out, err = self.run_cli("jobs", "--status", "running")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["items"], [])
+        code, out, err = self.run_cli("nodes")
+        self.assertEqual(code, 1)
+        self.assertIn("403", err)
+        os.environ["MAHOUJIN_API_TOKEN"] = "revoked-credential"
+        code, out, err = self.run_cli("me")
+        self.assertEqual(code, 1)
+        self.assertIn("401", err)
+        self.assertNotIn("revoked-credential", out + err)
+        del os.environ["MAHOUJIN_API_TOKEN"]
+        code, out, err = self.run_cli("me")
+        self.assertEqual(code, 1)
+        self.assertIn("MAHOUJIN_API_TOKEN", err)
+
+    def test_no_redirects_for_authenticated_requests_or_downloads(self) -> None:
+        client = mahoujin.Mahoujin(self.url, "test-token")
+        with self.assertRaisesRegex(mahoujin.MahoujinError, "重定向"):
+            client.request("GET", "/api/v1/redirect")
+        with self.assertRaisesRegex(mahoujin.MahoujinError, "重定向"):
+            client.download_artifact({"url": "/api/v1/redirect"}, self.output / "bad.mp3")
+        self.assertFalse(self.server.state.redirect_followed)
 
     def test_catalog_and_pinned_audio(self) -> None:
         code, out, _ = self.run_cli("providers")

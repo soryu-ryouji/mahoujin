@@ -122,6 +122,7 @@ svg { flex: 0 0 auto; }
 .app-nav__link.router-link-exact-active { color: var(--accent-strong); font-weight: 600; }
 .app-nav__link.router-link-exact-active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .app-header__actions { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.app-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 116px; font-size: 13px; font-weight: 600; }
 .app-status { --indicator: #0ca47a; display: inline-flex; align-items: center; gap: 9px; color: var(--text-2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .app-status .live-dot { width: 7px; height: 7px; background: var(--indicator); box-shadow: 0 0 0 4px color-mix(in srgb, var(--indicator) 12%, transparent); }
 .app-status--idle { --indicator: var(--faint); color: var(--muted); }
@@ -290,7 +291,7 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 .job-card__title { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .job-card__name { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0; border: 0; background: none; color: var(--text); font-size: 14px; font-weight: 600; text-align: left; }
 .job-card__name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.job-card__name:hover { color: var(--accent-strong); text-decoration: underline; }
+button.job-card__name:hover { color: var(--accent-strong); text-decoration: underline; }
 .job-card__title > span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .job-card__meta, .job-card__actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .job-card__actions { min-height: 32px; margin-top: auto; }
@@ -498,6 +499,14 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
   .data-table th, .data-table td { padding-inline: 10px; }
 }
 
+@media (min-width: 861px) and (max-width: 1060px) {
+  .app-header__inner { gap: 14px; }
+  .app-nav__link { padding-inline: 5px; }
+  .app-header__actions { gap: 8px; }
+  .app-account { max-width: 76px; }
+  .app-header__actions .button--ghost span { display: none; }
+}
+
 @media (max-width: 860px) {
   .app-header__inner { height: auto; flex-wrap: wrap; padding: 10px 16px 0; gap: 0 16px; }
   .app-brand { height: 38px; }
@@ -535,6 +544,9 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
 }
 
 @media (max-width: 560px) {
+  .app-status { display: none; }
+  .app-account { max-width: min(112px, 28vw); }
+  .app-nav__link { flex: 1 0 auto; }
   .page-content { padding: 16px 12px 40px; }
   .page { gap: 14px; }
   .app-header__inner { gap: 0 8px; padding: 6px 12px 4px; }
@@ -576,6 +588,10 @@ button.job-thumb.job-thumb--audio { cursor: pointer; }
   .error-state .button { margin-left: 30px; }
   .empty-state { min-height: 190px; padding: 26px 14px; }
   .login-card { padding: 24px 20px 20px; }
+}
+
+@media (max-width: 360px) {
+  .app-nav__link { gap: 3px; font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

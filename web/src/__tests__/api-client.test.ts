@@ -110,6 +110,28 @@ describe('API client', () => {
     expect(headers.get('Authorization')).toBe('Bearer artifact-token')
   })
 
+  it('rejects cross-origin artifact URLs before attaching a credential', async () => {
+    storeToken('artifact-token')
+    await expect(fetchArtifact('//example.com/content')).rejects.toMatchObject({ code: 'INVALID_ARTIFACT_URL' })
+    await expect(fetchArtifact('https://example.com/content')).rejects.toMatchObject({ code: 'INVALID_ARTIFACT_URL' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not clear a new login if an old request returns 401 late', async () => {
+    storeToken('first')
+    fetchMock.mockResolvedValue(jsonResponse({}, 401))
+    const pending = request('/jobs')
+    storeToken('second')
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBe('second')
+  })
+
+  it('requests only the current owner before applying job limits', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ items: [] }))
+    await jobsApi.list('running', 100, true)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/jobs?limit=100&status=running&mine=true')
+  })
+
   it('keeps job and artifact batch deletions on distinct authenticated routes', async () => {
     storeToken('admin-token')
     fetchMock.mockImplementation(async () => jsonResponse({ jobs: 0, artifacts: 2, inputFiles: 0, reclaimedBytes: 80 }))

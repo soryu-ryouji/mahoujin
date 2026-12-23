@@ -25,9 +25,9 @@ func TestParseCommandOptions(t *testing.T) {
 		{name: "IPv6 environment", environment: "[::1]:9000", wantAddress: "[::1]:9000"},
 		{name: "IPv6 flag", arguments: []string{"--host", "::1", "--port", "9000"}, wantAddress: "[::1]:9000"},
 		{name: "token environment", environmentToken: "environment-secret", wantAddress: "127.0.0.1:8080", wantToken: "environment-secret"},
-		{name: "token flag", arguments: []string{"--token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
-		{name: "token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
-		{name: "empty token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--token="}, wantAddress: "127.0.0.1:8080"},
+		{name: "token flag", arguments: []string{"--admin-token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
+		{name: "token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--admin-token", "command-secret"}, wantAddress: "127.0.0.1:8080", wantToken: "command-secret"},
+		{name: "empty token flag overrides environment", environmentToken: "environment-secret", arguments: []string{"--admin-token="}, wantAddress: "127.0.0.1:8080"},
 		{name: "client token environment", environmentClientToken: "client-environment", wantAddress: "127.0.0.1:8080", wantClientToken: "client-environment"},
 		{name: "client token flag", environmentClientToken: "client-environment", arguments: []string{"--client-token", "client-command"}, wantAddress: "127.0.0.1:8080", wantClientToken: "client-command"},
 	}
@@ -35,7 +35,7 @@ func TestParseCommandOptions(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("MAHOUJIN_ADDR", test.environment)
-			t.Setenv("MAHOUJIN_API_TOKEN", test.environmentToken)
+			t.Setenv("MAHOUJIN_ADMIN_TOKEN", test.environmentToken)
 			t.Setenv("MAHOUJIN_CLIENT_TOKEN", test.environmentClientToken)
 			got, err := parseCommandOptions(test.arguments)
 			if err != nil {
@@ -102,7 +102,7 @@ func TestParseCommandOptionsFromTOML(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mahoujin.toml")
 	content := `host = "0.0.0.0"
 port = 9090
-token = "config-admin"
+admin_token = "config-admin"
 client_token = "config-client"
 data_dir = "./config-data"
 database = "./config-data/custom.db"
@@ -113,7 +113,7 @@ web_dir = "./config-web"
 	}
 	t.Setenv("MAHOUJIN_CONFIG", path)
 	t.Setenv("MAHOUJIN_ADDR", "")
-	t.Setenv("MAHOUJIN_API_TOKEN", "")
+	t.Setenv("MAHOUJIN_ADMIN_TOKEN", "")
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
 	t.Setenv("MAHOUJIN_DATA_DIR", "")
 	t.Setenv("MAHOUJIN_DATABASE", "")
@@ -135,7 +135,7 @@ web_dir = "./config-web"
 
 	// Environment variables override the file, explicit flags override both.
 	t.Setenv("MAHOUJIN_ADDR", "127.0.0.1:9300")
-	t.Setenv("MAHOUJIN_API_TOKEN", "env-admin")
+	t.Setenv("MAHOUJIN_ADMIN_TOKEN", "env-admin")
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "env-client")
 	t.Setenv("MAHOUJIN_DATA_DIR", "./env-data")
 	got, err = parseCommandOptions(nil)
@@ -145,7 +145,7 @@ web_dir = "./config-web"
 	if got.address != "127.0.0.1:9300" || got.token != "env-admin" || got.clientToken != "env-client" || got.dataDir != "./env-data" {
 		t.Fatalf("environment options = %#v", got)
 	}
-	got, err = parseCommandOptions([]string{"--host", "0.0.0.0", "--port", "9400", "--token", "flag-admin", "--client-token", "flag-client"})
+	got, err = parseCommandOptions([]string{"--host", "0.0.0.0", "--port", "9400", "--admin-token", "flag-admin", "--client-token", "flag-client"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestServerDeploymentTOMLParses(t *testing.T) {
 	dir := filepath.Join("..", "..", "deploy")
 	t.Setenv("MAHOUJIN_CONFIG", filepath.Join(dir, "mahoujin.toml"))
 	t.Setenv("MAHOUJIN_ADDR", "")
-	t.Setenv("MAHOUJIN_API_TOKEN", "")
+	t.Setenv("MAHOUJIN_ADMIN_TOKEN", "")
 	t.Setenv("MAHOUJIN_CLIENT_TOKEN", "")
 	t.Setenv("MAHOUJIN_DATA_DIR", "")
 	got, err := parseCommandOptions(nil)
@@ -212,7 +212,7 @@ func TestParseCommandOptionsRejectsInvalidConfig(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("MAHOUJIN_ADDR", test.environment)
-			t.Setenv("MAHOUJIN_API_TOKEN", "")
+			t.Setenv("MAHOUJIN_ADMIN_TOKEN", "")
 			if _, err := parseCommandOptions(test.arguments); err == nil {
 				t.Fatal("parseCommandOptions() expected an error")
 			}

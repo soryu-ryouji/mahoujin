@@ -10,8 +10,11 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-const jobColumns = `pipeline_revision, request_hash,slot_held,id, idempotency_key, pipeline_name, kind, provider, input_json, status,
+const jobFields = `pipeline_revision, request_hash,slot_held,id, idempotency_key, pipeline_name, kind, provider, input_json, status,
 attempt, max_attempts, node_id, host_id, remote_job_id, error, created_at, updated_at, started_at, finished_at`
+const jobColumns = jobFields + `, owner_id, COALESCE((SELECT username FROM users WHERE users.id=jobs.owner_id),'')`
+const activeUser = `enabled=1 AND deleted_at IS NULL AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))`
+const activeJobOwner = `(owner_id='' OR EXISTS(SELECT 1 FROM users WHERE users.id=jobs.owner_id AND ` + activeUser + `))`
 
 func scanJob(scanner interface{ Scan(...any) error }) (model.Job, error) {
 	var job model.Job
@@ -19,7 +22,7 @@ func scanJob(scanner interface{ Scan(...any) error }) (model.Job, error) {
 	var startedAt, finishedAt sql.NullString
 	err := scanner.Scan(&job.PipelineRevision, &job.RequestHash, &job.SlotHeld, &job.ID, &job.IdempotencyKey, &job.Pipeline, &job.Kind, &job.Provider, &input,
 		&job.Status, &job.Attempt, &job.MaxAttempts, &job.NodeID, &job.HostID, &job.RemoteJobID,
-		&job.Error, &createdAt, &updatedAt, &startedAt, &finishedAt)
+		&job.Error, &createdAt, &updatedAt, &startedAt, &finishedAt, &job.OwnerID, &job.OwnerUsername)
 	if errors.Is(err, sql.ErrNoRows) {
 		return job, ErrNotFound
 	}
@@ -57,6 +60,17 @@ func (s *Store) Enqueue(ctx context.Context, job model.Job, p model.Pipeline) (m
 	if p.Name != job.Pipeline || p.Kind != job.Kind || p.Provider != job.Provider {
 		return model.Job{}, false, errors.New("任务与管线定义不一致")
 	}
+	// A submit may still be processing a large body when an admin disables
+	// its account. Check in the same transaction as the queue insertion.
+	if job.OwnerID != "" {
+		var active bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND "+activeUser+")", job.OwnerID).Scan(&active); err != nil {
+			return model.Job{}, false, err
+		}
+		if !active {
+			return model.Job{}, false, ErrNotFound
+		}
+	}
 	p.Revision = p.Digest()
 
 	job.PipelineRevision = p.Revision
@@ -64,10 +78,10 @@ func (s *Store) Enqueue(ctx context.Context, job model.Job, p model.Pipeline) (m
 		return model.Job{}, false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO jobs
-(needs_upload,pipeline_revision,request_hash,id, idempotency_key, pipeline_name, kind, provider, input_json, status, attempt, max_attempts,
+(owner_id,needs_upload,pipeline_revision,request_hash,id, idempotency_key, pipeline_name, kind, provider, input_json, status, attempt, max_attempts,
 node_id, host_id, remote_job_id, error, created_at, updated_at, started_at, finished_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', ?, ?, NULL, NULL)`,
-		job.NeedsUpload, p.Revision, job.RequestHash, job.ID, job.IdempotencyKey, job.Pipeline, job.Kind, job.Provider, string(job.Input), job.Status,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', ?, ?, NULL, NULL)`,
+		job.OwnerID, job.NeedsUpload, p.Revision, job.RequestHash, job.ID, job.IdempotencyKey, job.Pipeline, job.Kind, job.Provider, string(job.Input), job.Status,
 		job.Attempt, job.MaxAttempts, formatTime(job.CreatedAt), formatTime(job.UpdatedAt))
 	if err == nil {
 		if err := tx.Commit(); err != nil {
@@ -77,7 +91,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', ?, ?, NULL, NULL)`,
 		return job, true, nil
 	}
 	tx.Rollback()
-	existing, getErr := s.GetJobByIdempotencyKey(ctx, job.IdempotencyKey)
+	existing, getErr := s.GetJobByIdempotencyKey(ctx, job.OwnerID, job.IdempotencyKey)
 	if getErr == nil {
 		return existing, false, nil
 	}
@@ -93,8 +107,8 @@ func (s *Store) GetJob(ctx context.Context, id string) (model.Job, error) {
 	return job, err
 }
 
-func (s *Store) GetJobByIdempotencyKey(ctx context.Context, key string) (model.Job, error) {
-	job, err := scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE idempotency_key = ?`, key))
+func (s *Store) GetJobByIdempotencyKey(ctx context.Context, owner, key string) (model.Job, error) {
+	job, err := scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE owner_id = ? AND idempotency_key = ?`, owner, key))
 	if err != nil {
 		return job, err
 	}
@@ -103,10 +117,27 @@ func (s *Store) GetJobByIdempotencyKey(ctx context.Context, key string) (model.J
 }
 
 func (s *Store) ListJobs(ctx context.Context, status model.JobStatus, limit int) ([]model.Job, error) {
-	query := `SELECT ` + jobColumns + ` FROM jobs`
+	return s.listJobs(ctx, status, limit, nil, false)
+}
+
+// ListUserJobs filters before LIMIT. Only the scheduler uses ListJobs without
+// a viewer. Global monitoring returns operational fields for other accounts.
+func (s *Store) ListUserJobs(ctx context.Context, status model.JobStatus, limit int, viewer User, mine bool) ([]model.Job, error) {
+	if viewer.ID == "" {
+		return nil, ErrNotFound
+	}
+	return s.listJobs(ctx, status, limit, &viewer, mine)
+}
+
+func (s *Store) listJobs(ctx context.Context, status model.JobStatus, limit int, viewer *User, mine bool) ([]model.Job, error) {
+	query := `SELECT ` + jobColumns + ` FROM jobs WHERE 1=1`
 	args := []any{}
+	if viewer != nil && (viewer.Role != "admin" || mine) {
+		query += " AND owner_id = ?"
+		args = append(args, viewer.ID)
+	}
 	if status != "" {
-		query += ` WHERE status = ?`
+		query += ` AND status = ?`
 		args = append(args, status)
 	}
 	query += ` ORDER BY created_at DESC LIMIT ?`
@@ -132,12 +163,49 @@ func (s *Store) ListJobs(ctx context.Context, status model.JobStatus, limit int)
 		return nil, err
 	}
 	for index := range jobs {
+		j := jobs[index]
+		if viewer != nil && j.OwnerID != "" && j.OwnerID != viewer.ID {
+			jobs[index] = model.Job{
+				ID: j.ID, OwnerID: j.OwnerID, OwnerUsername: j.OwnerUsername,
+				Pipeline: j.Pipeline, Kind: j.Kind, Provider: j.Provider, Status: j.Status,
+				Attempt: j.Attempt, MaxAttempts: j.MaxAttempts, NodeID: j.NodeID, HostID: j.HostID, SlotHeld: j.SlotHeld,
+				CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
+				Input: []byte("{}"), Artifacts: []model.Artifact{},
+			}
+			continue
+		}
 		jobs[index].Artifacts, err = s.ListArtifacts(ctx, jobs[index].ID)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return jobs, nil
+}
+
+// RequireOwnership checks the whole selection before any scheduler or file
+// operation. Job and artifact IDs never change owners. An empty owner denotes
+// a pre-account record, accessible to admins only.
+func (s *Store) RequireOwnership(ctx context.Context, user User, ids []string, artifacts bool) error {
+	if user.ID == "" || len(ids) == 0 {
+		return ErrNotFound
+	}
+	query := "SELECT count(*) FROM jobs j WHERE j.id IN ("
+	if artifacts {
+		query = "SELECT count(*) FROM artifacts a JOIN jobs j ON a.job_id=j.id WHERE a.id IN ("
+	}
+	query += placeholders(len(ids)) + ") AND (j.owner_id=? OR (j.owner_id='' AND ?))"
+	args := make([]any, 0, len(ids)+2)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, query, append(args, user.ID, user.Role == "admin")...).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) ListRunningJobs(ctx context.Context) ([]model.Job, error) {
@@ -153,6 +221,7 @@ func (s *Store) ClaimJob(ctx context.Context, id string, node model.Node, pipeli
 	result, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'running', attempt = attempt + 1,
 node_id = ?, host_id = ?, error = '', updated_at = ?, started_at = COALESCE(started_at, ?), finished_at = NULL
 WHERE id = ? AND status = 'queued' AND pipeline_name = ?
+AND `+activeJobOwner+`
 AND EXISTS (
     SELECT 1 FROM nodes WHERE nodes.id = ? AND nodes.host_id = ? AND nodes.provider = jobs.provider
     AND (nodes.binding='' OR EXISTS (SELECT 1 FROM json_each(nodes.capability_json,'$.kinds') AS k WHERE k.value=jobs.kind))
@@ -290,6 +359,13 @@ UNION SELECT host_id FROM jobs WHERE status = 'running' AND host_id <> ''
 // Queued returns only routing metadata, in enqueue order. Input and snapshot
 // are read once, after the database has granted capacity.
 func (s *Store) Queued(ctx context.Context) ([]model.Job, error) {
+	// Expirations and retries of jobs that were running at disable time
+	// must not leave unclaimable work in the shared queue.
+	now := formatTime(time.Now())
+	if _, err := s.db.ExecContext(ctx, `UPDATE jobs SET status='cancelled', updated_at=?, finished_at=?
+WHERE status='queued' AND NOT `+activeJobOwner, now, now); err != nil {
+		return nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id,pipeline_name,provider,kind,needs_upload FROM jobs WHERE status='queued' ORDER BY rowid`)
 	if err != nil {
 		return nil, err

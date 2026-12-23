@@ -23,12 +23,12 @@ export const useJobsStore = defineStore('jobs', () => {
     if (selected.value?.id === job.id) selected.value = job
   }
 
-  async function load(status?: JobStatus, silent = false) {
+  async function load(status?: JobStatus, silent = false, mine = false) {
     const request = ++listRequest
     if (!silent) loading.value = true
     error.value = ''
     try {
-      const result = await jobsApi.list(status)
+      const result = await jobsApi.list(status, 100, mine)
       if (request !== listRequest) return
       items.value = result
       if (selected.value) {

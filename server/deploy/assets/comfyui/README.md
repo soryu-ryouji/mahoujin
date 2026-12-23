@@ -1,6 +1,6 @@
 # 在多台 Client 复用 ComfyUI 管线
 
-按[中心部署说明](../../../../docs/server-catalog.md)运行 `mahoujin init-config --comfyui .`，自动生成 [runtime.toml](../../runtime.toml)、`assets/comfyui/pipelines/` 及独立的管理 `token` 和节点 `client_token`。执行机只需在 [Client 接入配置](../../../../client/mahoujin-client.example.toml) 中填写 Server 地址和节点 token。链接固定到 GitHub Release / 提交、Hugging Face 提交和 PyPI wheel，未包含模型本体、凭据或任务素材。服务器是唯一配置来源；可选[局域网缓存加速](../../../../docs/lan-deployment.md)。`models.sha256` 仅供人工核对。
+按[中心部署说明](../../../../docs/server-catalog.md)运行 `mahoujin init-config --comfyui .`，自动生成 [runtime.toml](../../runtime.toml)、`assets/comfyui/pipelines/` 及独立的管理 `admin_token` 和节点 `client_token`。执行机只需在 [Client 接入配置](../../../../client/mahoujin-client.example.toml) 中填写 Server 地址和节点 token。链接固定到 GitHub Release / 提交、Hugging Face 提交和 PyPI wheel，未包含模型本体、凭据或任务素材。服务器是唯一配置来源；可选[局域网缓存加速](../../../../docs/lan-deployment.md)。`models.sha256` 仅供人工核对。
 
 Server 在本目录按 `runtime.toml` 的 `path` 保存下载内容：`runtimes/` 放归档，`plugins/` 放插件与 wheel，`models/` 放权重。`mahoujin --check-config` 只读。Server 按需创建下载目录，也可自行建立相应目录并[手动导入已有文件](../../../../docs/server-catalog.md#手动导入与下载目录)。启动后校验通过即复用，不覆盖同名不同内容的文件。
 

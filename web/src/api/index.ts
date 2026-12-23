@@ -62,9 +62,10 @@ export const jobsApi = {
   releaseSlot: (id: string) => request<void>('/jobs/' + encodeURIComponent(id) + '/release-slot', {
     method: 'POST', body: JSON.stringify({ confirmed: true }),
   }),
-  async list(status?: JobStatus, limit = 100): Promise<Job[]> {
+  async list(status?: JobStatus, limit = 100, mine = false): Promise<Job[]> {
     const query = new URLSearchParams({ limit: String(limit) })
     if (status) query.set('status', status)
+    if (mine) query.set('mine', 'true')
     const response = await request<ListResponse<Job>>(`/jobs?${query.toString()}`)
     return response.items
   },

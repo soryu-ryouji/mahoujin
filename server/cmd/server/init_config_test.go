@@ -46,7 +46,7 @@ func TestInitConfigCreatesLoadableFile(t *testing.T) {
 }
 
 func TestInitComfyUIDeployment(t *testing.T) {
-	for _, key := range []string{"MAHOUJIN_ADDR", "MAHOUJIN_API_TOKEN", "MAHOUJIN_CLIENT_TOKEN", "MAHOUJIN_DATA_DIR", "MAHOUJIN_DATABASE"} {
+	for _, key := range []string{"MAHOUJIN_ADDR", "MAHOUJIN_ADMIN_TOKEN", "MAHOUJIN_CLIENT_TOKEN", "MAHOUJIN_DATA_DIR", "MAHOUJIN_DATABASE"} {
 		t.Setenv(key, "")
 	}
 	dir := t.TempDir()
@@ -80,7 +80,7 @@ func TestCheckConfigRejectsSharedTokenAfterOverrides(t *testing.T) {
 	if err := runInitConfig([]string{dir}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MAHOUJIN_API_TOKEN", "same-secret")
+	t.Setenv("MAHOUJIN_ADMIN_TOKEN", "same-secret")
 	opts, err := parseCommandOptions([]string{"--config", filepath.Join(dir, defaultConfigName), "--check-config", "--client-token", " same-secret "})
 	if err != nil {
 		t.Fatal(err)

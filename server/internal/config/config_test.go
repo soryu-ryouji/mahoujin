@@ -10,7 +10,7 @@ func TestLoadServerConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mahoujin.toml")
 	content := `host = "0.0.0.0"
 port = 9090
-token = "admin-secret"
+admin_token = "admin-secret"
 client_token = "client-secret"
 data_dir = "./data"
 database = "./data/custom.db"

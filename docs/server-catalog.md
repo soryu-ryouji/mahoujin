@@ -16,7 +16,7 @@
 .\mahoujin.exe
 ```
 
-- [mahoujin.toml](../server/deploy/mahoujin.toml) 管理监听、日志、数据目录和 `runtime_file = 'runtime.toml'`。初始化会在本地副本追加独立随机的管理 `token` 和节点 `client_token`。默认监听所有 IPv4 网卡的 8080 端口，请限制在可信网络；仅本机使用时改为 `127.0.0.1`。
+- [mahoujin.toml](../server/deploy/mahoujin.toml) 管理监听、日志、数据目录和 `runtime_file = 'runtime.toml'`。初始化会在本地副本追加独立随机的管理 `admin_token` 和节点 `client_token`。默认监听所有 IPv4 网卡的 8080 端口，请限制在可信网络；仅本机使用时改为 `127.0.0.1`。
 - [runtime.toml](../server/deploy/runtime.toml) 按运行时组织资源，目前支持 `[runtime.comfyui]`。在其下定义 `pipelines`、`entries` 和 `assets`。修改发布目录中的文件即可，不用重新编译，重启 Server 后生效。
 - [assets/comfyui/](../server/deploy/assets/comfyui/) 相对于 `runtime.toml`，包含正式工作流 `pipelines/` 和校验表 `models.sha256`。Server 按清单的 `path` 分类保存运行时归档、插件、wheel 和模型，按 SHA-256 校验和去重。数据库及任务产物仍在 `data_dir`。
 - Client 只需配置 Server 地址和 `client_token`，不需要同步密钥或目录公钥。
@@ -92,7 +92,7 @@ sha256 = 'a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4'
 - `url` 是上游文件链接，不是仓库主页、本机路径或 Client 地址。接受 HTTPS GitHub Release 下载、归档、文件 `blob` / `raw`、`raw.githubusercontent.com` 和 Hugging Face 模型仓库的 `resolve` / `blob` 链接。页面链接会转换为文件链接。Python wheel 只接受 PyPI 的 `https://files.pythonhosted.org/packages/.../<原文件名>.whl` 直链，不接受 `token_env`、查询参数或重定向。优先固定到版本或提交，不使用会过期的 CDN 签名 URL。修改清单后重启 Server。
 - `sha256` 必填，64 位小写十六进制。GitHub Release API 可查看 `assets[].digest`；HF LFS 文件可查 `https://huggingface.co/api/models/<组织>/<仓库>?blobs=true` 中的 `siblings[].lfs.sha256`。普通 Git `blobId` 不是文件 SHA-256。也可用 `Get-FileHash -Algorithm SHA256` 核对可信本地副本。
 - `path` 使用 `/`，同时相对于 Server 的 `assets/comfyui/` 和目标 Client 的 ComfyUI 数据目录（默认 `<client.root>/assets/comfyui/`）。同一路径不能声明不同摘要，也不能靠大小写区分两个文件。支持[允许的模型和输入目录](lan-deployment.md#2-可共享内容)及 `runtimes/<版本名>.7z`、`runtimes/<版本名>.zip` 和下文的 `plugins/`。文件按摘要在 Server 去重。Client 不覆盖同路径不同内容的文件。
-- 内置目录没有额外凭据要求。仅当自选的第三方下载源要求鉴权时，才在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。禁止将 Mahoujin 的两个 token 用于上游。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
+- 内置目录没有额外凭据要求。仅当自选的第三方下载源要求鉴权时，才在对应文件声明 `token_env`，值是 Server 上的环境变量名，不是 token 字符串。禁止将 Mahoujin 的任何令牌 用于上游。不要在 URL 中嵌入凭据。跨站跳转不携带上游 Authorization。下载链接、上游凭据和 Server 文件系统路径不会发给 Client。
 
 ### 资源包依赖
 

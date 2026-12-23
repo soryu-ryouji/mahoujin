@@ -23,13 +23,19 @@ const router = createRouter({
           path: 'clients',
           name: 'clients',
           component: () => import('../views/ClientsView.vue'),
-          meta: { title: '客户端' },
+          meta: { title: '客户端', admin: true },
         },
         {
           path: 'nodes',
           name: 'nodes',
           component: () => import('../views/NodesView.vue'),
-          meta: { title: '资源节点' },
+          meta: { title: '资源节点', admin: true },
+        },
+        {
+          path: 'users',
+          name: 'users',
+          component: () => import('../views/UsersView.vue'),
+          meta: { title: '用户管理', admin: true },
         },
         {
           path: 'pipelines',
@@ -50,16 +56,25 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  if (!auth.user && auth.token) {
+    try {
+      await auth.refresh()
+    } catch {
+      // Never render protected views until the server has confirmed the role.
+      if (!to.meta.public) return { name: 'login', query: { reason: 'expired' } }
+    }
+  }
   if (!to.meta.public && !auth.isAuthenticated) {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
+  if (to.meta.admin && !auth.isAdmin) return { name: 'jobs' }
   if (to.name === 'login' && auth.isAuthenticated) {
-    const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : '/'
-    return redirect
+    return '/'
   }
-  document.title = `${String(to.meta.title ?? '控制台')} · Mahoujin`
+  const title = to.name === 'jobs' && !auth.isAdmin ? '我的任务' : to.meta.title
+  document.title = `${String(title ?? '控制台')} · Mahoujin`
   return true
 })
 

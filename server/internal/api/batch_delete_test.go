@@ -111,7 +111,7 @@ func TestBatchDeleteJobsAndArtifacts(t *testing.T) {
 			t.Fatal(id, err)
 		}
 	}
-	if job, err := db.GetJobByIdempotencyKey(ctx, "one"); err != nil || len(job.Artifacts) != 1 || job.Artifacts[0].ID != "one_b" || !jobfiles.Exists(dir, "private") {
+	if job, err := db.GetJobByIdempotencyKey(ctx, "", "one"); err != nil || len(job.Artifacts) != 1 || job.Artifacts[0].ID != "one_b" || !jobfiles.Exists(dir, "private") {
 		t.Fatal("lost job, input or unselected file", job, err)
 	}
 	if result = post(jobs, `{"ids":["one","two"]}`, 200); result.Jobs != 2 || result.Artifacts != 2 || result.InputFiles != 1 {

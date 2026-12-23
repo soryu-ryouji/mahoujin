@@ -20,7 +20,8 @@ type File struct {
 	LogFormat            string  `toml:"log_format"`
 	Host                 *string `toml:"host"`
 	Port                 *int    `toml:"port"`
-	Token                string  `toml:"token"`
+	Token                string  `toml:"admin_token"`
+	LegacyToken          string  `toml:"token"` // recognized for migration only, never grants access
 	ClientToken          string  `toml:"client_token"`
 	DataDir              string  `toml:"data_dir"`
 	Database             string  `toml:"database"`

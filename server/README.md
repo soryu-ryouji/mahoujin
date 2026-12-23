@@ -15,27 +15,27 @@ Go 实现的中心调度器。生成资源、管线和分配版本由 Server 目
 
 | 部署文件 | 修改时机 |
 |---|---|
-| [mahoujin.toml](deploy/mahoujin.toml) | 修改监听、日志、凭据、数据路径或 `runtime_file`。部署副本含随机的 `token` 和 `client_token` |
+| [mahoujin.toml](deploy/mahoujin.toml) | 修改监听、日志、凭据、数据路径或 `runtime_file`。部署副本含随机的 `admin_token` 和 `client_token` |
 | [runtime.toml](deploy/runtime.toml) | 在 `[runtime.comfyui]` 下修改策略、资源版本、依赖、安装入口和管线索引 |
 | [assets/comfyui/pipelines/](deploy/assets/comfyui/pipelines/) | 修改具体工作流和输入输出契约；同步更新目录中的管线版本 |
 | `assets/comfyui/{runtimes,plugins,models}/` | 按清单的 `path` 保存资源，启动前可[手动导入](../docs/server-catalog.md#手动导入与下载目录) |
 
 完整部署拒绝覆盖已有配置和资源目录。升级程序时保留这些文件，配置变更后重新检查并重启。不要向 Client 分发主配置或管理 token。
 
-配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--token`、`--client-token`。`data_dir`、`database`、`web_dir`、`runtime_file` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
+配置文件就叫 `mahoujin.toml` 且位于当前目录或程序目录时，可以省略 `--config`。优先级：**命令行 > 环境变量 > 配置文件 > 默认值**。配置文件里的地址和 token 已经够用时，不需要再传 `--host`、`--port`、`--admin-token`、`--client-token`。`data_dir`、`database`、`web_dir`、`runtime_file` 的相对路径按配置文件所在目录解析；用环境变量覆盖时按当前工作目录解析。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `MAHOUJIN_CONFIG` | 当前目录或程序目录的 `mahoujin.toml` | TOML 配置文件路径 |
-| `MAHOUJIN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址；非回环地址必须配置 token |
-| `MAHOUJIN_API_TOKEN` | 空 | 管理 API Bearer token；空值仅允许回环监听 |
+| `MAHOUJIN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址，新部署监听局域网时请配置管理员凭据 |
+| `MAHOUJIN_ADMIN_TOKEN` | 空 | 内置管理员专用，覆盖 `admin_token` |
 | `MAHOUJIN_CLIENT_TOKEN` | 空 | Client 心跳、下载和执行接口专用 token；空值关闭 Client 接口，调度器不会获得资源 |
 | `MAHOUJIN_DATA_DIR` | `./data` | SQLite、生成产物和主机锁数据目录 |
 | `MAHOUJIN_DATABASE` | `<data>/mahoujin.db` | 可选的独立 SQLite 路径 |
 | `MAHOUJIN_WEB_DIR` | 程序旁的 `web/` | 可选的 Vue `dist` 目录；未设置时自动加载包含 `index.html` 的程序旁 `web/`，没有则不托管前端 |
 | `MAHOUJIN_HISTORY_RETENTION_DAYS` | `0` | 终态任务与产物自动保留天数，`0` 关闭自动清理；也可设置 `history_retention_days` 或 `--history-retention-days` |
 
-`--host` 和 `--port` 分别覆盖配置文件和 `MAHOUJIN_ADDR` 中的主机和端口；优先级是 命令行 > 环境变量 > 配置文件 > 默认值。未提供时默认 `127.0.0.1:8080`，支持 IPv4、主机名和 IPv6，例如 `--host ::1 --port 8080`。`--token` 覆盖 `MAHOUJIN_API_TOKEN` 和配置文件的 `token`，`--client-token` 同理。
+`--host` 和 `--port` 分别覆盖配置文件和 `MAHOUJIN_ADDR` 中的主机和端口；优先级是 命令行 > 环境变量 > 配置文件 > 默认值。未提供时默认 `127.0.0.1:8080`，支持 IPv4、主机名和 IPv6，例如 `--host ::1 --port 8080`。`--admin-token` 覆盖 `MAHOUJIN_ADMIN_TOKEN` 和配置文件的 `admin_token`，`--client-token` 同理。
 
 只运行一个 Server 实例。当前没有多 Server lease/fencing，不支持多个实例共享同一数据库。
 
@@ -49,9 +49,28 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 ./mahoujin.exe --config ./mahoujin.toml
 ```
 
-开发构建时 `web/dist` 在 `server/` 的上一级，所以用环境变量指一下；发布产物里 `web/` 在程序旁边，会自动加载。命令行中的 token 可能留在终端历史或被进程查看工具看到，共享机器上建议改用 `MAHOUJIN_API_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
+开发构建时 `web/dist` 在 `server/` 的上一级，所以用环境变量指一下；发布产物里 `web/` 在程序旁边，会自动加载。命令行中的 token 可能留在终端历史或被进程查看工具看到，共享机器上建议改用 `MAHOUJIN_ADMIN_TOKEN`。HTTP 默认不加密，跨不可信网络时使用 HTTPS 反向代理或加密组网，不要只依赖 token。
 
-`client_token` 必须与管理 `token` 不同，否则启动和 `--check-config` 都会报错。它同时用于心跳、资源与更新下载、Server 调用 Client 执行接口，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
+`client_token` 必须与管理 `admin_token` 不同，否则启动和 `--check-config` 都会报错。它同时用于心跳、资源与更新下载、Server 调用 Client 执行接口，必须与每台 `mahoujin-client` 的 `token` 一致。所有 client 共用一个 token；需要区分权限时部署在多套独立实例中。
+
+## 账号与升级
+
+**新部署**使用 `init-config` 生成的 `admin_token` 登录内置账号 `admin`。仅本机开发且没有指定管理员令牌时，首次启动在 `data_dir/admin.token` 写入随机密钥。本机请求也需要认证。
+
+**从共享 Token 升级**
+
+1. 停止旧 Server，备份配置、SQLite 数据库和整个数据目录。自定义数据库路径时也要备份该文件及同名 WAL 文件。数据库结构发生变化，回滚时要同步恢复备份。
+2. 一起替换 Server 和 Web，保留 `mahoujin.toml`、`runtime.toml`、`client_token` 和原数据路径。无需重新初始化或更新 Client。先运行 `mahoujin --check-config --config mahoujin.toml`，检查模式不会写入文件。
+3. 启动新版。旧的 Server `token`、`--token`、`MAHOUJIN_API_TOKEN` 已停用。可预设一个全新的 `admin_token`，否则升级时会生成 `data_dir/admin.token`，后续启动沿用。日志只显示路径。在服务器本机读取此文件并限制访问。请将配置、数据库和数据目录放在 Web 静态目录之外。
+4. 以管理员登录，打开「用户管理」→「新建用户」，为每个人创建独立账号。通过安全渠道交付只展示一次的令牌。Web 直接粘贴令牌，Agent 和 CLI 更新到新版后从本机 `MAHOUJIN_API_TOKEN` 读取个人令牌。清除旧共享凭据和旧版 Skill。
+5. 旧任务和旧上传文件没有可验证的所有者，仅管理员可访问。不会根据用户名猜测归属。新任务和上传文件绑定账号 ID，产物继承任务的权限。相同用户跨工具可以复用文件和任务，换令牌、改名均保留历史。重用已删除的用户名会生成全新 ID。
+
+**权限与生命周期**
+
+- 普通账号可查看 `/me`、`/summary`、`/providers`、`/pipelines`，上传参考文件，创建任务，查看、取消、下载或删除自己的内容。幂等键按账号区分。请求他人的任务或产物返回 404，批量删除包含无权访问的项时整批拒绝。无权引用的文件按不存在处理。
+- 管理员可部署、查看资源、管理账号、释放名额并清理全站历史。全局任务列表保留提交者和运行状态，隐藏他人的提示词、输入、幂等键、错误详情和产物。管理员自己的凭据不能直接打开他人任务详情。**管理员属于受信任角色**，能为其他账号签发令牌并以该身份访问，签发和撤销操作记录在 Server 日志中。执行机与服务器的文件系统也需由可信人员管理。
+- 个人令牌在数据库中仅存摘要。角色、有效期及凭据变更在下一次请求生效。禁用或删除取消排队任务，运行中的任务继续。已到期账号的排队任务在调度时取消。重新启用可继续使用尚未撤销的令牌。删除会归档账号、撤销全部令牌，保留历史数据供既有清理策略处理。内置管理员及当前登录账号受保护，无法通过管理页面对其执行变更。
+
 
 ## 局域网部署
 
@@ -116,7 +135,7 @@ go run ./cmd/workflow-convert `
 
 ### 5. 提交任务
 
-确认 Qwen 文生图管线已上线后，可用下列命令验证。`$token` 是 Server 的管理 token，不是 `client_token`。模型由中心目录指定，提交时无需填写 checkpoint。
+确认 Qwen 文生图管线已上线后，可用下列命令验证。`$token` 是 用户的个人令牌。模型由中心目录指定，提交时无需填写 checkpoint。
 
 ```powershell
 $job = @{
@@ -142,10 +161,18 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 
 ## HTTP API
 
-`GET /api/v1/health` 公开。`/api/v1/client/` 下的心跳、资源和更新接口只接受 `Authorization: Bearer <client_token>`。其他 API 使用管理 `Authorization: Bearer <token>`，也支持 `X-API-Key`；仅回环监听可省略管理 token。
+`GET /api/v1/health` 公开。`/api/v1/client/` 下的心跳、资源和更新接口只接受 `Authorization: Bearer <client_token>`。其余接口使用 `Authorization: Bearer <个人令牌>` 或 `X-API-Key`。缺少凭据、失效或过期返回 401。普通用户访问管理接口返回 403。
 
 | 方法与路径 | 用途 |
 |---|---|
+| `GET /api/v1/me` | 当前账号 ID、用户名、角色及有效期 |
+| `GET /api/v1/users` | 管理员查看账号列表、状态、任务数与最近活跃时间 |
+| `POST /api/v1/users` | 管理员创建账号，传 `{"username":"Alice","role":"user","expiresAt":null}`，返回 `{user, token}` |
+| `PATCH /api/v1/users/{id}` | 修改 `username`、`role`（user/admin）、`enabled` 或 `expiresAt`（RFC3339，null 清除） |
+| `DELETE /api/v1/users/{id}` | 软删除用户并撤销所有个人令牌 |
+| `GET /api/v1/users/{id}/tokens` | 查看令牌 ID、名称和签发时间 |
+| `POST /api/v1/users/{id}/tokens` | 传 `{"name":"Codex","reset":false}` 签发令牌，`reset:true` 同时撤销原有令牌 |
+| `DELETE /api/v1/users/{id}/tokens/{tokenId}` | 撤销单个令牌 |
 | `GET /api/v1/summary` | 客户端、节点、主机和任务统计 |
 | `GET /api/v1/clients` | 客户端列表：在线状态、资源/管线数量、GPU 占用、资源明细 |
 | `DELETE /api/v1/clients/{id}` | 删除离线且没有在途任务或保留名额的 Client 资源、部署计划与路由；保留任务历史和主机锁 |
@@ -161,13 +188,13 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
 | `GET /api/v1/pipelines` | 中心已确认的只读管线目录，含别名、说明、版本、输入输出契约与资源状态 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
-| `GET /api/v1/jobs?status=queued&limit=100` | 查询任务，limit 为 1-500 |
+| `GET /api/v1/jobs?status=queued&limit=100` | 本人任务，limit 为 1–500。管理员默认查看全局监控，可加 `mine=true` 仅查看本人任务 |
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
 | `DELETE /api/v1/jobs/{id}` | 永久删除终态任务、产物及不再被引用的输入文件；保留恢复名额时返回 `409` |
 | `POST /api/v1/artifacts/batch-delete` | 按 `{"ids":["<产物 ID>","<产物 ID>"]}` 仅删除所选产物，保留任务与输入文件 |
 | `POST /api/v1/jobs/batch-delete` | 按 `{"ids":["<任务 ID>","<任务 ID>"]}` 删除指定终态任务、产物与不再引用的输入文件 |
-| `POST /api/v1/jobs/prune` | 按 `{"olderThanDays":30,"limit":500}` 批量清理终态历史；天数 1-36500，limit 1-1000 |
+| `POST /api/v1/jobs/prune` | 按 `{"olderThanDays":30,"limit":500}` 由管理员清理全站终态历史；天数 1-36500，limit 1-1000 |
 | `GET /api/v1/artifacts/{id}/content` | 下载产物，支持 Range |
 
 错误格式：

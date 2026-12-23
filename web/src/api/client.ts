@@ -19,7 +19,17 @@ export function getStoredToken(): string {
   return localStorage.getItem(TOKEN_STORAGE_KEY) ?? ''
 }
 
+// Keep this tab bound to the account that owns its UI until the storage
+// event reloads it. Never send a pending action with another tab's new token.
+let tabToken = getStoredToken()
+let session = new AbortController()
+
 export function storeToken(token: string): void {
+  if (token !== tabToken) {
+    session.abort()
+    session = new AbortController()
+    tabToken = token
+  }
   if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token)
   else localStorage.removeItem(TOKEN_STORAGE_KEY)
 }
@@ -47,8 +57,9 @@ async function parseError(response: Response): Promise<ApiError> {
 export async function apiFetch(path: string, options: RequestOptions = {}): Promise<Response> {
   const { auth = true, rawPath = false, ...init } = options
   const headers = new Headers(init.headers)
-  const token = getStoredToken()
+  const token = tabToken
 
+  if (auth) init.signal ??= session.signal
   if (auth && token) headers.set('Authorization', `Bearer ${token}`)
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
 
@@ -62,9 +73,12 @@ export async function apiFetch(path: string, options: RequestOptions = {}): Prom
 
   if (!response.ok) {
     const apiError = await parseError(response)
-    if (response.status === 401 && auth) {
+    if (response.status === 401 && auth && token === tabToken && token === getStoredToken()) {
       storeToken('')
       window.dispatchEvent(new CustomEvent('mahoujin:unauthorized'))
+    }
+    if (response.status === 403 && auth && path !== '/me' && token === tabToken) {
+      window.dispatchEvent(new CustomEvent('mahoujin:forbidden'))
     }
     throw apiError
   }
@@ -82,7 +96,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 export function resolveArtifactUrl(url: string): string {
   const value = url.trim()
   if (!value) throw new ApiError('INVALID_ARTIFACT_URL', '产物地址为空。', 0)
-  if (/^https?:\/\//i.test(value)) {
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)|\\/i.test(value)) {
     throw new ApiError('INVALID_ARTIFACT_URL', '产物地址必须是同源的相对路径。', 0)
   }
   if (value.startsWith('/')) return value

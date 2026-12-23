@@ -1,6 +1,6 @@
 # Mahoujin Server · 局域网部署。相对路径按本文件所在目录解析。
 # init-config --comfyui 在部署副本末尾生成 token，请勿将凭据写入仓库。
-# 环境变量 MAHOUJIN_API_TOKEN 和 MAHOUJIN_CLIENT_TOKEN 可分别覆盖这两个值。
+# 环境变量 MAHOUJIN_ADMIN_TOKEN 和 MAHOUJIN_CLIENT_TOKEN 可分别覆盖这两个值。
 host = "0.0.0.0"
 port = 8080
 log_format = "console"

@@ -51,6 +51,10 @@ func (a *API) handleBatchDelete(artifactsOnly bool) http.HandlerFunc {
 			}
 			seen[id] = true
 		}
+		if err := a.store.RequireOwnership(r.Context(), currentUser(r.Context()), input.IDs, artifactsOnly); err != nil {
+			a.handleError(w, err)
+			return
+		}
 		var result scheduler.CleanupResult
 		var err error
 		if artifactsOnly {

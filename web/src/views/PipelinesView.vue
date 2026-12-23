@@ -10,10 +10,12 @@ import PageSearch from '../components/PageSearch.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useResourcePolling } from '../composables/useResourcePolling'
 import { usePipelinesStore } from '../stores/pipelines'
+import { useAuthStore } from '../stores/auth'
 import { formatDate, kindLabels, providerLabels } from '../utils/format'
 import { pipelineStatus } from '../utils/resourceStatus'
 
 const pipelines = usePipelinesStore()
+const auth = useAuthStore()
 const search = ref('')
 const kind = ref('')
 const selected = ref('')
@@ -64,7 +66,7 @@ const refresh = useResourcePolling(pipelines.load)
         </table>
       </div>
       <EmptyState v-else-if="pipelines.items.length" title="没有匹配的管线" description="尝试调整搜索关键词或生成类型。" :icon="Search"><button class="button button--secondary button--small" @click="search = ''; kind = ''">清除筛选</button></EmptyState>
-      <EmptyState v-else-if="!pipelines.error" title="暂无已确认管线" description="请在 Server 的 runtime.toml 声明管线，再到「客户端」为在线 Client 分配并等待验证。" :icon="Workflow" />
+      <EmptyState v-else-if="!pipelines.error" title="暂无已确认管线" :description="auth.isAdmin ? '请在 Server 的 runtime.toml 声明管线，再到「客户端」为在线 Client 分配并等待验证。' : '请联系管理员分配管线，或稍后刷新。'" :icon="Workflow" />
     </section>
 
     <AppModal :open="!!current" :title="current ? (current.pipeline.alias || current.pipeline.name) : '使用说明'" :description="current?.pipeline.alias ? current.pipeline.name : undefined" @close="selected = ''">

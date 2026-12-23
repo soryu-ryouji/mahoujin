@@ -32,16 +32,19 @@ flowchart TB
 
 ## 访问凭据
 
-Mahoujin 只使用两种长期凭据。Server 的 `init-config` 自动生成两个不同的随机值：
+Server 的 `init-config` 为管理员和执行机分别生成凭据。管理员在 Web「用户管理」为每个人创建账号，个人令牌只在创建或签发时显示一次。
 
-| Server `mahoujin.toml` | 使用方 | 用途 |
+| 凭据 | 使用方 | 用途 |
 |---|---|---|
-| `token` | Web、Agent、CLI | 访问管理 API、提交任务、管理分配 |
+| 个人令牌 | Web、Agent、CLI | 查看管线和排队统计，提交并管理自己的任务、参考文件与产物 |
+| `admin_token` | 内置管理员 | 用户管理、资源分配、全局任务监控、历史清理 |
 | `client_token` | Server 和执行机 | Client 心跳、资源和更新下载、Server 调用 Worker |
 
 执行机只填写 `server_url` 和 `token`，其中 `token` 的值是 Server 的 **`client_token`**。运行时、插件和自动更新不需要额外配置密钥。所有执行机共享节点权限，请仅在可信网络部署，跨网络使用 HTTPS 或加密组网。文件摘要用于检查内容是否匹配，不能代替 Server 身份验证。
 
-升级旧配置时，移除 `runtime.toml` 顶层的 `key_env`、`key_file`、`signing_key_file`，以及 Client 配置顶层的 `update_public_key` 和 `[client]` 下的 `key_env`、`server_public_key`。这些旧字段现在会被报告为未知字段。无需重新初始化或更换已有的两个独立 token。
+**从共享 Token 升级**时，先停止 Server 并备份数据库和数据目录，再同时更新 Server 与 Web。首次启动自动迁移 SQLite。旧的 Server `token`、`--token` 和 `MAHOUJIN_API_TOKEN` 均不再授予管理权限。若未另设新的 `admin_token`，首次升级会在 `data_dir/admin.token` 生成管理员令牌，日志仅提示文件位置。执行机配置不用改。旧任务没有可靠归属，仅管理员可访问。详见[账号与升级](server/README.md#账号与升级)。
+
+升级旧配置时，移除 `runtime.toml` 顶层的 `key_env`、`key_file`、`signing_key_file`，以及 Client 配置顶层的 `update_public_key` 和 `[client]` 下的 `key_env`、`server_public_key`。这些旧字段现在会被报告为未知字段。
 
 ## 中心分配
 
@@ -141,9 +144,9 @@ skills/     可独立分发给 AI Agent 的 HTTP 接口说明和请求示例
 
 [试用指南](skills/mahoujin/README.md) · [Agent 指令](skills/mahoujin/SKILL.md) · [HTTP 接口](skills/mahoujin/references/api.md) · [管线示例](skills/mahoujin/references/comfyui.md)
 
-`skills/mahoujin/` 只包含 Markdown。AI 可以自行选择 PowerShell、curl 或内置 HTTP 工具，不要求 Python、MCP 或专用客户端。固定 Server URL 和认证信息以 `SKILL.md` 为准，参考文档不使用另一套环境变量配置。更新安装时完整同步整个技能目录，避免入口与参考文档版本混用。
+Skill 只包含 Markdown，可以通过 PowerShell、curl 或内置 HTTP 工具调用。它使用 `SKILL.md` 指定的内网地址，从本机环境变量 `MAHOUJIN_API_TOKEN` 读取个人令牌。可为同一账号分别签发 Web 和 Agent 令牌，两者共享本人的历史记录。
 
-分发时只压缩仓库中的 `mahoujin` 技能文件夹并保留 `references/`，不要打包个人安装目录。当前目录包含固定内网连接配置，仅限已授权的内网用户，不要公开发布。原生管理接口没有按试用者隔离权限，联机试用请使用隔离环境或受限网关。
+分发时只压缩仓库中的 `mahoujin` 技能文件夹并保留 `references/`，不要打包个人安装目录或令牌。升级时替换每台机器上的旧版 Skill，避免继续使用旧共享凭据。
 
 [可选 Python 命令行工具](tools/mahoujin-cli/README.md) 供手动调用和本地模拟测试使用，不属于 Skill。
 
@@ -213,9 +216,9 @@ release/
 
 `init-config` 接受文件路径或已有目录。`--comfyui` 生成带独立随机 token 的 `mahoujin.toml`、`runtime.toml` 和 `assets/comfyui/`，上述任一目标已存在时拒绝覆盖，不支持 `--force`。升级时直接重新构建，不要重新初始化。只需本机监控时省略 `--comfyui`，默认 `127.0.0.1:8080`；基础配置用 `--force` 覆盖会重新生成 token。
 
-配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--token`、`--client-token` 或对应环境变量。
+配置文件名为 `mahoujin.toml` 且在程序目录时，可以省略 `--config`。临时覆盖仍可用 `--host`、`--port`、`--admin-token`、`--client-token` 或对应环境变量。
 
-监听成功后，日志会输出本机控制台 URL；监听所有网卡时还会输出局域网访问 URL。token 没放在命令行时，会读取 `MAHOUJIN_API_TOKEN` 或配置文件。命令行参数可能留在终端历史或被进程查看工具显示，共享机器上建议使用配置文件或环境变量。
+监听成功后，日志会输出本机控制台 URL，监听所有网卡时还会输出局域网访问 URL。内置管理员可通过 `MAHOUJIN_ADMIN_TOKEN` 或配置文件指定凭据，避免在命令行留下密钥。
 
 ## Client 自动更新
 
@@ -308,7 +311,7 @@ go run ./cmd/server
 ```toml
 host = "0.0.0.0"
 port = 8080
-token = "替换为足够长的随机 token"
+admin_token = "替换为仅管理员保管的新随机令牌"
 client_token = "替换为节点 token"
 web_dir = "../web/dist"
 ```
@@ -319,7 +322,7 @@ go run ./cmd/server
 
 默认会读取当前目录的 `mahoujin.toml`。不需要局域网访问时，`host` 可以保持 `127.0.0.1`。
 
-打开 `http://<中心电脑IP>:8080`，输入同一个 API token。操作系统防火墙需要允许所选端口。
+打开 `http://<中心电脑IP>:8080`，管理员首次用 `admin_token` 登录，再从「用户管理」新建用户。其他人输入各自的个人令牌。仅回环开发且未配置管理员令牌时，凭据保存在 `data_dir/admin.token`。
 
 ### 3. 配置生成资源
 

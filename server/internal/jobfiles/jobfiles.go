@@ -19,6 +19,7 @@ var ErrNotFound = errors.New("job file not found")
 
 type File struct {
 	ID        string `json:"id"`
+	OwnerID   string `json:"ownerId,omitempty"`
 	Name      string `json:"name"`
 	MediaType string `json:"mediaType"`
 	Size      int64  `json:"size"`
@@ -77,6 +78,10 @@ func ValidID(id string) bool {
 
 // Save 写入文件与元数据。name 只用于展示和上传时的文件名，不做路径拼接。
 func Save(dataDir, id, name, mediaType string, data []byte) (File, error) {
+	return SaveOwned(dataDir, id, name, mediaType, data, "")
+}
+
+func SaveOwned(dataDir, id, name, mediaType string, data []byte, ownerID string) (File, error) {
 	if !ValidID(id) {
 		return File{}, fmt.Errorf("非法的文件 ID: %s", id)
 	}
@@ -87,7 +92,7 @@ func Save(dataDir, id, name, mediaType string, data []byte) (File, error) {
 	if name == "" {
 		name = id
 	}
-	file := File{ID: id, Name: filepath.Base(name), MediaType: mediaType, Size: int64(len(data))}
+	file := File{ID: id, OwnerID: ownerID, Name: filepath.Base(name), MediaType: mediaType, Size: int64(len(data))}
 	encoded, err := json.Marshal(file)
 	if err != nil {
 		return File{}, err
@@ -109,20 +114,41 @@ func writeFile(path string, data []byte) error {
 	return os.Rename(temporary, path)
 }
 
-// Open 读取元数据和内容。
-func Open(dataDir, id string) (File, []byte, error) {
+func metadata(dataDir, id string) (File, error) {
 	if !ValidID(id) {
-		return File{}, nil, ErrNotFound
+		return File{}, ErrNotFound
 	}
 	encoded, err := os.ReadFile(metadataPath(dataDir, id))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return File{}, nil, ErrNotFound
+			return File{}, ErrNotFound
 		}
-		return File{}, nil, err
+		return File{}, err
 	}
 	var file File
 	if err := json.Unmarshal(encoded, &file); err != nil {
+		return File{}, err
+	}
+	if file.ID != id {
+		return File{}, ErrNotFound
+	}
+	return file, nil
+}
+
+// Accessible checks the sidecar without loading up to 16 MiB for each reference.
+func Accessible(dataDir, id, ownerID string, allowLegacy bool) bool {
+	file, err := metadata(dataDir, id)
+	if err != nil || ownerID == "" || !(file.OwnerID == ownerID || (allowLegacy && file.OwnerID == "")) {
+		return false
+	}
+	info, err := os.Stat(Path(dataDir, id))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// Open 读取元数据和内容。
+func Open(dataDir, id string) (File, []byte, error) {
+	file, err := metadata(dataDir, id)
+	if err != nil {
 		return File{}, nil, err
 	}
 	data, err := os.ReadFile(Path(dataDir, id))

@@ -26,6 +26,26 @@ func newFileAPI(t *testing.T) (*API, string) {
 	return &API{scheduler: scheduler.New(nil, nil, directory, slog.New(slog.DiscardHandler))}, directory
 }
 
+func TestLoaderInputsUseOwnedReferences(t *testing.T) {
+	p := model.Pipeline{Provider: model.ProviderComfyUI, Config: []byte(`{"workflow":{
+		"1":{"class_type":"LoadImage","inputs":{"image":"{{ photo }}"}},
+		"2":{"class_type":"LoadAudio","inputs":{"audio":"{{ref_audio}}"}},
+		"3":{"class_type":"LoadImage","inputs":{"image":"shared/default.png"}}
+	}}`)}
+	valid := map[string]any{"photo": "data:image/png;base64,AA==", "ref_audio": "file:file_input"}
+	if err := validateLoaderInputs(p, valid); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"photo", "ref_audio"} {
+		value := valid[key]
+		valid[key] = "other-user.png"
+		if err := validateLoaderInputs(p, valid); err == nil {
+			t.Fatal("accepted a raw worker filename")
+		}
+		valid[key] = value
+	}
+}
+
 func TestUploadFileEndpointStoresFile(t *testing.T) {
 	api, directory := newFileAPI(t)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/files", strings.NewReader("png-data"))
@@ -58,7 +78,7 @@ func TestCaptureInputFilesConvertsDataURL(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString([]byte("jpeg-bytes"))
 	input := map[string]any{"image": "data:image/jpeg;base64," + payload, "title": "axe"}
 
-	captured, err := api.captureInputFiles(input)
+	captured, err := api.captureInputFiles(input, store.User{ID: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +92,7 @@ func TestCaptureInputFilesConvertsDataURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "jpeg-bytes" || file.MediaType != "image/jpeg" {
+	if string(data) != "jpeg-bytes" || file.MediaType != "image/jpeg" || file.OwnerID != "alice" {
 		t.Fatalf("stored = %+v data=%q", file, data)
 	}
 	if object["title"] != "axe" {
@@ -82,7 +102,7 @@ func TestCaptureInputFilesConvertsDataURL(t *testing.T) {
 
 func TestCaptureInputFilesRejectsUnknownReference(t *testing.T) {
 	api, _ := newFileAPI(t)
-	_, err := api.captureInputFiles(map[string]any{"image": "file:file_missing01"})
+	_, err := api.captureInputFiles(map[string]any{"image": "file:file_missing01"}, store.User{ID: "alice"})
 	if err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("expected missing-file error, got %v", err)
 	}

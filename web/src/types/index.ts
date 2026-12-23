@@ -203,6 +203,8 @@ export interface JobProgress {
 }
 
 export interface Job {
+  ownerId?: string
+  ownerUsername?: string
   slotHeld?: boolean
   progress?: JobProgress
   pipelineRevision: string

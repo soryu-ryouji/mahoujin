@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ChevronRight, CircleAlert, Clock3, Download, FileBox, FileImage, LoaderCircle, Maximize2, Pause, Play } from 'lucide-vue-next'
+import { ChevronRight, CircleAlert, Clock3, Download, FileBox, FileImage, LoaderCircle, LockKeyhole, Maximize2, Pause, Play } from 'lucide-vue-next'
 import AudioProgress from './AudioProgress.vue'
 import JobProgress from './JobProgress.vue'
 import StatusBadge from './StatusBadge.vue'
@@ -10,30 +10,31 @@ import type { Artifact, Job } from '../types'
 import { coverArt } from '../utils/coverArt'
 import { formatDate, jobStatusLabels, jobTitle, kindLabels, providerLabels, shortId } from '../utils/format'
 
-const props = defineProps<{ job: Job; selecting?: boolean; audioPlaying?: boolean; audioLoading?: boolean; audioActive?: boolean; audioCurrent?: number; audioDuration?: number }>()
+const props = defineProps<{ job: Job; ownerLabel?: string; monitorOnly?: boolean; selecting?: boolean; audioPlaying?: boolean; audioLoading?: boolean; audioActive?: boolean; audioCurrent?: number; audioDuration?: number }>()
 const emit = defineEmits<{ open: [job: Job]; preview: [job: Job]; toggleAudio: [job: Job]; seekAudio: [seconds: number] }>()
 const { downloading, download } = useArtifactDownload()
 
 const mediaEl = ref<HTMLElement | null>(null)
+const artifacts = computed(() => props.monitorOnly ? [] : props.job.artifacts)
 
 const imageArtifact = computed<Artifact | undefined>(() =>
-  props.job.artifacts.find((artifact) => artifact.mediaType.startsWith('image/')),
+  artifacts.value.find((artifact) => artifact.mediaType.startsWith('image/')),
 )
 const videoArtifact = computed<Artifact | undefined>(() =>
-  props.job.artifacts.find((artifact) => artifact.mediaType.startsWith('video/')),
+  artifacts.value.find((artifact) => artifact.mediaType.startsWith('video/')),
 )
 const audioArtifact = computed<Artifact | undefined>(() =>
-  props.job.artifacts.find((artifact) => artifact.mediaType.startsWith('audio/')),
+  artifacts.value.find((artifact) => artifact.mediaType.startsWith('audio/')),
 )
 const previewArtifact = computed(() => imageArtifact.value ?? videoArtifact.value)
 const audioOnly = computed(() => Boolean(audioArtifact.value) && !previewArtifact.value)
 const mediaInteractive = computed(() => !props.selecting && Boolean(previewArtifact.value || audioOnly.value))
-const artifactCount = computed(() => props.job.artifacts.length)
+const artifactCount = computed(() => artifacts.value.length)
 const extraCount = computed(() => Math.max(0, artifactCount.value - 1))
 const coverUrl = computed(() => (audioOnly.value ? coverArt(props.job.id, 512) : ''))
-const displayTitle = computed(() => jobTitle(props.job))
+const displayTitle = computed(() => props.monitorOnly ? props.job.pipeline : jobTitle(props.job))
 const hasCustomTitle = computed(() => displayTitle.value !== props.job.pipeline)
-const primaryArtifact = computed<Artifact | undefined>(() => previewArtifact.value ?? props.job.artifacts[0])
+const primaryArtifact = computed<Artifact | undefined>(() => previewArtifact.value ?? artifacts.value[0])
 
 const mediaLabel = computed(() => {
   if (audioOnly.value) return props.audioPlaying ? '停止播放音频' : '播放音频'
@@ -74,7 +75,7 @@ function downloadPrimary() {
 </script>
 
 <template>
-  <article class="job-card" :class="`job-card--${job.status}`" :title="job.error || displayTitle">
+  <article class="job-card" :class="`job-card--${job.status}`" :title="monitorOnly ? displayTitle : job.error || displayTitle">
     <div
       ref="mediaEl"
       class="job-card__media"
@@ -86,7 +87,12 @@ function downloadPrimary() {
       @keydown.enter.self="mediaInteractive && activateMedia()"
       @keydown.space.self.prevent="mediaInteractive && activateMedia()"
     >
-      <img v-if="objectUrl" :src="objectUrl" :alt="imageArtifact?.name || job.pipeline" loading="lazy" />
+      <div v-if="monitorOnly" class="job-card__placeholder">
+        <LockKeyhole :size="26" :stroke-width="1.5" />
+        <span class="job-card__message">仅本人可查看详情</span>
+        <JobProgress v-if="job.status === 'running' && job.progress" :progress="job.progress" />
+      </div>
+      <img v-else-if="objectUrl" :src="objectUrl" :alt="imageArtifact?.name || job.pipeline" loading="lazy" />
       <div v-else-if="audioOnly" class="job-card__audio">
         <img :src="coverUrl" alt="" />
         <span class="job-card__audio-shade" aria-hidden="true" />
@@ -107,16 +113,17 @@ function downloadPrimary() {
       </div>
       <StatusBadge class="job-card__status" :status="job.status" :label="jobStatusLabels[job.status]" />
       <span v-if="extraCount" class="job-card__count">+{{ extraCount }}</span>
-      <slot v-if="selecting" name="selection" />
+      <slot v-if="selecting && !monitorOnly" name="selection" />
       <span v-else-if="previewArtifact" class="job-card__zoom"><Maximize2 :size="13" /></span>
     </div>
     <div class="job-card__body">
       <AudioProgress v-if="audioArtifact && audioActive" :current="audioCurrent ?? 0" :duration="audioDuration ?? 0" @seek="emit('seekAudio', $event)" />
       <div class="job-card__title">
-        <button class="job-card__name" type="button" aria-haspopup="dialog" :title="`查看 ${displayTitle} 任务详情`" @click="emit('open', job)">
+        <strong v-if="monitorOnly" class="job-card__name"><span>{{ displayTitle }}</span></strong>
+        <button v-else class="job-card__name" type="button" aria-haspopup="dialog" :title="`查看 ${displayTitle} 任务详情`" @click="emit('open', job)">
           <span>{{ displayTitle }}</span><ChevronRight :size="16" />
         </button>
-        <span><template v-if="hasCustomTitle">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span>
+        <span><template v-if="ownerLabel">{{ ownerLabel }} · </template><template v-if="hasCustomTitle">{{ job.pipeline }} · </template>{{ kindLabels[job.kind] }} · {{ providerLabels[job.provider] }}</span>
       </div>
       <div class="job-card__meta">
         <span class="mono">{{ shortId(job.id) }}</span>
@@ -124,6 +131,7 @@ function downloadPrimary() {
       </div>
       <div class="job-card__actions">
         <span>{{ job.hostId || (job.status === 'queued' ? '等待调度' : '—') }}<template v-if="artifactCount"> · {{ artifactCount }} 个产物</template></span>
+        <slot name="actions" />
         <button v-if="primaryArtifact" class="job-card__download" type="button" :title="`下载 ${primaryArtifact.name}`" :disabled="downloading === primaryArtifact.id" @click="downloadPrimary">
           <LoaderCircle v-if="downloading === primaryArtifact.id" class="spin" :size="13" />
           <Download v-else :size="13" />

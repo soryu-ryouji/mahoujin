@@ -80,7 +80,7 @@ func Init(path string, comfyUI, force bool) (err error) {
 			return err
 		}
 	}
-	config += fmt.Sprintf("\n# 管理 API 与 Client 分别使用独立凭据。仅将 client_token 交给执行机。\ntoken = %q\nclient_token = %q\n", secret(), secret())
+	config += fmt.Sprintf("\n# admin_token 仅供内置管理员登录。仅将 client_token 交给执行机。\nadmin_token = %q\nclient_token = %q\n", secret(), secret())
 	return writeConfig(path, config, force)
 }
 

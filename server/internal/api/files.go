@@ -2,17 +2,63 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 
+	shared "mahoujin/contracts/model"
 	"mahoujin/server/internal/ids"
 	"mahoujin/server/internal/jobfiles"
+	"mahoujin/server/internal/model"
+	"mahoujin/server/internal/store"
 )
 
 const maxJobFileBytes int64 = 16 << 20
+
+var loadPlaceholder = regexp.MustCompile(shared.ComfyUIPlaceholder)
+
+// User-controlled paths on a shared worker bypass the Server's file
+// ownership checks. Require uploads for variable image and audio inputs,
+// leaving assets fixed in the trusted workflow unchanged.
+func validateLoaderInputs(p model.Pipeline, input map[string]any) error {
+	if p.Provider != model.ProviderComfyUI {
+		return nil
+	}
+	var config struct {
+		Workflow map[string]struct {
+			Class  string         `json:"class_type"`
+			Inputs map[string]any `json:"inputs"`
+		} `json:"workflow"`
+	}
+	if err := json.Unmarshal(p.Config, &config); err != nil {
+		return invalid("无法读取管线文件输入")
+	}
+	for _, node := range config.Workflow {
+		var field string
+		switch node.Class {
+		case "LoadImage", "LoadImageMask":
+			field = "image"
+		case "LoadAudio":
+			field = "audio"
+		default:
+			continue
+		}
+		template, _ := node.Inputs[field].(string)
+		match := loadPlaceholder.FindStringSubmatch(template)
+		if match == nil {
+			continue
+		}
+		value, _ := input[match[1]].(string)
+		if match[0] != template || !(strings.HasPrefix(value, "file:") || strings.HasPrefix(value, "data:")) {
+			return invalid("参数 %s 需要本账号上传的 file: 引用或内联 data: 文件", match[1])
+		}
+	}
+	return nil
+}
 
 type jobFileResponse struct {
 	jobfiles.File
@@ -69,7 +115,7 @@ func (a *API) handleUploadFile(writer http.ResponseWriter, request *http.Request
 	} else if parsed, _, parseErr := mime.ParseMediaType(mediaType); parseErr == nil {
 		mediaType = parsed
 	}
-	file, err := jobfiles.Save(a.dataDir(), ids.New("file"), name, mediaType, data)
+	file, err := jobfiles.SaveOwned(a.dataDir(), ids.New("file"), name, mediaType, data, currentUser(request.Context()).ID)
 	if err != nil {
 		a.handleError(writer, err)
 		return
@@ -79,11 +125,11 @@ func (a *API) handleUploadFile(writer http.ResponseWriter, request *http.Request
 
 // captureInputFiles 把任务 input 里的内联 data URL 落成文件，并校验 file:<id> 引用。
 // 返回新的 input 对象；调用方负责重新编码。
-func (a *API) captureInputFiles(value any) (any, error) {
+func (a *API) captureInputFiles(value any, user store.User) (any, error) {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
-			replaced, err := a.captureInputFiles(child)
+			replaced, err := a.captureInputFiles(child, user)
 			if err != nil {
 				return nil, err
 			}
@@ -92,7 +138,7 @@ func (a *API) captureInputFiles(value any) (any, error) {
 		return typed, nil
 	case []any:
 		for index, child := range typed {
-			replaced, err := a.captureInputFiles(child)
+			replaced, err := a.captureInputFiles(child, user)
 			if err != nil {
 				return nil, err
 			}
@@ -112,7 +158,7 @@ func (a *API) captureInputFiles(value any) (any, error) {
 				return nil, fmt.Errorf("单个输入文件不能超过 16 MiB，请先压缩")
 			}
 			name := "reference" + jobfiles.Extension("", mediaType)
-			file, err := jobfiles.Save(a.dataDir(), ids.New("file"), name, mediaType, data)
+			file, err := jobfiles.SaveOwned(a.dataDir(), ids.New("file"), name, mediaType, data, user.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -122,7 +168,7 @@ func (a *API) captureInputFiles(value any) (any, error) {
 		if !ok {
 			return typed, nil
 		}
-		if !jobfiles.Exists(a.dataDir(), id) {
+		if !jobfiles.Accessible(a.dataDir(), id, user.ID, user.Role == "admin") {
 			return nil, fmt.Errorf("引用的文件不存在: %s", typed)
 		}
 		return typed, nil
