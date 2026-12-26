@@ -60,7 +60,7 @@ async function click(text: string, root: ParentNode = document) {
   await nextTick()
 }
 
-it('limits administrator monitoring to status, identity and recovery controls in both layouts', async () => {
+it('allows administrators to inspect and manage every job in both layouts', async () => {
   const { el, store } = await mount()
   const other = { ...job('private', 'running'), ownerId: 'u', ownerUsername: '小雪', input: { title: 'hidden title' }, error: 'hidden error' }
   store.items = [other, { ...job('private2'), ownerId: 'u' }, job('legacy')]
@@ -68,19 +68,21 @@ it('limits administrator monitoring to status, identity and recovery controls in
   expect(el.textContent).toContain('清理全站历史')
   const card = el.querySelector('.job-card')!
   expect(card.textContent).toContain('小雪')
-  expect(card.textContent).toContain('仅本人可查看详情')
-  expect(card.textContent).not.toContain('hidden')
-  expect(card.querySelector('button')).toBeNull()
-  expect(el.querySelectorAll('button.job-card__name')).toHaveLength(1)
-  expect(el.querySelectorAll('.job-card__download')).toHaveLength(1)
+  expect(card.textContent).toContain('hidden title')
+  expect(card.getAttribute('title')).toContain('hidden error')
+  expect(card.textContent).not.toContain('仅本人可查看详情')
+  expect(card.querySelector('button')).not.toBeNull()
+  expect(el.querySelectorAll('button.job-card__name')).toHaveLength(3)
+  expect(el.querySelectorAll('.job-card__download')).toHaveLength(3)
   await click('多选')
-  expect(el.querySelectorAll('.card-pick')).toHaveLength(1)
+  expect(el.querySelectorAll('.card-pick')).toHaveLength(3)
   await click('列表')
-  expect(el.querySelector('.job-row')?.textContent).toContain('仅本人可操作')
-  expect(el.querySelector('.job-row')?.textContent).not.toContain('hidden')
-  expect(el.querySelector('.job-row [title*="hidden"]')).toBeNull()
-  expect(el.querySelector('.job-row')?.querySelector('button')).toBeNull()
-  expect(el.querySelectorAll('.job-row input')).toHaveLength(1)
+  expect(el.querySelector('.job-row')?.textContent).toContain('hidden title')
+  expect(el.querySelector('.job-row')?.textContent).toContain('hidden error')
+  expect(el.querySelector('.job-row')?.textContent).not.toContain('仅本人可操作')
+  expect(el.querySelector('.job-row [title*="hidden"]')).not.toBeNull()
+  expect(el.querySelector('.job-row')?.querySelector('button')).not.toBeNull()
+  expect(el.querySelectorAll('.job-row input')).toHaveLength(3)
   el.querySelector<HTMLInputElement>('.mine-toggle input')!.click()
   await nextTick()
   expect(jobsApi.list).toHaveBeenLastCalledWith(undefined, 100, true)

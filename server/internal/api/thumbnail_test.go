@@ -66,7 +66,7 @@ func TestPrivateArtifactThumbnails(t *testing.T) {
 		}
 		assertStatus(t, performRequest(app, http.MethodGet, url, "", ""), 401)
 		assertStatus(t, performRequest(app, http.MethodGet, url, "", other), 404)
-		assertStatus(t, performRequest(app, http.MethodGet, url, "", "secret"), 404)
+		assertStatus(t, performRequest(app, http.MethodGet, url, "", "secret"), 200)
 	}
 	for _, query := range []string{"size=", "size=full", "size=4096", "size=128&size=480"} {
 		assertStatus(t, performRequest(app, http.MethodGet, path+"?"+query, "", token), 400)

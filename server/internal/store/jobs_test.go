@@ -69,12 +69,15 @@ func TestListJobsLoadsVisibleArtifactsAcrossBatches(t *testing.T) {
 	if err != nil || len(jobs) != total {
 		t.Fatalf("list jobs: count=%d err=%v", len(jobs), err)
 	}
+	if jobs[0].OwnerID != other.ID || string(jobs[0].Input) != `{"prompt":"private"}` {
+		t.Fatalf("administrator received a redacted record: %+v", jobs[0])
+	}
 	for i, job := range jobs {
 		if job.ID != strconv.Itoa(total-1-i) || job.Artifacts == nil {
 			t.Fatalf("unexpected job at index %d: %+v", i, job)
 		}
 		switch {
-		case job.OwnerID == other.ID || job.ID == "2":
+		case job.ID == "2":
 			if len(job.Artifacts) != 0 {
 				t.Fatalf("expected empty artifacts for %s", job.ID)
 			}

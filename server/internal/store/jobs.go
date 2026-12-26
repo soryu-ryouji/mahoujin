@@ -122,7 +122,7 @@ func (s *Store) ListJobs(ctx context.Context, status model.JobStatus, limit int)
 }
 
 // ListUserJobs filters before LIMIT. Only the scheduler uses ListJobs without
-// a viewer. Global monitoring returns operational fields for other accounts.
+// a viewer. Administrators receive complete records for every account.
 func (s *Store) ListUserJobs(ctx context.Context, status model.JobStatus, limit int, viewer User, mine bool) ([]model.Job, error) {
 	if viewer.ID == "" {
 		return nil, ErrNotFound
@@ -166,7 +166,7 @@ func (s *Store) listJobs(ctx context.Context, status model.JobStatus, limit int,
 	visible := make([]*model.Job, 0, len(jobs))
 	for index := range jobs {
 		j := &jobs[index]
-		if viewer != nil && j.OwnerID != "" && j.OwnerID != viewer.ID {
+		if viewer != nil && viewer.Role != "admin" && j.OwnerID != "" && j.OwnerID != viewer.ID {
 			*j = model.Job{
 				ID: j.ID, OwnerID: j.OwnerID, OwnerUsername: j.OwnerUsername,
 				Pipeline: j.Pipeline, Kind: j.Kind, Provider: j.Provider, Status: j.Status,
@@ -213,8 +213,8 @@ WHERE job_id IN (`+placeholders(len(ids))+`) ORDER BY job_id, created_at, id`, i
 }
 
 // RequireOwnership checks the whole selection before any scheduler or file
-// operation. Job and artifact IDs never change owners. An empty owner denotes
-// a pre-account record, accessible to admins only.
+// operation. Job and artifact IDs never change owners. Administrators can
+// operate on every record, including pre-account records with an empty owner.
 func (s *Store) RequireOwnership(ctx context.Context, user User, ids []string, artifacts bool) error {
 	if user.ID == "" || len(ids) == 0 {
 		return ErrNotFound
@@ -223,7 +223,7 @@ func (s *Store) RequireOwnership(ctx context.Context, user User, ids []string, a
 	if artifacts {
 		query = "SELECT count(*) FROM artifacts a JOIN jobs j ON a.job_id=j.id WHERE a.id IN ("
 	}
-	query += placeholders(len(ids)) + ") AND (j.owner_id=? OR (j.owner_id='' AND ?))"
+	query += placeholders(len(ids)) + ") AND (j.owner_id=? OR ?)"
 	args := make([]any, 0, len(ids)+2)
 	for _, id := range ids {
 		args = append(args, id)

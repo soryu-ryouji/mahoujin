@@ -14,7 +14,7 @@ import (
 	"mahoujin/server/internal/model"
 )
 
-func TestPersonalJobsAndArtifacts(t *testing.T) {
+func TestJobAndArtifactPermissions(t *testing.T) {
 	app, db, legacy := newWaitTestAPI(t)
 	ctx := t.Context()
 	const admin = "secret"
@@ -92,13 +92,12 @@ func TestPersonalJobsAndArtifacts(t *testing.T) {
 	for _, path := range []string{"/summary", "/pipelines", "/me"} {
 		call(first, "GET", path, "", 200)
 	}
-	for _, token := range []string{second, admin} {
-		for _, tail := range []string{"", "?wait=1", "/pipeline"} {
-			call(token, "GET", "/jobs/"+a.ID+tail, "", 404)
-		}
-		call(token, "POST", "/jobs/"+a.ID+"/cancel", "", 404)
-		call(token, "DELETE", "/jobs/"+a.ID, "", 404)
+	for _, tail := range []string{"", "?wait=1", "/pipeline"} {
+		call(second, "GET", "/jobs/"+a.ID+tail, "", 404)
+		call(admin, "GET", "/jobs/"+a.ID+tail, "", 200)
 	}
+	call(second, "POST", "/jobs/"+a.ID+"/cancel", "", 404)
+	call(second, "DELETE", "/jobs/"+a.ID, "", 404)
 	call(first, "GET", "/jobs/"+legacy.ID, "", 404)
 	call(admin, "GET", "/jobs/"+legacy.ID, "", 200)
 	call(agent, "GET", "/jobs/"+a.ID+"/pipeline", "", 200)
@@ -123,10 +122,12 @@ func TestPersonalJobsAndArtifacts(t *testing.T) {
 	if got := call(agent, "GET", url, "", 200); got != "png" {
 		t.Fatal("missing image")
 	}
-	for _, token := range []string{second, admin} {
-		call(token, "GET", url, "", 404)
-		call(token, http.MethodHead, url, "", 404)
+	call(second, "GET", url, "", 404)
+	call(second, http.MethodHead, url, "", 404)
+	if got := call(admin, "GET", url, "", 200); got != "png" {
+		t.Fatal("administrator cannot download another user's artifact")
 	}
+	call(admin, http.MethodHead, url, "", 200)
 	for _, path := range []string{"/jobs", "/jobs?status=succeeded&limit=1"} {
 		list := call(first, "GET", path, "", 200)
 		if strings.Contains(list, b.ID) || strings.Contains(list, legacy.ID) || !strings.Contains(list, a.ID) {
@@ -137,9 +138,9 @@ func TestPersonalJobsAndArtifacts(t *testing.T) {
 	if !strings.Contains(list, "Alice") || !strings.Contains(list, a.ID) {
 		t.Fatal("missing monitored job")
 	}
-	for _, private := range []string{"private prompt", "same-key", "private.png", "art_" + a.ID, "private failure", inline.Ref} {
-		if strings.Contains(list, private) {
-			t.Fatalf("monitor disclosed %s", private)
+	for _, visible := range []string{"private prompt", "same-key", "private.png", "art_" + a.ID, "private failure", inline.Ref} {
+		if !strings.Contains(list, visible) {
+			t.Fatalf("administrator list omitted %s", visible)
 		}
 	}
 	if strings.Contains(call(admin, "GET", "/jobs?mine=true", "", 200), a.ID) {
@@ -152,4 +153,10 @@ func TestPersonalJobsAndArtifacts(t *testing.T) {
 	call(agent, "GET", url, "", 404)
 	call(first, "DELETE", "/jobs/"+a.ID, "", 204)
 	call(second, "GET", "/artifacts/art_"+b.ID+"/content", "", 200)
+	call(admin, "DELETE", "/jobs/"+b.ID, "", 204)
+	call(second, "GET", "/artifacts/art_"+b.ID+"/content", "", 404)
+	cancelled := submit(second, "admin-cancel", body, 202)
+	if got := call(admin, "POST", "/jobs/"+cancelled.ID+"/cancel", "", 200); !strings.Contains(got, `"status":"cancelled"`) {
+		t.Fatalf("administrator could not cancel another user's job: %s", got)
+	}
 }

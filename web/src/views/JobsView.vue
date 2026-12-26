@@ -52,10 +52,9 @@ const jobs = useJobsStore()
 const auth = useAuthStore()
 const mine = ref(false)
 
-// Only admins receive legacy (unowned) jobs. Global monitoring otherwise
-// provides scheduling information alone, without access to another user's files.
+// Administrators can inspect and manage every job, including legacy records.
 function canInspect(job: Job) {
-  return job.ownerId ? job.ownerId === auth.user?.id : auth.isAdmin
+  return auth.isAdmin || Boolean(job.ownerId && job.ownerId === auth.user?.id)
 }
 
 function ownerLabel(job: Job) {

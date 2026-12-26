@@ -37,7 +37,7 @@ Server 的 `init-config` 为管理员和执行机分别生成凭据。管理员�
 | 凭据 | 使用方 | 用途 |
 |---|---|---|
 | 个人令牌 | Web、Agent、CLI | 查看管线和排队统计，提交并管理自己的任务、参考文件与产物 |
-| `admin_token` | 内置管理员 | 用户管理、资源分配、全局任务监控、历史清理 |
+| `admin_token` | 内置管理员 Web、Agent、CLI | 提交自己的生成任务；查看、取消、删除全站任务和产物；用户管理、资源分配与历史清理 |
 | `client_token` | Server 和执行机 | Client 心跳、资源和更新下载、Server 调用 Worker |
 
 执行机只填写 `server_url` 和 `token`，其中 `token` 的值是 Server 的 **`client_token`**。运行时、插件和自动更新不需要额外配置密钥。所有执行机共享节点权限，请仅在可信网络部署，跨网络使用 HTTPS 或加密组网。文件摘要用于检查内容是否匹配，不能代替 Server 身份验证。
@@ -144,7 +144,7 @@ skills/     可独立分发给 AI Agent 的 HTTP 接口说明和请求示例
 
 [试用指南](skills/mahoujin/README.md) · [Agent 指令](skills/mahoujin/SKILL.md) · [HTTP 接口](skills/mahoujin/references/api.md) · [管线示例](skills/mahoujin/references/comfyui.md)
 
-Skill 只包含 Markdown，可以通过 PowerShell、curl 或内置 HTTP 工具调用。它使用 `SKILL.md` 指定的内网地址，从本机环境变量 `MAHOUJIN_API_TOKEN` 读取个人令牌。可为同一账号分别签发 Web 和 Agent 令牌，两者共享本人的历史记录。
+Skill 只包含 Markdown，可以通过 PowerShell、curl 或内置 HTTP 工具调用。它使用 `SKILL.md` 指定的内网地址，从该文件的 `token=` 读取个人令牌或管理员密钥。可为同一账号分别签发 Web 和 Agent 令牌，两者共享本人的历史记录；管理员可查看和管理全站记录与产物。
 
 分发时只压缩仓库中的 `mahoujin` 技能文件夹并保留 `references/`，不要打包个人安装目录或令牌。升级时替换每台机器上的旧版 Skill，避免继续使用旧共享凭据。
 

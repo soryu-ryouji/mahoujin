@@ -62,13 +62,13 @@ $env:MAHOUJIN_WEB_DIR = '../web/dist'
 1. 停止旧 Server，备份配置、SQLite 数据库和整个数据目录。自定义数据库路径时也要备份该文件及同名 WAL 文件。数据库结构发生变化，回滚时要同步恢复备份。
 2. 一起替换 Server 和 Web，保留 `mahoujin.toml`、`runtime.toml`、`client_token` 和原数据路径。无需重新初始化或更新 Client。先运行 `mahoujin --check-config --config mahoujin.toml`，检查模式不会写入文件。
 3. 启动新版。旧的 Server `token`、`--token`、`MAHOUJIN_API_TOKEN` 已停用。可预设一个全新的 `admin_token`，否则升级时会生成 `data_dir/admin.token`，后续启动沿用。日志只显示路径。在服务器本机读取此文件并限制访问。请将配置、数据库和数据目录放在 Web 静态目录之外。
-4. 以管理员登录，打开「用户管理」→「新建用户」，为每个人创建独立账号。通过安全渠道交付只展示一次的令牌。Web 直接粘贴令牌，Agent 和 CLI 更新到新版后从本机 `MAHOUJIN_API_TOKEN` 读取个人令牌。清除旧共享凭据和旧版 Skill。
+4. 以管理员登录，打开「用户管理」→「新建用户」，为每个人创建独立账号。通过安全渠道交付只展示一次的令牌。Web 直接粘贴令牌，Agent 从 `SKILL.md` 的 `token=` 读取凭据，CLI 从本机 `MAHOUJIN_API_TOKEN` 读取凭据。管理员也可以使用自己的 `admin_token` 生成素材并管理全站内容。清除旧共享凭据和旧版 Skill。
 5. 旧任务和旧上传文件没有可验证的所有者，仅管理员可访问。不会根据用户名猜测归属。新任务和上传文件绑定账号 ID，产物继承任务的权限。相同用户跨工具可以复用文件和任务，换令牌、改名均保留历史。重用已删除的用户名会生成全新 ID。
 
 **权限与生命周期**
 
 - 普通账号可查看 `/me`、`/summary`、`/providers`、`/pipelines`，上传参考文件，创建任务，查看、取消、下载或删除自己的内容。幂等键按账号区分。请求他人的任务或产物返回 404，批量删除包含无权访问的项时整批拒绝。无权引用的文件按不存在处理。
-- 管理员可部署、查看资源、管理账号、释放名额并清理全站历史。全局任务列表保留提交者和运行状态，隐藏他人的提示词、输入、幂等键、错误详情和产物。管理员自己的凭据不能直接打开他人任务详情。**管理员属于受信任角色**，能为其他账号签发令牌并以该身份访问，签发和撤销操作记录在 Server 日志中。执行机与服务器的文件系统也需由可信人员管理。
+- 管理员可提交自己的生成任务，部署、查看资源、管理账号、释放名额并清理全站历史。全局任务列表包含所有用户的完整输入、幂等键、错误详情和产物；管理员可打开任务详情、预览或下载产物，并取消或删除任意用户的任务与产物。**管理员属于受信任角色**，能为其他账号签发令牌并以该身份访问，签发和撤销操作记录在 Server 日志中。执行机与服务器的文件系统也需由可信人员管理。
 - 个人令牌在数据库中仅存摘要。角色、有效期及凭据变更在下一次请求生效。禁用或删除取消排队任务，运行中的任务继续。已到期账号的排队任务在调度时取消。重新启用可继续使用尚未撤销的令牌。删除会归档账号、撤销全部令牌，保留历史数据供既有清理策略处理。内置管理员及当前登录账号受保护，无法通过管理页面对其执行变更。
 
 
@@ -161,7 +161,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 
 ## HTTP API
 
-`GET /api/v1/health` 公开。`/api/v1/client/` 下的心跳、资源和更新接口只接受 `Authorization: Bearer <client_token>`。其余接口使用 `Authorization: Bearer <个人令牌>` 或 `X-API-Key`。缺少凭据、失效或过期返回 401。普通用户访问管理接口返回 403。
+`GET /api/v1/health` 公开。`/api/v1/client/` 下的心跳、资源和更新接口只接受 `Authorization: Bearer <client_token>`。其余接口使用 `Authorization: Bearer <个人令牌或 admin_token>` 或 `X-API-Key`。缺少凭据、失效或过期返回 401。普通用户访问管理接口返回 403。
 
 | 方法与路径 | 用途 |
 |---|---|
@@ -188,7 +188,7 @@ curl.exe 'http://127.0.0.1:8080/api/v1/jobs/job_xxx' -H 'Authorization: Bearer �
 | `POST /api/v1/hosts/{hostId}/unblock` | 实际确认该物理机所有生成服务空闲后解锁 |
 | `GET /api/v1/pipelines` | 中心已确认的只读管线目录，含别名、说明、版本、输入输出契约与资源状态 |
 | `POST /api/v1/jobs` | 创建任务，必须携带 `Idempotency-Key` |
-| `GET /api/v1/jobs?status=queued&limit=100` | 本人任务，limit 为 1–500。管理员默认查看全局监控，可加 `mine=true` 仅查看本人任务 |
+| `GET /api/v1/jobs?status=queued&limit=100` | 本人任务，limit 为 1–500。管理员默认查看全站完整记录和产物，可加 `mine=true` 仅查看本人任务 |
 | `GET /api/v1/jobs/{id}` | 任务详情及产物 |
 | `POST /api/v1/jobs/{id}/cancel` | 取消排队或运行任务 |
 | `DELETE /api/v1/jobs/{id}` | 永久删除终态任务、产物及不再被引用的输入文件；保留恢复名额时返回 `409` |

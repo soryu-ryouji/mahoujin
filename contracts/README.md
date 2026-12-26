@@ -2,7 +2,7 @@
 
 ## 中心分配与执行机心跳
 
-Web 和调用方通过各自的个人令牌 访问 Server 的 `/api/v1`。执行机使用独立的 `client_token` 调用 `POST /api/v1/client/heartbeat`，字段见[心跳 Schema](client-heartbeat.v1.schema.json)。
+Web 和调用方通过个人令牌或 `admin_token` 访问 Server 的 `/api/v1`。执行机使用独立的 `client_token` 调用 `POST /api/v1/client/heartbeat`，字段见[心跳 Schema](client-heartbeat.v1.schema.json)。
 
 1. Client 首次同步发送 `clientId`、`hostId`、随机的 32 字节十六进制 `hello`、`proof` 和监控信息，不发送 `resources` 或工作流。省略 `hello`、`proof` 和 `sync` 时仅上报监控，不能替换在线执行节点。认证握手返回 `bootstrap.profile`（资源 ID、类型、端口、上传策略、可选便携包名）、`assigned`、可选 `activating` 和 `proof`。只有 Server 曾确认的版本、或中断在激活确认阶段的完整锁可在重启后恢复。
 2. 执行机报告 `workerUrl`、`sync.resource/profileId/binding/ready`、`externalPython`、`installed` 和 `status`，见[心跳示例](client-heartbeat.v1.example.json)。`ready` 只表示本机通过复查；`trustedCode` 仅为 v1 兼容字段，不决定部署权限。每次请求用新的 `hello`，Server 核对 `proof` 与身份、主机、Worker 路由、随机挑战和状态是否匹配。引导和控制响应分别绑定 Client 身份和本轮挑战。详见 [client.go](bundle/client.go)。
@@ -34,4 +34,4 @@ Web 和调用方通过各自的个人令牌 访问 Server 的 `/api/v1`。执行
 
 ## 历史清理
 
-管理员可调用 `DELETE /api/v1/clients/{id}` 删除离线 Client 的运行时投影。用户可通过 `DELETE /api/v1/jobs/{id}` 删除自己的终态任务及其产物，历史无归属任务仅管理员可处理。管理接口 `POST /api/v1/jobs/prune` 接收 `{"olderThanDays":30,"limit":500}`，按 `finishedAt` 清理全站历史。在线 Client、非终态任务和仍持有恢复名额的任务返回 `409`。清理不会解除主机安全锁，删除前请备份。
+管理员可调用 `DELETE /api/v1/clients/{id}` 删除离线 Client 的运行时投影。用户可通过 `DELETE /api/v1/jobs/{id}` 删除自己的终态任务及其产物，管理员可删除任意用户的任务和产物，包括历史无归属任务。管理接口 `POST /api/v1/jobs/prune` 接收 `{"olderThanDays":30,"limit":500}`，按 `finishedAt` 清理全站历史。在线 Client、非终态任务和仍持有恢复名额的任务返回 `409`。清理不会解除主机安全锁，删除前请备份。
